@@ -325,8 +325,9 @@ void main() {
       expect(find.text('镜头幅度'), findsOneWidget);
       expect(find.text('呼吸浮动'), findsOneWidget);
       expect(find.text('转场故障'), findsOneWidget);
-      // 11 tunables at identity, plus typographyMotion and mgDensity.
-      expect(find.text('×1.00'), findsNWidgets(13));
+      // 11 tunables at identity, plus typographyMotion, mgDensity
+      // and the lens-tear strength.
+      expect(find.text('×1.00'), findsNWidgets(14));
     });
 
     testWidgets('toggling a switch updates the tuning live', (tester) async {

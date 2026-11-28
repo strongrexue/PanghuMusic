@@ -13,6 +13,7 @@ import 'folia_chrome.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
 import 'sonnet_params_drawer.dart';
+import 'folia_smart_settings.dart';
 import 'sonnet_tuning.dart';
 
 /// The folia mode's full-screen landscape stage shell. It draws its
@@ -114,6 +115,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       sonnetTuning: ref.watch(sonnetTuningProvider),
       sonnetTunables: ref.watch(sonnetTunablesProvider),
       commonBackground: ref.watch(foliaCommonBackgroundProvider),
+      smartBeat: ref.watch(smartBeatSettingsProvider),
+      gyroTilt: ref.watch(gyroTiltSettingsProvider),
       // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
       coverImage: ref.watch(playerArtworkProvider),
     );

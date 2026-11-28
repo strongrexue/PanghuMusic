@@ -467,6 +467,32 @@ double sonnetBeatZoom(double beatImpact) => 1 + 0.06 * beatImpact;
 double sonnetBeatRotation(double beatImpact, int beatIndex) =>
     0.6 * math.pi / 180 * beatImpact * (beatIndex.isEven ? 1 : -1);
 
+/// 推镜裂光 (`sonnet.lensTear`, sonnetBeatFx.ts) — the rest of the
+/// beat effect, all driven by the downbeat envelope:
+/// - mono tear: the glitch filter amount on the downbeat, combined
+///   with the transition glitch by max (0.6 × envelope × strength);
+/// - glow flare: added to the halo layer alpha (0.7 × envelope ×
+///   strength);
+/// - line flash: the MG line layers sit at 0.78 alpha and the
+///   smoothed treble band lifts them to 1.
+double sonnetDownbeatTear(double downbeatImpact, double strength) =>
+    0.6 * downbeatImpact * strength;
+
+double sonnetDownbeatFlare(double downbeatImpact, double strength) =>
+    0.7 * downbeatImpact * strength;
+
+/// MG line-layer alpha for a smoothed treble lift 0..1.
+double sonnetLineFlashAlpha(double trebleLift) =>
+    0.78 + (1 - 0.78) * trebleLift.clamp(0, 1);
+
+/// Treble smoothing (sonnetBeatFx.ts reader): quick attack, slow
+/// release; the raw band is first floored at 0.04 and scaled by
+/// 1/0.35. `previous` is the smoothed value from the last tick.
+double sonnetSmoothTreble(double previous, double treble) {
+  final target = ((treble - 0.04) / 0.35).clamp(0, 1).toDouble();
+  return previous + (target - previous) * (target > previous ? 0.25 : 0.08);
+}
+
 /// Camera intensity: the default tuning value, also the safe cap
 /// (types.ts SONNET_CAMERA_INTENSITY_MAX = 0.7).
 const double kSonnetCameraIntensity = 0.7;

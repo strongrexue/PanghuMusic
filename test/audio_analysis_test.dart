@@ -123,6 +123,23 @@ void main() {
       expect(beats, 7);
     });
 
+    test('every 4th detected onset is a downbeat (4/4 approximation)', () {
+      final processor = AudioAnalysisProcessor();
+      final downbeats = <int>[];
+      // Same 120 BPM kick pattern as above: 7 beats.
+      for (var t = 0; t < 3000; t += 80) {
+        final kick = t % 480 == 0;
+        final frame = processor.process(
+          _fft(fill: kick ? 0.004 : 0.001),
+          44100,
+          t,
+        );
+        if (frame.downbeat) downbeats.add(t);
+      }
+      // Beats 1 and 5 of the 7 are downbeats.
+      expect(downbeats, [0, 1920]);
+    });
+
     test('reset clears the peak and beat state', () {
       final processor = AudioAnalysisProcessor();
       processor.process(_fft(fill: 0.09), 44100, 0);

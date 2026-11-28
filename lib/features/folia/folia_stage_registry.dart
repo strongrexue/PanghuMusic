@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../player/lyric_parser.dart';
 import 'audio_analysis.dart';
+import 'folia_smart_settings.dart';
 import 'folia_theme.dart';
 import 'sonnet_tuning.dart';
 
@@ -40,6 +41,8 @@ class FoliaStageContext {
     this.sonnetTuning = SonnetTuning.defaults,
     this.sonnetTunables = SonnetTunables.defaults,
     this.commonBackground = FoliaCommonBackgroundSettings.defaults,
+    this.smartBeat = SmartBeatSettings.defaults,
+    this.gyroTilt = GyroTiltSettings.defaults,
     this.coverImage,
   });
 
@@ -64,6 +67,13 @@ class FoliaStageContext {
 
   /// 通用背景设置（蓝本 common）：同上，由舞台页传入。
   final FoliaCommonBackgroundSettings commonBackground;
+
+  /// 智能动感模式 + 推镜裂光（蓝本全局 tab / 歌词动画 tab）：
+  /// 同上，由舞台页传入。
+  final SmartBeatSettings smartBeat;
+
+  /// 陀螺仪适配（蓝本全局 tab）：同上，由舞台页传入。
+  final GyroTiltSettings gyroTilt;
 
   /// 当前歌曲的封面图（蓝本 common 的 FluidBackground 用它画
   /// 模糊封面层；无封面时流体层只画主题色渐变）。

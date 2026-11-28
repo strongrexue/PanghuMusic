@@ -36,6 +36,14 @@ class AudioBands {
 /// onset, decaying afterwards) that stages use to punch the camera or
 /// the glow. [positionMs] is the playback position the tick was taken
 /// at, so stages can evaluate everything as f(absolute time).
+///
+/// [downbeat]/[downbeatImpact] mark the first beat of a bar: the
+/// live detector has no metrical analysis, so every 4th detected
+/// onset counts as a downbeat (4/4 assumption — if an onset is
+/// missed the bar drifts, and the tear/flare just land on a
+/// neighbouring beat). The blueprint's downbeats come from real
+/// beat_this analysis; this is the documented live approximation
+/// for the 推镜裂光 effect (sonnetBeatFx.ts).
 @immutable
 class AudioAnalysisFrame {
   const AudioAnalysisFrame({
@@ -44,6 +52,8 @@ class AudioAnalysisFrame {
     required this.beat,
     required this.beatImpact,
     required this.positionMs,
+    this.downbeat = false,
+    this.downbeatImpact = 0,
   });
 
   final AudioBands bands;
@@ -51,6 +61,8 @@ class AudioAnalysisFrame {
   final bool beat;
   final double beatImpact;
   final int positionMs;
+  final bool downbeat;
+  final double downbeatImpact;
 }
 
 /// Pure FFT → bands + beat logic. Stateful only in the energy follower
@@ -74,11 +86,15 @@ class AudioAnalysisProcessor {
   double _peak = 0;
   int _lastBeatPositionMs = -100000;
   double _beatImpact = 0;
+  int _beatCount = 0;
+  double _downbeatImpact = 0;
 
   void reset() {
     _peak = 0;
     _lastBeatPositionMs = -100000;
     _beatImpact = 0;
+    _beatCount = 0;
+    _downbeatImpact = 0;
   }
 
   AudioAnalysisFrame process(
@@ -89,15 +105,23 @@ class AudioAnalysisProcessor {
     final bands = _bands(fft, sampleRateHz);
     final power = _power(fft);
     var beat = false;
+    var downbeat = false;
     if (power > _peak * _kBeatThreshold &&
         power > _kBeatMinPower &&
         positionMs - _lastBeatPositionMs >= _kBeatMinIntervalMs) {
       beat = true;
       _beatImpact = 1;
       _lastBeatPositionMs = positionMs;
+      // Every 4th detected onset is the bar's first beat.
+      _beatCount++;
+      if ((_beatCount - 1) % 4 == 0) {
+        downbeat = true;
+        _downbeatImpact = 1;
+      }
     } else {
       _beatImpact *= _kImpactDecay;
     }
+    if (!downbeat) _downbeatImpact *= _kImpactDecay;
     _peak = math.max(power, _peak * _kPeakDecay);
     return AudioAnalysisFrame(
       bands: bands,
@@ -105,6 +129,8 @@ class AudioAnalysisProcessor {
       beat: beat,
       beatImpact: _beatImpact,
       positionMs: positionMs,
+      downbeat: downbeat,
+      downbeatImpact: _downbeatImpact,
     );
   }
 

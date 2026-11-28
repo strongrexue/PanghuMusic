@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'folia_smart_settings.dart';
 import 'sonnet_mg.dart';
 import 'sonnet_tuning.dart';
 
@@ -10,11 +11,13 @@ import 'sonnet_tuning.dart';
 //
 // 内容是蓝本设置页的 SonnetTuning 面板（SonnetSettingsPanel.tsx，
 // 蓝本 5 组）+ 11 个 folium 倍率乘子（entry.tsx foliumTunables，
-// 0–3，默认 ×1）+ 通用背景 4 项，中文名一律用蓝本原文（乘子用
-// 拟定译名）。蓝本的「渲染质量」「渲染」两组在矢量渲染里没有
-// 对应概念，已整组删除（见 sonnet_tuning.dart）。
+// 0–3，默认 ×1）+ 通用背景 4 项 + 蓝本「全局」tab 的智能动感
+// 模式与陀螺仪适配，中文名一律用蓝本原文（乘子用拟定译名）。
+// 蓝本的「渲染质量」「渲染」两组在矢量渲染里没有对应概念，已整
+// 组删除（见 sonnet_tuning.dart）。
 // 改动即时生效：每一次滑动/开关都写 sonnetTuningProvider /
-// sonnetTunablesProvider / foliaCommonBackgroundProvider，
+// sonnetTunablesProvider / foliaCommonBackgroundProvider /
+// smartBeatSettingsProvider / gyroTiltSettingsProvider，
 // 舞台页 watch 到后实时重建舞台。
 //
 // 宽：屏宽 ×45%，夹在 360–540dp 之间。800dp 横屏手机上是
@@ -28,6 +31,8 @@ class SonnetParamsDrawer extends ConsumerWidget {
     final tuning = ref.watch(sonnetTuningProvider);
     final tunables = ref.watch(sonnetTunablesProvider);
     final common = ref.watch(foliaCommonBackgroundProvider);
+    final smartBeat = ref.watch(smartBeatSettingsProvider);
+    final gyroTilt = ref.watch(gyroTiltSettingsProvider);
     final scheme = Theme.of(context).colorScheme;
     final width = (MediaQuery.sizeOf(context).width * 0.45).clamp(360.0, 540.0);
     // 磨砂玻璃：BackdropFilter 模糊背后的舞台 + 半透明 surface。
@@ -65,6 +70,12 @@ class SonnetParamsDrawer extends ConsumerWidget {
                     .resetToDefaults();
                 await ref
                     .read(foliaCommonBackgroundProvider.notifier)
+                    .resetToDefaults();
+                await ref
+                    .read(smartBeatSettingsProvider.notifier)
+                    .resetToDefaults();
+                await ref
+                    .read(gyroTiltSettingsProvider.notifier)
                     .resetToDefaults();
               },
               onClose: () => ref
@@ -263,6 +274,94 @@ class SonnetParamsDrawer extends ConsumerWidget {
                         onChanged: (value) => ref
                             .read(foliaCommonBackgroundProvider.notifier)
                             .update((c) => c.copyWith(opacity: value)),
+                      ),
+                    ],
+                  ),
+                  _Group(
+                    title: '智能动感',
+                    children: [
+                      _SegmentedRow<SmartBeatMode>(
+                        label: '模式',
+                        value: smartBeat.mode,
+                        options: const [
+                          (SmartBeatMode.off, '关闭'),
+                          (SmartBeatMode.cached, '只用已分析'),
+                          (SmartBeatMode.on, '开启'),
+                        ],
+                        onChanged: (mode) => ref
+                            .read(smartBeatSettingsProvider.notifier)
+                            .update((s) => s.copyWith(mode: mode)),
+                      ),
+                      _Note(
+                        switch (smartBeat.mode) {
+                          SmartBeatMode.off =>
+                            '关闭：所有画面保持原样，拍点不驱动镜头。',
+                          SmartBeatMode.cached =>
+                            '只用已分析：本应用没有离线分析管线、也没有'
+                            '存过的拍点数据，这档目前等同于关闭。',
+                          SmartBeatMode.on =>
+                            '开启：商籁按 live FFT 拍点驱动画面（每拍'
+                            '推近镜头，小节第一拍撕裂并泛起辉光）。',
+                        },
+                      ),
+                      _SwitchRow(
+                        label: '推镜裂光',
+                        value: smartBeat.lensTearEnabled,
+                        onChanged: (value) => ref
+                            .read(smartBeatSettingsProvider.notifier)
+                            .update(
+                              (s) => s.copyWith(lensTearEnabled: value),
+                            ),
+                      ),
+                      _SliderRow(
+                        label: '推镜裂光强度',
+                        value: smartBeat.lensTearStrength,
+                        min: 0,
+                        max: 2,
+                        divisions: 20,
+                        format: _times,
+                        enabled: smartBeat.lensTearEnabled,
+                        onChanged: (value) => ref
+                            .read(smartBeatSettingsProvider.notifier)
+                            .update(
+                              (s) => s.copyWith(lensTearStrength: value),
+                            ),
+                      ),
+                      if (!smartBeat.active)
+                        const _Note(
+                          '推镜裂光需先把模式设为「开启」才生效。',
+                        ),
+                    ],
+                  ),
+                  _Group(
+                    title: '陀螺仪适配',
+                    children: [
+                      _SwitchRow(
+                        label: '镜头随手机倾斜',
+                        value: gyroTilt.enabled,
+                        onChanged: (value) => ref
+                            .read(gyroTiltSettingsProvider.notifier)
+                            .update((g) => g.copyWith(enabled: value)),
+                      ),
+                      _SliderRow(
+                        label: '倾斜灵敏度',
+                        value: gyroTilt.gain,
+                        min: 0.2,
+                        max: 2.5,
+                        divisions: 23,
+                        format: _times,
+                        enabled: gyroTilt.enabled,
+                        onChanged: (value) => ref
+                            .read(gyroTiltSettingsProvider.notifier)
+                            .update((g) => g.copyWith(gain: value)),
+                      ),
+                      const _Note(
+                        '拿起手机左右晃晃，镜头跟着轻轻偏一点；放下不'
+                        '动就是固定机位。只驱动商籁镜头。蓝本的四个分'
+                        '开关（场景 / 封面粒子 / 音域回响 / 町景）没有'
+                        '对应物：场景与町景是未移植的样式，音域回响背'
+                        '景未移植，封面粒子未实现，均未接入。Windows '
+                        '上没有陀螺仪读数，开关不起作用。',
                       ),
                     ],
                   ),

@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 import '../../core/services/app_logger.dart';
 import 'audio_analysis.dart';
@@ -79,10 +81,13 @@ const bool kSonnetTimingDiagnostics = true;
 /// Remaining known gaps (deliberately v1-scoped): the 11 folium
 /// tunables are wired (transitionMotionScale has no visible effect:
 /// the blueprint's own transition frames carry no motion);
-/// beat-impact frame interpolation is as-is; the 100-variant
-/// geometric-chaos layer (sonnetShotMg.ts) is not rendered;
-/// '♪'-only segments do not get the staff-notation view; the glitch
-/// shader renders only on Impeller and needs on-device verification.
+/// beat-impact frame interpolation is as-is; 推镜裂光 is wired
+/// except the icon pop (no MG icons exist to pop) and the
+/// downbeat is a every-4th-onset approximation, not analysed
+/// bar data; the 100-variant geometric-chaos layer
+/// (sonnetShotMg.ts) is not rendered; '♪'-only segments do not get
+/// the staff-notation view; the glitch shader renders only on
+/// Impeller and needs on-device verification.
 ///
 /// Performance: no new per-frame saveLayer. Word alpha runs
 /// through the text color, glow through TextStyle shadows, CA and
@@ -110,6 +115,22 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
   StreamSubscription<AudioAnalysisFrame>? _analysisSub;
   AudioAnalysisFrame? _latestAnalysis;
   int _beatIndex = 0;
+
+  // 推镜裂光 line flash: smoothed treble (sonnetBeatFx.ts reader),
+  // updated on each ~12Hz analysis tick.
+  double _smoothedTreble = 0;
+
+  // Gyro tilt (gyroTilt.ts): accelerometer subscription; tilt
+  // angles in radians, baseline-relative, low-pass filtered.
+  // sensors_plus has no Windows/macOS/Linux plugin, so on those
+  // platforms listening throws MissingPluginException — caught in
+  // _syncGyroSubscription, and the switch then simply does
+  // nothing (no build break, no crash). No setState on events:
+  // the 60fps ticker rebuilds the stage anyway.
+  StreamSubscription<AccelerometerEvent>? _gyroSub;
+  bool _gyroSupported = true;
+  Offset? _gyroBaseline;
+  Offset _gyroTilt = Offset.zero;
 
   // Interpolated clock: the controller position only ticks a few
   // times a second, so between ticks the wall clock carries the
@@ -158,7 +179,84 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     _analysisSub = widget.stage.analysis.listen((frame) {
       _latestAnalysis = frame;
       if (frame.beat) _beatIndex++;
+      _smoothedTreble = sonnetSmoothTreble(
+        _smoothedTreble,
+        frame.bands.treble,
+      );
     });
+    _syncGyroSubscription();
+  }
+
+  /// Subscribes to the accelerometer when the gyro switch is on
+  /// and the platform has a sensor plugin (Android/iOS only);
+  /// otherwise cancels. Safe to call on every didUpdateWidget.
+  void _syncGyroSubscription() {
+    final want =
+        widget.stage.gyroTilt.enabled &&
+        _gyroSupported &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (!want) {
+      unawaited(_gyroSub?.cancel());
+      _gyroSub = null;
+      _gyroBaseline = null;
+      _gyroTilt = Offset.zero;
+      return;
+    }
+    if (_gyroSub != null) return;
+    try {
+      _gyroSub = accelerometerEventStream().listen(
+        _onGyroEvent,
+        onError: (_) {
+          _gyroSupported = false;
+          unawaited(_gyroSub?.cancel());
+          _gyroSub = null;
+        },
+      );
+    } catch (_) {
+      // No sensor plugin on this platform (e.g. Windows):
+      // gyro just stays off.
+      _gyroSupported = false;
+      _gyroSub = null;
+    }
+  }
+
+  void _onGyroEvent(AccelerometerEvent event) {
+    // Gravity tilt, baseline-relative: the first sample after
+    // subscribing is the hold position (a phone is never held
+    // level), only the deviation from it moves the camera.
+    // Axes are device-natural (portrait): x along the short edge,
+    // y along the long edge. The stage is landscape, so the long
+    // edge is horizontal: leaning around the long edge (y) shifts
+    // the picture sideways, leaning around the short edge (x)
+    // shifts it vertically. If the direction feels inverted on
+    // device, flip the signs here — the mapping is a 2D-camera
+    // approximation of the blueprint's orbit-camera tilt.
+    final tilt = Offset(
+      math.atan2(
+        -event.y,
+        math.sqrt(event.x * event.x + event.z * event.z),
+      ),
+      math.atan2(
+        event.x,
+        math.sqrt(event.y * event.y + event.z * event.z),
+      ),
+    );
+    _gyroBaseline ??= tilt;
+    final baseline = _gyroBaseline!;
+    // Low-pass + 1° dead zone + clamp to the blueprint's ±9°
+    // azimuth / ±8° elevation (gyroTilt.ts).
+    const deadZone = 1 * math.pi / 180;
+    const maxDx = 9 * math.pi / 180;
+    const maxDy = 8 * math.pi / 180;
+    var dx = tilt.dx - baseline.dx;
+    var dy = tilt.dy - baseline.dy;
+    if (dx.abs() < deadZone) dx = 0;
+    if (dy.abs() < deadZone) dy = 0;
+    _gyroTilt = Offset(
+      _gyroTilt.dx + (dx.clamp(-maxDx, maxDx) - _gyroTilt.dx) * 0.2,
+      _gyroTilt.dy + (dy.clamp(-maxDy, maxDy) - _gyroTilt.dy) * 0.2,
+    );
   }
 
   Future<void> _loadGlitchProgram() async {
@@ -282,6 +380,9 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     // recomputes with the new tuning.
     if (oldWidget.stage.sonnetTuning != widget.stage.sonnetTuning) {
       _layoutCache.clear();
+    }
+    if (oldWidget.stage.gyroTilt != widget.stage.gyroTilt) {
+      _syncGyroSubscription();
     }
   }
 
@@ -491,6 +592,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
   void dispose() {
     _ticker.dispose();
     unawaited(_analysisSub?.cancel());
+    unawaited(_gyroSub?.cancel());
     super.dispose();
   }
 
@@ -587,6 +689,33 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         final frame = _cameraFrame(shot, layout, nowMs, size);
         final transition = _transitionFrame(shot, nowMs);
         _maybeLogTimingSample(shot, layout, nowMs, frame, transition);
+        // 推镜裂光 (sonnetBeatFx.ts): the downbeat tear shares the
+        // transition glitch filter (combined by max), the downbeat
+        // flare lifts the word halo, and the smoothed treble lifts
+        // the MG line layers from 0.78 to 1. All three are dead
+        // while 智能动感模式 is not on.
+        final smartBeat = widget.stage.smartBeat;
+        final lensTearActive =
+            smartBeat.active && smartBeat.lensTearEnabled;
+        final downbeatImpact = lensTearActive
+            ? (_latestAnalysis?.downbeatImpact ?? 0)
+            : 0.0;
+        final tear = sonnetDownbeatTear(
+          downbeatImpact,
+          smartBeat.lensTearStrength,
+        );
+        final flare = sonnetDownbeatFlare(
+          downbeatImpact,
+          smartBeat.lensTearStrength,
+        );
+        final lineAlpha = lensTearActive
+            ? sonnetLineFlashAlpha(_smoothedTreble)
+            : 1.0;
+        // Line flash wraps the MG line layers in one Opacity;
+        // at 1.0 the tree is untouched (no extra layer).
+        Widget lineFlash(Widget child) => lineAlpha >= 1
+            ? child
+            : Opacity(opacity: lineAlpha, child: child);
         // Display switches come from the live SonnetTuning (the
         // parameter drawer); blueprintDefaults is only the fallback
         // shape. showOnlyText hides every MG layer — text only.
@@ -615,37 +744,41 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
             children: [
               if (showMg && mg.showBackgroundMg)
                 Positioned.fill(
-                  child: CustomPaint(
-                    painter: SonnetBackgroundHudPainter(
-                      variant: sonnetBackgroundHudVariant(layout.shotSeed),
-                      sceneSeed: layout.sceneSeed,
-                      shotSeed: layout.shotSeed,
-                      primary: theme.primary,
-                      accent: theme.accent,
-                      isEditorial: shot.kind == FoliaShotKind.editorial,
-                      isTableauOrReveal:
-                          shot.kind == FoliaShotKind.tableau ||
-                          shot.kind == FoliaShotKind.reveal,
-                      mgDensity: tuning.mgDensity,
+                  child: lineFlash(
+                    CustomPaint(
+                      painter: SonnetBackgroundHudPainter(
+                        variant: sonnetBackgroundHudVariant(layout.shotSeed),
+                        sceneSeed: layout.sceneSeed,
+                        shotSeed: layout.shotSeed,
+                        primary: theme.primary,
+                        accent: theme.accent,
+                        isEditorial: shot.kind == FoliaShotKind.editorial,
+                        isTableauOrReveal:
+                            shot.kind == FoliaShotKind.tableau ||
+                            shot.kind == FoliaShotKind.reveal,
+                        mgDensity: tuning.mgDensity,
+                      ),
                     ),
                   ),
                 ),
               if (showMg && mg.showFixedGeo)
                 Positioned.fill(
-                  child: CustomPaint(
-                    painter: SonnetFixedGeoShotPainter(
-                      variant: sonnetFixedGeoShotVariant(layout.shotSeed),
-                      seed: layout.shotSeed,
-                      radius: math.min(size.width, size.height) * 0.4,
-                      primary: theme.primary,
-                      accent: theme.accent,
-                      isChorus: layout.isChorus,
-                      // Entrance progress (blueprint sonnetShotMg.ts
-                      // updateTime): from the shot start to
-                      // max(last word start, start + 95% of the
-                      // shot duration), so long held notes keep the
-                      // geometry growing instead of freezing early.
-                      progress: _fixedGeoProgress(shot, layout, nowMs),
+                  child: lineFlash(
+                    CustomPaint(
+                      painter: SonnetFixedGeoShotPainter(
+                        variant: sonnetFixedGeoShotVariant(layout.shotSeed),
+                        seed: layout.shotSeed,
+                        radius: math.min(size.width, size.height) * 0.4,
+                        primary: theme.primary,
+                        accent: theme.accent,
+                        isChorus: layout.isChorus,
+                        // Entrance progress (blueprint sonnetShotMg.ts
+                        // updateTime): from the shot start to
+                        // max(last word start, start + 95% of the
+                        // shot duration), so long held notes keep the
+                        // geometry growing instead of freezing early.
+                        progress: _fixedGeoProgress(shot, layout, nowMs),
+                      ),
                     ),
                   ),
                 ),
@@ -672,17 +805,19 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                           1000 *
                           0.05 *
                           widget.stage.sonnetTunables.mgSwimScale,
-                      child: CustomPaint(
-                        painter: SonnetBackgroundDecorPainter(
-                          variant: sonnetBackgroundDecorVariant(
-                            layout.shotSeed,
+                      child: lineFlash(
+                        CustomPaint(
+                          painter: SonnetBackgroundDecorPainter(
+                            variant: sonnetBackgroundDecorVariant(
+                              layout.shotSeed,
+                            ),
+                            seed: layout.shotSeed,
+                            particleCount: shot.kind == FoliaShotKind.impact
+                                ? 24
+                                : 12,
+                            primary: theme.primary,
+                            accent: theme.accent,
                           ),
-                          seed: layout.shotSeed,
-                          particleCount: shot.kind == FoliaShotKind.impact
-                              ? 24
-                              : 12,
-                          primary: theme.primary,
-                          accent: theme.accent,
                         ),
                       ),
                     ),
@@ -722,7 +857,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                   ),
                 ),
               for (final placement in layout.placements)
-                _wordWidget(placement, layout, nowMs, theme),
+                _wordWidget(placement, layout, nowMs, theme, flare: flare),
             ],
           ),
         );
@@ -733,9 +868,20 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         // displacement to multiply — here or there.
         final transitionBlur =
             transition.blur * widget.stage.sonnetTunables.transitionBlurScale;
-        final transitionGlitch =
-            transition.glitch *
-            widget.stage.sonnetTunables.transitionGlitchScale;
+        // The downbeat tear shares the glitch filter, combined by
+        // max (sonnetBeatFx.ts); its seed ticks with wall time
+        // at 24Hz while the tear is the larger term.
+        final transitionGlitch = math.max(
+          transition.glitch *
+              widget.stage.sonnetTunables.transitionGlitchScale,
+          tear,
+        );
+        final glitchSeed =
+            tear >
+                transition.glitch *
+                    widget.stage.sonnetTunables.transitionGlitchScale
+            ? (nowMs * 24 ~/ 1000) % 997
+            : transition.glitchSeed;
         if (transitionBlur > 0.01) {
           content = ImageFiltered(
             imageFilter: ui.ImageFilter.blur(
@@ -751,7 +897,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
           // Uniform layout: vec2 uSize is set by the engine;
           // float uAmount is slot 2, float uSeed is slot 3.
           shader.setFloat(2, transitionGlitch);
-          shader.setFloat(3, transition.glitchSeed);
+          shader.setFloat(3, glitchSeed.toDouble());
           content = ImageFiltered(
             imageFilter: ui.ImageFilter.shader(shader),
             child: content,
@@ -1381,20 +1527,32 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     final intensity =
         widget.stage.sonnetTuning.cameraIntensity * tunables.cameraScale;
     final breathScale = tunables.breathScale;
+    // Gyro tilt (gyroTilt.ts): baseline-relative tilt, gain-scaled,
+    // as an extra camera translation. ±9° at gain 1 ≈ 0.05 of the
+    // stage width — a gentle shift, like holding a camera.
+    final gyro = _gyroTilt * widget.stage.gyroTilt.gain;
     final dx =
         (frame.x + breath.x * breathWeight * breathScale) *
-        intensity *
-        size.width;
+            intensity *
+            size.width +
+        gyro.dx * 0.32 * size.width;
     final dy =
         (frame.y + breath.y * breathWeight * breathScale) *
-        intensity *
-        size.height;
+            intensity *
+            size.height +
+        gyro.dy * 0.32 * size.height;
     // Foundation camera zoom (slow push-in over the shot) composed
     // with the blueprint motion frame's relative scale.
     final foundationZoom =
         shot.camera.startScale +
         (shot.camera.endScale - shot.camera.startScale) * eased;
-    final impact = _latestAnalysis?.beatImpact ?? 0;
+    // Beat punch (推镜裂光): only while 智能动感模式 is on and the
+    // effect itself is enabled — off / 只用已分析 leave the camera
+    // exactly as the shot framed it.
+    final smartBeat = widget.stage.smartBeat;
+    final lensTearActive =
+        smartBeat.active && smartBeat.lensTearEnabled;
+    final impact = lensTearActive ? (_latestAnalysis?.beatImpact ?? 0) : 0.0;
     final zoom =
         foundationZoom *
         (1 +
@@ -1534,8 +1692,9 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     _WordPlacement placement,
     _ShotLayout layout,
     int nowMs,
-    FoliaTheme theme,
-  ) {
+    FoliaTheme theme, {
+    double flare = 0,
+  }) {
     final word = placement.word;
     final isEmphasis =
         placement.role == SonnetRole.hero ||
@@ -1552,9 +1711,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     final color = theme.primary.withValues(
       alpha: glyph.alpha,
     );
+    // Downbeat flare (sonnetBeatFx.ts): halo alpha = base +
+    // (1 − base) × flare, capped at 1.
+    final haloBase = 0.8 * glyph.haloAlpha;
     final glow = Shadow(
       color: theme.accent.withValues(
-        alpha: 0.8 * glyph.haloAlpha,
+        alpha: math.min(1, haloBase + (1 - haloBase) * flare),
       ),
       blurRadius: sonnetGlowBlur(fontSize),
     );

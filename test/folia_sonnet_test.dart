@@ -294,6 +294,29 @@ void main() {
         closeTo(-sonnetBeatRotation(1, 1), 1e-9),
       );
     });
+
+    test('lens tear is 0.6x the downbeat envelope, flare 0.7x', () {
+      expect(sonnetDownbeatTear(1, 1), closeTo(0.6, 1e-9));
+      expect(sonnetDownbeatTear(1, 0.5), closeTo(0.3, 1e-9));
+      expect(sonnetDownbeatTear(0, 2), 0);
+      expect(sonnetDownbeatFlare(1, 1), closeTo(0.7, 1e-9));
+      expect(sonnetDownbeatFlare(0.5, 2), closeTo(0.7, 1e-9));
+    });
+
+    test('line flash lifts the MG layers from 0.78 to 1 by treble', () {
+      expect(sonnetLineFlashAlpha(0), closeTo(0.78, 1e-9));
+      expect(sonnetLineFlashAlpha(1), closeTo(1, 1e-9));
+      expect(sonnetLineFlashAlpha(0.5), closeTo(0.89, 1e-9));
+    });
+
+    test('treble smoothing attacks fast and releases slow', () {
+      // Raw 0.39 -> target 1: one tick moves 25% of the way.
+      expect(sonnetSmoothTreble(0, 0.39), closeTo(0.25, 1e-9));
+      // Raw 0.04 -> target 0: one tick moves 8% of the way down.
+      expect(sonnetSmoothTreble(1, 0.04), closeTo(0.92, 1e-9));
+      // Below the 0.04 floor the target is 0 too.
+      expect(sonnetSmoothTreble(0.5, 0), closeTo(0.46, 1e-9));
+    });
   });
 
   group('sonnet registration', () {
