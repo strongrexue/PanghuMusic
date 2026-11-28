@@ -640,9 +640,159 @@ class SonnetBackgroundHudPainter extends CustomPainter {
 }
 
 /// The 6 background decor arrangements (scatter, orbit,
-/// edge-band, corner-clusters, constellation, twin-columns).
-/// (sonnetBackgroundDecor.ts). Each particle carries its type,
-/// a size of 4 + (seed + i) % 12 px, and alpha 0.55 + hash01 × 0.3.
+/// edge-band, corner-clusters, constellation, twin-columns),
+/// ported from sonnetBackgroundDecor.ts: each variant pairs a
+/// shape palette with a seeded arrangement, so consecutive shots
+/// read as clearly different ornament systems. Each particle
+/// carries a size of 4 + (seed + i) % 12 px, a colour of primary
+/// on even indices / accent on odd ones, and alpha
+/// 0.55 + hash01(seed, i, 59) × 0.3.
+///
+/// Orbit (variant 1) is two concentric rings (0.36 / 0.62 × the
+/// stage's short side, squashed 0.86 vertically) with the
+/// particles spread evenly around them, so the ring reads as a
+/// dashed circle. The blueprint places the particles once per
+/// shot: the ring itself never rotates or travels along the ring
+/// — "particles advance along the ring" in the blueprint comment
+/// describes the even angular spread of the placement, not
+/// motion. The only motion the ring gets is the whole-frame
+/// camera beat punch (sonnetBeatFx.ts; the stage applies it via
+/// sonnetBeatZoom / sonnetBeatRotation) plus the icon breathing,
+/// which our theme has no icons for — so do not add a rotation
+/// or drift to this painter.
+enum SonnetDecorShape {
+  square,
+  diamond,
+  sparkle,
+  plus,
+  ring,
+  triangle,
+  hexagon,
+  bar,
+  dot,
+  chevron,
+}
+
+/// Shape palettes per decor variant (sonnetBackgroundDecor.ts
+/// SHAPE_PALETTES).
+const List<List<SonnetDecorShape>> sonnetDecorPalettes = [
+  [SonnetDecorShape.square, SonnetDecorShape.diamond, SonnetDecorShape.sparkle],
+  [SonnetDecorShape.ring, SonnetDecorShape.hexagon, SonnetDecorShape.dot],
+  [SonnetDecorShape.bar, SonnetDecorShape.plus, SonnetDecorShape.square],
+  [SonnetDecorShape.triangle, SonnetDecorShape.diamond, SonnetDecorShape.plus],
+  [SonnetDecorShape.dot, SonnetDecorShape.ring, SonnetDecorShape.sparkle],
+  [SonnetDecorShape.chevron, SonnetDecorShape.bar, SonnetDecorShape.hexagon],
+];
+
+/// The shape of decor particle [index] (sonnetBackgroundDecor.ts:
+/// palette[(seed + i) % palette.length]).
+SonnetDecorShape sonnetBackgroundDecorShape(
+  int variant,
+  int seed,
+  int index,
+) =>
+    sonnetDecorPalettes[variant % 6][(seed + index) % 3];
+
+/// Seeded position/rotation of decor particle [index] for each
+/// arrangement (sonnetBackgroundDecor.ts resolvePlacement).
+/// Offsets are relative to the stage centre; rotation is the
+/// particle's own orientation (tangential on the orbit rings).
+({Offset offset, double rotation}) sonnetBackgroundDecorPlacement(
+  int variant,
+  int index,
+  int count,
+  int seed,
+  Size size,
+) {
+  final hw = size.width / 2;
+  final hh = size.height / 2;
+  final radius = math.min(size.width, size.height);
+  double jitter(int salt, double range) =>
+      (sonnetHash01(seed, index, salt) - 0.5) * range;
+  final baseRotation = sonnetHash01(seed, index, 11) * math.pi * 2;
+  switch (variant % 6) {
+    case 1: {
+      // Two concentric orbit rings; particles advance along the ring.
+      final ring = index % 2;
+      final ringRadius = radius * (0.36 + ring * 0.26);
+      final angle =
+          (index / count) * math.pi * 4 + jitter(13, 0.35);
+      return (
+        offset: Offset(
+          math.cos(angle) * ringRadius,
+          math.sin(angle) * ringRadius * 0.86,
+        ),
+        rotation: angle + math.pi / 2,
+      );
+    }
+    case 2: {
+      // Alternating top/bottom edge band.
+      final side = index % 2 == 0 ? -1.0 : 1.0;
+      final t = (index ~/ 2 + 0.5) / math.max(1, count ~/ 2);
+      return (
+        offset: Offset(
+          -hw + size.width * (0.06 + 0.88 * t) + jitter(17, size.width * 0.03),
+          side * hh * 0.78 + jitter(19, size.height * 0.05),
+        ),
+        rotation: side < 0 ? 0 : math.pi,
+      );
+    }
+    case 3: {
+      // Loose clusters anchored at the four corners.
+      final corner = index % 4;
+      final sx = corner % 2 == 0 ? -1.0 : 1.0;
+      final sy = corner < 2 ? -1.0 : 1.0;
+      return (
+        offset: Offset(
+          sx * hw * 0.68 + jitter(23, size.width * 0.12),
+          sy * hh * 0.62 + jitter(29, size.height * 0.12),
+        ),
+        rotation: baseRotation,
+      );
+    }
+    case 4: {
+      // Jittered constellation grid.
+      const cols = 6;
+      const rows = 4;
+      final col = index % cols;
+      final row = (index ~/ cols) % rows;
+      return (
+        offset: Offset(
+          -hw * 0.8 +
+              (col / (cols - 1)) * hw * 1.6 +
+              jitter(31, size.width * 0.06),
+          -hh * 0.72 +
+              (row / (rows - 1)) * hh * 1.44 +
+              jitter(37, size.height * 0.06),
+        ),
+        rotation: baseRotation,
+      );
+    }
+    case 5: {
+      // Mirrored left/right vertical columns.
+      final side = index % 2 == 0 ? -1.0 : 1.0;
+      final t = (index ~/ 2 + 0.5) / math.max(1, (count + 1) ~/ 2);
+      return (
+        offset: Offset(
+          side * hw * 0.74 + jitter(41, size.width * 0.04),
+          -hh * 0.8 + t * hh * 1.6 + jitter(43, size.height * 0.05),
+        ),
+        rotation: side < 0 ? math.pi : 0,
+      );
+    }
+    default: {
+      // Classic uniform scatter (original behavior).
+      return (
+        offset: Offset(
+          -hw + size.width * sonnetHash01(seed, index, 47),
+          -hh + size.height * sonnetHash01(seed, index, 53),
+        ),
+        rotation: baseRotation,
+      );
+    }
+  }
+}
+
 class SonnetBackgroundDecorPainter extends CustomPainter {
   const SonnetBackgroundDecorPainter({
     required this.variant,
@@ -662,98 +812,138 @@ class SonnetBackgroundDecorPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.translate(size.width / 2, size.height / 2);
-    final rng = sonnetMulberry32(seed);
-    final offsets = <Offset>[];
-    final sizes = <double>[];
-    final alphas = <double>[];
     for (var i = 0; i < particleCount; i++) {
-      sizes.add((4 + (seed + i) % 12).toDouble());
-      alphas.add(
-        0.55 + sonnetHash01(seed, i, 0x1234) * 0.3,
+      final pSize = (4 + (seed + i) % 12).toDouble();
+      final alpha = 0.55 + sonnetHash01(seed, i, 59) * 0.3;
+      final color = i % 2 == 0 ? primary : accent;
+      final placement = sonnetBackgroundDecorPlacement(
+        variant,
+        i,
+        particleCount,
+        seed,
+        size,
       );
-      switch (variant % 6) {
-        case 0: // scatter
-          offsets.add(
-            Offset(
-              (rng() * 2 - 1) * size.width * 0.45,
-              (rng() * 2 - 1) * size.height * 0.45,
-            ),
-          );
-        case 1: // orbit
-          final angle = rng() * math.pi * 2;
-          final radius =
-              math.min(size.width, size.height) * 0.35 +
-              rng() * size.width * 0.05;
-          offsets.add(
-            Offset(
-              math.cos(angle) * radius,
-              math.sin(angle) * radius,
-            ),
-          );
-        case 2: // edge-band
-          offsets.add(
-            Offset(
-              (rng() * 2 - 1) * size.width * 0.45,
-              (rng() > 0.5
-                      ? size.height * 0.45
-                      : -size.height * 0.45) +
-                  (rng() * 2 - 1) * size.height * 0.05,
-            ),
-          );
-        case 3: // corner-clusters
-          final corner = rng() > 0.5 ? 1 : -1;
-          offsets.add(
-            Offset(
-              corner * size.width * 0.4 + (rng() * 2 - 1) * 40,
-              corner * size.height * 0.4 + (rng() * 2 - 1) * 40,
-            ),
-          );
-        case 4: // constellation
-          offsets.add(
-            Offset(
-              (rng() * 2 - 1) * size.width * 0.4,
-              (rng() * 2 - 1) * size.height * 0.4,
-            ),
-          );
-        case 5: // twin-columns
-          final side = rng() > 0.5 ? 1 : -1;
-          offsets.add(
-            Offset(
-              side * size.width * 0.4 + (rng() * 2 - 1) * 20,
-              (rng() * 2 - 1) * size.height * 0.4,
-            ),
-          );
-      }
-    }
-    for (var i = 0; i < particleCount; i++) {
-      final offset = offsets[i];
-      final particleSize = sizes[i];
-      final alpha = alphas[i];
-      final color = i % 3 == 0 ? accent : primary;
-      final paint = Paint()
-        ..color = color.withValues(alpha: alpha)
-        ..style = PaintingStyle.fill;
-      if (i % 3 == 0) {
-        canvas.drawCircle(offset, particleSize * 0.4, paint);
-      } else if (i % 3 == 1) {
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: offset,
-            width: particleSize,
-            height: particleSize,
-          ),
-          paint,
-        );
-      } else {
-        final path = Path()
-          ..moveTo(offset.dx, offset.dy - particleSize / 2)
-          ..lineTo(offset.dx + particleSize / 2, offset.dy + particleSize / 2)
-          ..lineTo(offset.dx - particleSize / 2, offset.dy + particleSize / 2)
-          ..close();
-        canvas.drawPath(path, paint);
-      }
+      canvas.save();
+      canvas.translate(placement.offset.dx, placement.offset.dy);
+      canvas.rotate(placement.rotation);
+      _paintShape(
+        canvas,
+        sonnetBackgroundDecorShape(variant, seed, i),
+        pSize,
+        color,
+        alpha,
+      );
+      canvas.restore();
     }
     canvas.restore();
+  }
+
+  /// One particle glyph centred on (0, 0); [pSize] is the nominal
+  /// half-size (sonnetBackgroundDecor.ts drawShape).
+  void _paintShape(
+    Canvas canvas,
+    SonnetDecorShape shape,
+    double pSize,
+    Color color,
+    double alpha,
+  ) {
+    double scaled(double factor) =>
+        math.min(1.0, math.max(0.0, alpha * factor));
+    Paint fill(double factor) => Paint()
+      ..color = color.withValues(alpha: scaled(factor))
+      ..style = PaintingStyle.fill;
+    Paint stroke(double width, double factor) => Paint()
+      ..color = color.withValues(alpha: scaled(factor))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    switch (shape) {
+      case SonnetDecorShape.diamond:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, -pSize)
+            ..lineTo(pSize, 0)
+            ..lineTo(0, pSize)
+            ..lineTo(-pSize, 0)
+            ..close(),
+          fill(0.85),
+        );
+      case SonnetDecorShape.sparkle:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, -pSize * 1.5)
+            ..quadraticBezierTo(0, 0, pSize * 1.5, 0)
+            ..quadraticBezierTo(0, 0, 0, pSize * 1.5)
+            ..quadraticBezierTo(0, 0, -pSize * 1.5, 0)
+            ..quadraticBezierTo(0, 0, 0, -pSize * 1.5)
+            ..close(),
+          fill(1.2),
+        );
+      case SonnetDecorShape.plus:
+        final arm = pSize * 0.34;
+        final paint = fill(0.9);
+        canvas.drawRect(
+          Rect.fromLTWH(-pSize, -arm, pSize * 2, arm * 2),
+          paint,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(-arm, -pSize, arm * 2, pSize * 2),
+          paint,
+        );
+      case SonnetDecorShape.ring:
+        canvas.drawCircle(
+          Offset.zero,
+          pSize,
+          stroke(math.max(1, pSize * 0.22), 0.9),
+        );
+      case SonnetDecorShape.triangle:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, -pSize)
+            ..lineTo(pSize * 0.9, pSize * 0.7)
+            ..lineTo(-pSize * 0.9, pSize * 0.7)
+            ..close(),
+          fill(0.85),
+        );
+      case SonnetDecorShape.hexagon:
+        final path = Path();
+        for (var j = 0; j <= 6; j++) {
+          final angle = (j * math.pi) / 3;
+          final point = Offset(
+            math.sin(angle) * pSize,
+            -math.cos(angle) * pSize,
+          );
+          if (j == 0) {
+            path.moveTo(point.dx, point.dy);
+          } else {
+            path.lineTo(point.dx, point.dy);
+          }
+        }
+        canvas.drawPath(path, stroke(math.max(1, pSize * 0.16), 1.0));
+      case SonnetDecorShape.bar:
+        canvas.drawRect(
+          Rect.fromLTWH(-pSize, -pSize * 0.18, pSize * 2, pSize * 0.36),
+          fill(0.85),
+        );
+      case SonnetDecorShape.dot:
+        canvas.drawCircle(Offset.zero, pSize * 0.34, fill(1.0));
+      case SonnetDecorShape.chevron:
+        canvas.drawPath(
+          Path()
+            ..moveTo(-pSize * 0.5, -pSize * 0.55)
+            ..lineTo(pSize * 0.35, 0)
+            ..lineTo(-pSize * 0.5, pSize * 0.55),
+          stroke(math.max(1.5, pSize * 0.2), 1.0),
+        );
+      case SonnetDecorShape.square:
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: pSize,
+            height: pSize,
+          ),
+          fill(1.0),
+        );
+    }
   }
 
   @override

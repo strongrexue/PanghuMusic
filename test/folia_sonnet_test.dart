@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -781,6 +783,128 @@ void main() {
           sonnetSceneHairlineCount(seed),
           inInclusiveRange(9, 14),
         );
+      }
+    });
+
+    test('decor orbit is two even concentric rings, tangentially turned', () {
+      // Blueprint (sonnetBackgroundDecor.ts): two rings at 0.36 /
+      // 0.62 × the short side, squashed 0.86 vertically, particles
+      // spread evenly by (i / count) × 4π — the ring reads as a
+      // dashed circle, and it is placed once per shot, never rotated.
+      const size = Size(800, 400);
+      const seed = 12345;
+      const count = 12;
+      for (var i = 0; i < count; i++) {
+        final placement = sonnetBackgroundDecorPlacement(1, i, count, seed, size);
+        final ring = i % 2;
+        final ringRadius = 400 * (0.36 + ring * 0.26);
+        // On the ring's ellipse.
+        final r = math.sqrt(
+          math.pow(placement.offset.dx / ringRadius, 2) +
+          math.pow(placement.offset.dy / (ringRadius * 0.86), 2),
+        );
+        expect(r, closeTo(1.0, 1e-9));
+        // Even angular spread plus the seeded jitter (salt 13, ±0.175).
+        final angle = math.atan2(
+          placement.offset.dy / 0.86,
+          placement.offset.dx,
+        );
+        final expected =
+            (i / count) * math.pi * 4 +
+            (sonnetHash01(seed, i, 13) - 0.5) * 0.35;
+        final diff = (angle - expected + math.pi * 3) % (math.pi * 2) - math.pi;
+        expect(diff.abs(), lessThan(1e-9));
+        // Tangential orientation (compared modulo 2π: the stored
+        // rotation is the unwrapped shot angle + π/2).
+        final rotDiff =
+            (placement.rotation - (angle + math.pi / 2) + math.pi) %
+                    (math.pi * 2) -
+                math.pi;
+        expect(rotDiff.abs(), lessThan(1e-9));
+      }
+      // Inner ring is 0.36 × 400, outer 0.62 × 400 — two distinct rings.
+      final inner = sonnetBackgroundDecorPlacement(1, 0, count, seed, size);
+      final outer = sonnetBackgroundDecorPlacement(1, 1, count, seed, size);
+      expect(inner.offset.distance, lessThan(outer.offset.distance));
+    });
+
+    test('decor orbit palette is ring / hexagon / dot, not solid blobs', () {
+      for (var seed = 0; seed < 6; seed++) {
+        for (var i = 0; i < 6; i++) {
+          expect(
+            sonnetBackgroundDecorShape(1, seed, i),
+            [
+              SonnetDecorShape.ring,
+              SonnetDecorShape.hexagon,
+              SonnetDecorShape.dot,
+            ][(seed + i) % 3],
+          );
+        }
+      }
+      // Every variant has its own 3-shape palette.
+      for (var variant = 0; variant < 6; variant++) {
+        final shapes = {
+          for (var i = 0; i < 3; i++)
+            sonnetBackgroundDecorShape(variant, 0, i),
+        };
+        expect(shapes.length, 3);
+      }
+    });
+
+    test('decor arrangements keep their blueprint layout invariants', () {
+      const size = Size(800, 400);
+      const seed = 777;
+      const count = 12;
+      for (var i = 0; i < count; i++) {
+        // Edge-band alternates top / bottom.
+        final edge = sonnetBackgroundDecorPlacement(2, i, count, seed, size);
+        expect(edge.offset.dy.sign, i % 2 == 0 ? -1 : 1);
+        // Corner-clusters: one particle per corner quadrant.
+        final corner =
+            sonnetBackgroundDecorPlacement(3, i, count, seed, size);
+        expect(corner.offset.dx.sign, (i % 4) % 2 == 0 ? -1 : 1);
+        expect(corner.offset.dy.sign, (i % 4) < 2 ? -1 : 1);
+        // Twin-columns mirror left / right.
+        final columns =
+            sonnetBackgroundDecorPlacement(5, i, count, seed, size);
+        expect(columns.offset.dx.sign, i % 2 == 0 ? -1 : 1);
+        // Scatter and constellation stay inside the stage.
+        final scatter =
+            sonnetBackgroundDecorPlacement(0, i, count, seed, size);
+        expect(scatter.offset.dx.abs(), lessThanOrEqualTo(400));
+        expect(scatter.offset.dy.abs(), lessThanOrEqualTo(200));
+        final constellation =
+            sonnetBackgroundDecorPlacement(4, i, count, seed, size);
+        expect(constellation.offset.dx.abs(), lessThanOrEqualTo(400));
+        expect(constellation.offset.dy.abs(), lessThanOrEqualTo(200));
+      }
+    });
+
+    test('decor painter draws all variants in light and dark palettes', () {
+      // Smoke: every shape glyph (all 10) is exercised across the
+      // 6 variants, both particle counts, without throwing — the
+      // light palette is the dark ink on the daylight base from
+      // the verification video.
+      const palettes = [
+        (primary: Color(0xFF1C1917), accent: Color(0xFFFFB547)),
+        (primary: Colors.white, accent: Color(0xFFFFB547)),
+      ];
+      for (final palette in palettes) {
+        for (var variant = 0; variant < 6; variant++) {
+          for (final count in [12, 24]) {
+            final recorder = ui.PictureRecorder();
+            final canvas = Canvas(recorder);
+            // Rebuilt per variant/count like the stage does.
+            SonnetBackgroundDecorPainter(
+              variant: variant,
+              seed: 12345,
+              particleCount: count,
+              primary: palette.primary,
+              accent: palette.accent,
+            ).paint(canvas, const Size(800, 400));
+            recorder.endRecording();
+          }
+        }
       }
     });
 
