@@ -46,7 +46,7 @@ void main() {
   vec3 color = vec3(
     texture(uTexture, rUv).r,
     texture(uTexture, distorted).g,
-    texture(uTexture, bUv).b,
+    texture(uTexture, bUv).b
   );
 
   // Halftone: dot radius follows darkness (print behaviour:
