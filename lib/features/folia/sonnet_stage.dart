@@ -771,7 +771,6 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                         radius: math.min(size.width, size.height) * 0.4,
                         primary: theme.primary,
                         accent: theme.accent,
-                        isChorus: layout.isChorus,
                         // Entrance progress (blueprint sonnetShotMg.ts
                         // updateTime): from the shot start to
                         // max(last word start, start + 95% of the

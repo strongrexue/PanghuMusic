@@ -1171,9 +1171,10 @@ List<SonnetFixedGeoCommand> sonnetFixedGeoHatch(
 }
 
 /// Stagger groups for the blueprint-faithful fixed-geo variants
-/// (sonnetFixedGeoVariants.ts). Only disc-ring (2) and cross-ring
-/// (7) are built here — the other six keep the earlier port's
-/// static geometry (see SonnetFixedGeoShotPainter).
+/// (sonnetFixedGeoVariants.ts): all 8 variants, each a small
+/// off-centre composition (solid fills + hollow strokes + one
+/// hatch patch) drawn with the shared entrance stagger (see
+/// [SonnetFixedGeoShotPainter]).
 ///
 /// The blueprint's accent alternates per seed: even seeds take the
 /// secondary colour (our accent), odd seeds the primary. Alphas are
@@ -1199,7 +1200,111 @@ List<SonnetFixedGeoGroup> sonnetFixedGeoGroups({
       Path()..addOval(Rect.fromCircle(center: center, radius: circleRadius));
   Path rect(double x, double y, double w, double h) =>
       Path()..addRect(Rect.fromLTWH(x, y, w, h));
+  Path diamond(double cx, double cy, double halfDiagonal) => Path()
+    ..moveTo(cx, cy - halfDiagonal)
+    ..lineTo(cx + halfDiagonal, cy)
+    ..lineTo(cx, cy + halfDiagonal)
+    ..lineTo(cx - halfDiagonal, cy)
+    ..lineTo(cx, cy - halfDiagonal);
+  Path triangle(Offset a, Offset b, Offset c) => Path()
+    ..moveTo(a.dx, a.dy)
+    ..lineTo(b.dx, b.dy)
+    ..lineTo(c.dx, c.dy)
+    ..lineTo(a.dx, a.dy);
   switch (variant % 8) {
+    case 0: // classic-blocks: solid block + hollow frame + hatch patch.
+      final hatchX = -r * 0.3;
+      final hatchY = -r * 0.4;
+      final hatchW = r * 0.4;
+      final hatchH = r * 0.25;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: rect(-r * 0.4, -r * 0.2, r * 0.6, r * 0.15),
+              paint: fill(primary, 0.7),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(-r * 0.4, -r * 0.2, r * 0.6, r * 0.15),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(-r * 0.1, r * 0.1, r * 0.5, r * 0.3),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    case 1: // twin-pillars: solid pillar + taller hollow frame + hatch strip.
+      final hatchX = -r * 0.14;
+      final hatchY = -r * 0.2;
+      final hatchW = r * 0.12;
+      final hatchH = r * 0.4;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: rect(-r * 0.34, -r * 0.28, r * 0.12, r * 0.56),
+              paint: fill(geoAccent, 0.65),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(-r * 0.34, -r * 0.28, r * 0.12, r * 0.56),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(
+                -r * 0.34 + r * 0.035,
+                -r * 0.28 + r * 0.035,
+                r * 0.05,
+                r * 0.49,
+              ),
+              paint: fill(primary, 0.35),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                -r * 0.34 + r * 0.035,
+                -r * 0.28 + r * 0.035,
+                r * 0.05,
+                r * 0.49,
+              ),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(r * 0.06, -r * 0.34, r * 0.28, r * 0.68),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(
+                r * 0.06 + r * 0.04,
+                -r * 0.34 + r * 0.04,
+                r * 0.2,
+                r * 0.6,
+              ),
+              paint: stroke(primary, 1, 0.3),
+              isStroke: true,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            5,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
     case 2: // disc-ring: small solid disc + smaller solid core +
       // off-centre hollow ring + hatch chord.
       final hatchX = r * 0.02;
@@ -1226,6 +1331,258 @@ List<SonnetFixedGeoGroup> sonnetFixedGeoGroups({
             ),
             SonnetFixedGeoCommand(
               path: circle(Offset(r * 0.14, -r * 0.06), r * 0.22),
+              paint: stroke(primary, 1, 0.3),
+              isStroke: true,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            5,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    case 3: // diamond-pair: large hollow diamond + small solid companion + hatch.
+      final direction = seed.isEven ? 1.0 : -1.0;
+      final dr = r * 0.3;
+      final cx = -r * 0.08 * direction;
+      final sr = r * 0.11;
+      final sx = r * 0.3 * direction;
+      final sy = -r * 0.2;
+      final hatchX = sx - sr * 0.8;
+      final hatchY = r * 0.16;
+      final hatchW = sr * 1.6;
+      final hatchH = sr * 1.2;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: diamond(cx, 0, dr),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: diamond(cx, 0, dr * 0.7),
+              paint: stroke(primary, 1, 0.3),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: diamond(sx, sy, sr),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            4,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    case 4: // stripe-stack: solid / hollow / thin accent stripes + hatch.
+      final direction = seed.isEven ? 1.0 : -1.0;
+      final hatchX = r * 0.26 * direction;
+      final hatchY = -r * 0.3;
+      final hatchW = r * 0.12;
+      final hatchH = r * 0.6;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: rect(
+                -r * 0.36 * direction - r * 0.2,
+                -r * 0.26,
+                r * 0.56,
+                r * 0.09,
+              ),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                -r * 0.36 * direction - r * 0.2,
+                -r * 0.26,
+                r * 0.56,
+                r * 0.09,
+              ),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(-r * 0.28, -r * 0.06, r * 0.56, r * 0.16),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(-r * 0.2 * direction, r * 0.2, r * 0.4, r * 0.045),
+              paint: fill(primary, 0.5),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                -r * 0.2 * direction,
+                r * 0.2,
+                r * 0.4,
+                r * 0.045,
+              ),
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            5,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    case 5: // corner-els: two thick corner Ls + hollow centre square + hatch.
+      final direction = seed.isEven ? 1.0 : -1.0;
+      final arm = r * 0.24;
+      final thick = r * 0.07;
+      final x1 = -r * 0.3 * direction;
+      final y1 = -r * 0.24;
+      final x2 = r * 0.3 * direction;
+      final y2 = r * 0.24;
+      final hatchX = -r * 0.09 * direction;
+      final hatchY = r * 0.02;
+      final hatchW = r * 0.16;
+      final hatchH = r * 0.1;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: rect(
+                x1 - (direction < 0 ? arm : 0),
+                y1,
+                arm,
+                thick,
+              ),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                x1 - (direction < 0 ? arm : 0),
+                y1,
+                arm,
+                thick,
+              ),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(
+                direction < 0 ? x1 - arm : x1,
+                y1,
+                thick,
+                arm,
+              ),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                direction < 0 ? x1 - arm : x1,
+                y1,
+                thick,
+                arm,
+              ),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(
+                direction < 0 ? x2 : x2 - arm,
+                y2 - thick,
+                arm,
+                thick,
+              ),
+              paint: fill(primary, 0.55),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                direction < 0 ? x2 : x2 - arm,
+                y2 - thick,
+                arm,
+                thick,
+              ),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(
+                direction < 0 ? x2 + arm - thick : x2 - thick,
+                y2 - arm,
+                thick,
+                arm,
+              ),
+              paint: fill(primary, 0.55),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(
+                direction < 0 ? x2 + arm - thick : x2 - thick,
+                y2 - arm,
+                thick,
+                arm,
+              ),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(-r * 0.13, -r * 0.13, r * 0.26, r * 0.26),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            4,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    case 6: // twin-wedges: solid up wedge + hollow down wedge + hatch.
+      final direction = seed.isEven ? 1.0 : -1.0;
+      final wx = -r * 0.14 * direction;
+      final hx = r * 0.16 * direction;
+      final hatchX = -r * 0.3 * direction - r * 0.05;
+      final hatchY = r * 0.1;
+      final hatchW = r * 0.2;
+      final hatchH = r * 0.18;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: triangle(
+                Offset(wx, -r * 0.3),
+                Offset(wx + r * 0.24, r * 0.02),
+                Offset(wx - r * 0.24, r * 0.02),
+              ),
+              paint: fill(geoAccent, 0.6),
+              isStroke: false,
+            ),
+            SonnetFixedGeoCommand(
+              path: triangle(
+                Offset(hx, r * 0.3),
+                Offset(hx + r * 0.24, -r * 0.02),
+                Offset(hx - r * 0.24, -r * 0.02),
+              ),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: triangle(
+                Offset(hx, r * 0.2),
+                Offset(hx + r * 0.15, 0),
+                Offset(hx - r * 0.15, 0),
+              ),
               paint: stroke(primary, 1, 0.3),
               isStroke: true,
             ),
@@ -1298,18 +1655,14 @@ List<SonnetFixedGeoGroup> sonnetFixedGeoGroups({
   }
 }
 
-/// Shot-level fixed geometry (sonnetFixedGeoVariants.ts): 8
+/// Shot-level fixed geometry (sonnetFixedGeoVariants.ts): all 8
 /// variants (classic-blocks, twin-pillars, disc-ring,
 /// diamond-pair, stripe-stack, corner-els, twin-wedges,
-/// cross-ring) plus hatching. Alpha 0.4 (chorus) / 0.25
-/// (sonnetTextFixedGeo.ts).
-///
-/// disc-ring (2) and cross-ring (7) are ported faithfully from the
-/// blueprint (small off-centre compositions + hatch + entrance
-/// stagger, see [sonnetFixedGeoGroups]); the other six variants
-/// still draw the earlier port's static centred geometry, which
-/// diverges from the blueprint in the same way (oversized centred
-/// shapes, no hatch, no stagger) — a follow-up batch, not this one.
+/// cross-ring), each a small off-centre composition (solid fills +
+/// hollow strokes + one hatch patch) drawn with the shared
+/// entrance stagger — see [sonnetFixedGeoGroups]. Alphas are the
+/// blueprint's own per-shape values; the blueprint has no
+/// chorus/verse layer dimming for this layer.
 class SonnetFixedGeoShotPainter extends CustomPainter {
   const SonnetFixedGeoShotPainter({
     required this.variant,
@@ -1317,7 +1670,6 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
     required this.radius,
     required this.primary,
     required this.accent,
-    required this.isChorus,
     this.progress = 1.0,
   });
 
@@ -1326,137 +1678,25 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
   final double radius;
   final Color primary;
   final Color accent;
-  final bool isChorus;
 
   /// Shot entrance progress 0..1 (blueprint sonnetShotMg.ts
   /// updateTime: from the shot start to max(last word start,
-  /// start + 95% of the shot duration)). The staggered variants
-  /// grow with it; the static variants ignore it.
+  /// start + 95% of the shot duration)). Every variant grows
+  /// with it through the shared stagger schedule.
   final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.translate(size.width / 2, size.height / 2);
-    final alpha = (isChorus ? 0.4 : 0.25) + (seed % 10) * 0.03;
-    final primaryPaint = Paint()
-      ..color = primary.withValues(alpha: alpha)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final accentPaint = Paint()
-      ..color = accent.withValues(alpha: alpha)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    switch (variant % 8) {
-      case 0: // classic-blocks
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: const Offset(0, 0),
-            width: radius * 2,
-            height: radius * 2,
-          ),
-          primaryPaint,
-        );
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: const Offset(0, 0),
-            width: radius * 1.5,
-            height: radius * 1.5,
-          ),
-          accentPaint,
-        );
-      case 1: // twin-pillars
-        canvas.drawRect(
-          Rect.fromLTRB(
-            -radius * 1.2,
-            -radius,
-            -radius * 0.8,
-            radius,
-          ),
-          primaryPaint,
-        );
-        canvas.drawRect(
-          Rect.fromLTRB(
-            radius * 0.8,
-            -radius,
-            radius * 1.2,
-            radius,
-          ),
-          accentPaint,
-        );
-      case 2: // disc-ring (blueprint, staggered)
-      case 7: // cross-ring (blueprint, staggered)
-        for (final group in sonnetFixedGeoGroups(
-          variant: variant,
-          seed: seed,
-          radius: radius,
-          primary: primary,
-          accent: accent,
-        )) {
-          _drawStaggeredGroup(canvas, group, progress);
-        }
-      case 3: // diamond-pair
-        final diamondPath = Path()
-          ..moveTo(0, -radius)
-          ..lineTo(radius, 0)
-          ..lineTo(0, radius)
-          ..lineTo(-radius, 0)
-          ..close();
-        canvas.drawPath(diamondPath, primaryPaint);
-        final innerDiamondPath = Path()
-          ..moveTo(0, -radius * 0.7)
-          ..lineTo(radius * 0.7, 0)
-          ..lineTo(0, radius * 0.7)
-          ..lineTo(-radius * 0.7, 0)
-          ..close();
-        canvas.drawPath(innerDiamondPath, accentPaint);
-      case 4: // stripe-stack
-        for (var i = 0; i < 5; i++) {
-          canvas.drawLine(
-            Offset(-radius, -radius + i * radius * 0.5),
-            Offset(radius, -radius + i * radius * 0.5),
-            i % 2 == 0 ? primaryPaint : accentPaint,
-          );
-        }
-      case 5: // corner-els
-        final cornerLength = radius * 0.5;
-        final cornerPaint = Paint()
-          ..color = primary.withValues(alpha: alpha)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2;
-        canvas.drawLine(
-          const Offset(0, 0),
-          Offset(-cornerLength, 0),
-          cornerPaint,
-        );
-        canvas.drawLine(
-          const Offset(0, 0),
-          Offset(0, -cornerLength),
-          cornerPaint,
-        );
-        canvas.drawLine(
-          const Offset(0, 0),
-          Offset(cornerLength, 0),
-          cornerPaint,
-        );
-        canvas.drawLine(
-          const Offset(0, 0),
-          Offset(0, cornerLength),
-          cornerPaint,
-        );
-      case 6: // twin-wedges
-        final wedgePath = Path()
-          ..moveTo(-radius, -radius)
-          ..lineTo(radius, radius)
-          ..lineTo(-radius, radius)
-          ..close();
-        canvas.drawPath(wedgePath, primaryPaint);
-        final wedgePath2 = Path()
-          ..moveTo(radius, -radius)
-          ..lineTo(-radius, radius)
-          ..lineTo(radius, radius)
-          ..close();
-        canvas.drawPath(wedgePath2, accentPaint);
+    for (final group in sonnetFixedGeoGroups(
+      variant: variant,
+      seed: seed,
+      radius: radius,
+      primary: primary,
+      accent: accent,
+    )) {
+      _drawStaggeredGroup(canvas, group, progress);
     }
     canvas.restore();
   }
@@ -1545,7 +1785,6 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
       oldDelegate.radius != radius ||
       oldDelegate.primary != primary ||
       oldDelegate.accent != accent ||
-      oldDelegate.isChorus != isChorus ||
       oldDelegate.progress != progress;
 }
 

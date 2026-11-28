@@ -919,6 +919,245 @@ void main() {
       );
     });
 
+    test('classic-blocks is a solid block + hollow frame + hatch', () {
+      // Blueprint sonnetFixedGeoVariants.ts drawClassicBlocks, r = 100.
+      final groups = sonnetFixedGeoGroups(
+        variant: 0,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 2);
+      expect(main[0].isStroke, isFalse); // solid block, primary 0.7
+      expect(main[0].wipeRect, isNotNull); // rect fills wipe
+      expect(main[1].isStroke, isTrue); // hollow frame
+      // Hatch patch (-0.3r, -0.4r, 0.4r, 0.25r, spacing 6):
+      // i from -40 while < 65, step 6 -> 18 lines.
+      expect(groups[1].commands.length, 18);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(-100 * 0.3, -100 * 0.4, 100 * 0.4, 100 * 0.25),
+      );
+    });
+
+    test('twin-pillars is a solid pillar + hollow frame + hatch', () {
+      // Blueprint drawTwinPillars, r = 100, seed 0 (even: accent is
+      // the secondary colour).
+      final groups = sonnetFixedGeoGroups(
+        variant: 1,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 4);
+      expect(main[0].isStroke, isFalse); // solid pillar, accent 0.65
+      // RGB must match exactly; alpha is compared with tolerance
+      // (0.65 * 255 = 165.75 sits off a rounding boundary, but the
+      // Paint round-trip is float32).
+      expect(
+        main[0].paint.color.toARGB32() & 0x00FFFFFF,
+        Colors.orange.toARGB32() & 0x00FFFFFF,
+      );
+      expect(main[0].paint.color.a, closeTo(0.65, 0.005));
+      expect(main[0].wipeRect, isNotNull);
+      expect(main[1].isStroke, isFalse); // inner solid, primary 0.35
+      expect(main[1].wipeRect, isNotNull);
+      expect(main[2].isStroke, isTrue); // hollow frame, width 2
+      expect(main[3].isStroke, isTrue); // inner hollow, width 1
+      // Hatch strip (-0.14r, -0.2r, 0.12r, 0.4r, spacing 5):
+      // i from -12 while < 52, step 5 -> 13 lines.
+      expect(groups[1].commands.length, 13);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(-100 * 0.14, -100 * 0.2, 100 * 0.12, 100 * 0.4),
+      );
+    });
+
+    test('diamond-pair is a hollow diamond + solid companion + hatch',
+        () {
+      // Blueprint drawDiamondPair, r = 100, seed 0 (even: direction 1,
+      // accent is the secondary colour).
+      final groups = sonnetFixedGeoGroups(
+        variant: 3,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 3);
+      expect(main[0].isStroke, isTrue); // large hollow diamond
+      expect(main[1].isStroke, isTrue); // inner hollow diamond
+      expect(main[2].isStroke, isFalse); // small solid companion
+      expect(
+        main[2].paint.color.toARGB32() & 0x00FFFFFF,
+        Colors.orange.toARGB32() & 0x00FFFFFF,
+      );
+      expect(main[2].paint.color.a, closeTo(0.7, 0.005));
+      // Hatch (sx - 0.8sr, 0.16r, 1.6sr, 1.2sr, spacing 4):
+      // i from -17.6 while < 30.8, step 4 -> 13 lines.
+      expect(groups[1].commands.length, 13);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(
+          100 * 0.3 - 100 * 0.11 * 0.8,
+          100 * 0.16,
+          100 * 0.11 * 1.6,
+          100 * 0.11 * 1.2,
+        ),
+      );
+      // Odd seed mirrors the pair and takes the primary as accent.
+      final odd = sonnetFixedGeoGroups(
+        variant: 3,
+        seed: 1,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(
+        odd[0].commands[2].paint.color.toARGB32() & 0x00FFFFFF,
+        Colors.white.toARGB32() & 0x00FFFFFF,
+      );
+      expect(odd[0].commands[2].paint.color.a, closeTo(0.7, 0.005));
+      expect(
+        odd[1].clip,
+        Rect.fromLTWH(
+          -100 * 0.3 - 100 * 0.11 * 0.8,
+          100 * 0.16,
+          100 * 0.11 * 1.6,
+          100 * 0.11 * 1.2,
+        ),
+      );
+    });
+
+    test('stripe-stack is solid / hollow / thin stripes + hatch', () {
+      // Blueprint drawStripeStack, r = 100, seed 0 (direction 1).
+      final groups = sonnetFixedGeoGroups(
+        variant: 4,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 3);
+      expect(main[0].isStroke, isFalse); // solid stripe, accent 0.7
+      expect(main[0].wipeRect, isNotNull);
+      expect(main[1].isStroke, isTrue); // hollow stripe
+      expect(main[2].isStroke, isFalse); // thin solid, primary 0.5
+      expect(main[2].wipeRect, isNotNull);
+      // Hatch (0.26r, -0.3r, 0.12r, 0.6r, spacing 5):
+      // i from -12 while < 72, step 5 -> 17 lines.
+      expect(groups[1].commands.length, 17);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(100 * 0.26, -100 * 0.3, 100 * 0.12, 100 * 0.6),
+      );
+    });
+
+    test('corner-els is two thick Ls + centre square + hatch', () {
+      // Blueprint drawCornerEls, r = 100, seed 0 (direction 1).
+      final groups = sonnetFixedGeoGroups(
+        variant: 5,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 5);
+      expect(main[0].isStroke, isFalse); // top-left L, horizontal arm
+      expect(main[0].wipeRect, isNotNull);
+      expect(main[1].isStroke, isFalse); // top-left L, vertical arm
+      expect(main[1].wipeRect, isNotNull);
+      expect(main[2].isStroke, isFalse); // bottom-right L, horizontal
+      expect(main[2].wipeRect, isNotNull);
+      expect(main[3].isStroke, isFalse); // bottom-right L, vertical
+      expect(main[3].wipeRect, isNotNull);
+      expect(main[4].isStroke, isTrue); // hollow centre square
+      // Hatch (-0.09r, 0.02r, 0.16r, 0.1r, spacing 4):
+      // i from -16 while < 26, step 4 -> 11 lines.
+      expect(groups[1].commands.length, 11);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(-100 * 0.09, 100 * 0.02, 100 * 0.16, 100 * 0.1),
+      );
+    });
+
+    test('twin-wedges is a solid up wedge + hollow down wedge + hatch',
+        () {
+      // Blueprint drawTwinWedges, r = 100, seed 0 (direction 1).
+      final groups = sonnetFixedGeoGroups(
+        variant: 6,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 3);
+      expect(main[0].isStroke, isFalse); // solid up wedge, accent 0.6
+      expect(main[1].isStroke, isTrue); // hollow down wedge
+      expect(main[2].isStroke, isTrue); // inner hollow wedge
+      // Hatch (-0.35r, 0.1r, 0.2r, 0.18r, spacing 5):
+      // i from -20 while < 38, step 5 -> 12 lines.
+      expect(groups[1].commands.length, 12);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(-100 * 0.35, 100 * 0.1, 100 * 0.2, 100 * 0.18),
+      );
+    });
+
+    testWidgets('fixed-geo painter draws all 8 variants without throwing',
+        (tester) async {
+      // Smoke test: every variant paints at progress 0 (nothing due
+      // yet) and 1 (fully grown); pixel assertions live on device.
+      for (final progress in [0.0, 1.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (var variant = 0; variant < 8; variant++)
+                      SizedBox(
+                        key: ValueKey('fixed-geo-$variant'),
+                        width: 200,
+                        height: 200,
+                        child: CustomPaint(
+                          painter: SonnetFixedGeoShotPainter(
+                            variant: variant,
+                            seed: 42,
+                            radius: 80,
+                            primary: Colors.white,
+                            accent: Colors.orange,
+                            progress: progress,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+      for (var variant = 0; variant < 8; variant++) {
+        expect(find.byKey(ValueKey('fixed-geo-$variant')), findsOneWidget);
+      }
+    });
+
     testWidgets('HUD arc-gauge paints the bottom gauge, not a central arc',
         (tester) async {
       // Smoke test: variant 7 builds and paints without throwing
