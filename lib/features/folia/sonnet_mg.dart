@@ -89,8 +89,10 @@ class SonnetMgSettings {
 
 /// 蓝本外层边框三档（SonnetTuning.outerFrameMode）：full 完全显示
 /// （画框 + 主题元数据文字）、frame 仅显示框架（只画框）、none
-/// 完全隐藏。主题元数据文字尚未移植，所以 frame 与 full 在当前
-/// 实现里画出来一样（见 SonnetTuning 的说明）；none 隐藏画框层。
+/// 完全隐藏。元数据文字见 [sonnetOuterMetadataText]：左缘竖排的
+/// `[ THEME ] <主题名>`，只在 full 档画（蓝本 sonnetSceneBuilder.ts
+/// 的 showOuterMetadata）；主题描述（description）蓝本默认主题
+/// 里没有，所以只画名字这一行。
 enum SonnetOuterFrameMode {
   full('full'),
   frame('frame'),
@@ -1453,17 +1455,40 @@ class SonnetFrameDecorPainter extends CustomPainter {
       oldDelegate.accent != accent;
 }
 
+/// Outer-frame metadata text (sonnetSceneBuilder.ts): the theme
+/// name as `[ THEME ] NAME`, upper-cased.
+String sonnetOuterMetadataText(String themeName) =>
+    '[ THEME ] ${themeName.toUpperCase()}';
+
 /// Screen-fixed outer frame (sonnetFrameOverlay.ts): a corner
 /// cluster top-left, a cluster bottom-right, a cross, a diamond
 /// and a ✦ star. Margin max(30, 5% of the smaller side). Skipped
-/// when outerFrameMode is 'none'.
+/// when outerFrameMode is 'none'. In 'full' mode the theme metadata
+/// text ([sonnetOuterMetadataText]) is drawn vertically along the
+/// left edge as well (sonnetSceneBuilder.ts: 14px bold, letter
+/// spacing 4, alpha 0.2, rotated -90°, bottom-anchored at
+/// (20, height - 20)); 'frame' mode draws the frame marks only.
 class SonnetFrameOverlayPainter extends CustomPainter {
-  const SonnetFrameOverlayPainter({required this.primary});
+  const SonnetFrameOverlayPainter({
+    required this.primary,
+    this.showMetadata = false,
+    this.metadataName = '',
+  });
 
   final Color primary;
 
+  /// True only in outer-frame 'full' mode (and never in
+  /// showOnlyText — the stage does not build this painter then).
+  final bool showMetadata;
+
+  /// Blueprint theme name (FoliaTheme.name).
+  final String metadataName;
+
   @override
   void paint(Canvas canvas, Size size) {
+    if (showMetadata && metadataName.isNotEmpty) {
+      _paintMetadata(canvas, size);
+    }
     final margin = math.max(30.0, math.min(size.width, size.height) * 0.05);
     final alpha = 0.5;
     final paint = Paint()
@@ -1553,11 +1578,43 @@ class SonnetFrameOverlayPainter extends CustomPainter {
     canvas.drawPath(starPath, paint);
   }
 
+  /// Vertical theme metadata text along the left edge.
+  ///
+  /// Blueprint: anchor (0, 1) at (20, height - 20), rotated -90°,
+  /// so the text reads bottom-to-top inside the 20px left margin.
+  /// After rotate(-π/2) local +x points up and local +y points
+  /// right, so translating to (20 - textHeight, height - 20) lands
+  /// the text's bottom-left anchor exactly on (20, height - 20).
+  void _paintMetadata(Canvas canvas, Size size) {
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: sonnetOuterMetadataText(metadataName),
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 4,
+          color: primary.withValues(alpha: 0.2),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    canvas.save();
+    canvas.translate(
+      20 - textPainter.height,
+      size.height - 20,
+    );
+    canvas.rotate(-math.pi / 2);
+    textPainter.paint(canvas, Offset.zero);
+    canvas.restore();
+  }
+
   @override
   bool shouldRepaint(
     covariant SonnetFrameOverlayPainter oldDelegate,
   ) =>
-      oldDelegate.primary != primary;
+      oldDelegate.primary != primary ||
+      oldDelegate.showMetadata != showMetadata ||
+      oldDelegate.metadataName != metadataName;
 }
 
 /// Draws a list of hollow outline words (giant decorative text,

@@ -9,12 +9,18 @@ import 'package:flutter/material.dart';
 /// light mode ([resolveForBrightness]) the background is the
 /// blueprint daylight base and the primary is dark ink. The song's
 /// own color rides on the accent in both modes.
+///
+/// [name] is the blueprint theme name (baseThemes.ts): the
+/// cover-derived dark theme is "Midnight Default", the daylight
+/// one "Daylight Default". The sonnet outer frame's metadata text
+/// (full mode only) prints it as `[ THEME ] NAME`.
 @immutable
 class FoliaTheme {
   const FoliaTheme({
     required this.background,
     required this.primary,
     required this.accent,
+    this.name = 'Midnight Default',
   });
 
   /// Blueprint daylight base (stone-100): Folia's
@@ -40,6 +46,7 @@ class FoliaTheme {
       background: daylightBackground,
       primary: daylightPrimary,
       accent: accent,
+      name: 'Daylight Default',
     );
   }
 
@@ -52,6 +59,7 @@ class FoliaTheme {
   final Color background;
   final Color primary;
   final Color accent;
+  final String name;
 
   /// Maps the few colors the native extractor returns (base + accents)
   /// onto a stage theme. The precise path is [extractFoliaTheme],
@@ -80,10 +88,11 @@ class FoliaTheme {
       other is FoliaTheme &&
       other.background == background &&
       other.primary == primary &&
-      other.accent == accent;
+      other.accent == accent &&
+      other.name == name;
 
   @override
-  int get hashCode => Object.hash(background, primary, accent);
+  int get hashCode => Object.hash(background, primary, accent, name);
 }
 
 /// Derives a stage theme from raw cover RGBA bytes (row-major, 4 bytes

@@ -727,7 +727,14 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
               content,
               Positioned.fill(
                 child: CustomPaint(
-                  painter: SonnetFrameOverlayPainter(primary: theme.primary),
+                  painter: SonnetFrameOverlayPainter(
+                    primary: theme.primary,
+                    // Full mode adds the theme metadata text; frame
+                    // mode draws the frame marks only.
+                    showMetadata:
+                        mg.outerFrameMode == SonnetOuterFrameMode.full,
+                    metadataName: theme.name,
+                  ),
                 ),
               ),
             ],

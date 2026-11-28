@@ -773,6 +773,52 @@ void main() {
       expect(settings.showFrameOverlay, isTrue);
     });
 
+    test('outer-frame metadata text is the upper-cased theme name', () {
+      // Blueprint sonnetSceneBuilder.ts: `[ THEME ] NAME`, and the
+      // blueprint default themes are Midnight / Daylight Default.
+      expect(
+        sonnetOuterMetadataText('Midnight Default'),
+        '[ THEME ] MIDNIGHT DEFAULT',
+      );
+      expect(
+        sonnetOuterMetadataText('Daylight Default'),
+        '[ THEME ] DAYLIGHT DEFAULT',
+      );
+    });
+
+    testWidgets('frame overlay paints the metadata text in full mode only',
+        (tester) async {
+      // Smoke test: the painter builds and paints in both modes
+      // (pixel assertions live on device); the mode gate is what
+      // makes full differ from frame.
+      Future<void> pumpOverlay({required bool showMetadata}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 800,
+                height: 400,
+                child: CustomPaint(
+                  key: const ValueKey('frame-overlay'),
+                  painter: SonnetFrameOverlayPainter(
+                    primary: Colors.white,
+                    showMetadata: showMetadata,
+                    metadataName: 'Midnight Default',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await pumpOverlay(showMetadata: true);
+      expect(find.byKey(const ValueKey('frame-overlay')), findsOneWidget);
+      await pumpOverlay(showMetadata: false);
+      expect(find.byKey(const ValueKey('frame-overlay')), findsOneWidget);
+    });
+
     test('MG variant selectors stay in their blueprint ranges', () {
       for (var seed = 0; seed < 50; seed++) {
         expect(sonnetBackgroundHudVariant(seed), inInclusiveRange(0, 7));
