@@ -39,6 +39,21 @@ void main() {
       expect(common.useCoverColorBg, isFalse);
       expect(common.opacity, 0.75);
     });
+
+    test('folium tunables default to identity (x1)', () {
+      const tunables = SonnetTunables.defaults;
+      expect(tunables.cameraScale, 1);
+      expect(tunables.motionScale, 1);
+      expect(tunables.breathScale, 1);
+      expect(tunables.parallaxScale, 1);
+      expect(tunables.mgSwimScale, 1);
+      expect(tunables.driftScale, 1);
+      expect(tunables.caScale, 1);
+      expect(tunables.ghostScale, 1);
+      expect(tunables.transitionMotionScale, 1);
+      expect(tunables.transitionBlurScale, 1);
+      expect(tunables.transitionGlitchScale, 1);
+    });
   });
 
   group('SonnetTuning JSON', () {
@@ -97,8 +112,7 @@ void main() {
       expect(tuning.postProcessLensDispersion, 0.6);
     });
 
-    test('legacy stored JSON with the removed render keys still parses', () {
-      // Pre-removal stored values carried textureResolution /
+    test('legacy stored JSON with the removed render keys still parses', () {      // Pre-removal stored values carried textureResolution /
       // renderScale / renderAntialias; fromJson only reads known
       // keys, so the old keys are silently ignored and the rest
       // of the stored tuning survives.
@@ -124,6 +138,43 @@ void main() {
         FoliaCommonBackgroundSettings.decode('{bad'),
         FoliaCommonBackgroundSettings.defaults,
       );
+    });
+  });
+
+  group('SonnetTunables JSON', () {
+    test('round-trip preserves every multiplier', () {
+      const tunables = SonnetTunables(
+        cameraScale: 0,
+        motionScale: 2.5,
+        breathScale: 0.5,
+        parallaxScale: 3,
+        mgSwimScale: 1.5,
+        driftScale: 0.25,
+        caScale: 2,
+        ghostScale: 0,
+        transitionMotionScale: 1.2,
+        transitionBlurScale: 0.8,
+        transitionGlitchScale: 2.8,
+      );
+      expect(SonnetTunables.decode(tunables.encode()), tunables);
+    });
+
+    test('out-of-range values clamp to 0–3', () {
+      final tunables = SonnetTunables.fromJson({
+        'cameraScale': 99,
+        'motionScale': -1,
+        'transitionGlitchScale': 'not a number',
+      });
+      expect(tunables.cameraScale, 3);
+      expect(tunables.motionScale, 0);
+      expect(tunables.transitionGlitchScale, 1);
+      expect(tunables.breathScale, 1);
+    });
+
+    test('garbage input falls back to identity', () {
+      expect(SonnetTunables.decode('not json'), SonnetTunables.defaults);
+      expect(SonnetTunables.decode(null), SonnetTunables.defaults);
+      expect(SonnetTunables.fromJson(['a list']), SonnetTunables.defaults);
     });
   });
 
@@ -200,6 +251,19 @@ void main() {
       );
       expect(prefs.containsKey('folia_common_background'), isFalse);
     });
+
+    test('tunables update writes JSON and reset clears the key', () async {
+      final notifier = container.read(sonnetTunablesProvider.notifier);
+      expect(container.read(sonnetTunablesProvider), SonnetTunables.defaults);
+
+      await notifier.update((t) => t.copyWith(cameraScale: 0));
+      expect(container.read(sonnetTunablesProvider).cameraScale, 0);
+      expect(prefs.getString('sonnet_tunables'), contains('"cameraScale":0'));
+
+      await notifier.resetToDefaults();
+      expect(container.read(sonnetTunablesProvider), SonnetTunables.defaults);
+      expect(prefs.containsKey('sonnet_tunables'), isFalse);
+    });
   });
 
   group('SonnetParamsDrawer widget', () {
@@ -214,7 +278,7 @@ void main() {
       // Tall viewport: the drawer is a ListView and only builds
       // visible rows — a 600px viewport leaves the later groups
       // unbuilt and unfindable.
-      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.physicalSize = const Size(800, 3200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       await tester.pumpWidget(
@@ -240,13 +304,16 @@ void main() {
         '动态与构图',
         '后处理',
         '显示内容',
+        '倍率乘子',
         '通用背景',
       ]) {
         expect(find.text(title), findsOneWidget);
       }
       // Blueprint labels, not the tunable names.
       expect(find.text('镜头运动强度'), findsOneWidget);
-      expect(find.text('文字动势'), findsOneWidget);
+      // '文字动势' appears twice: the tuning slider and the
+      // motionScale multiplier in the 倍率乘子 group.
+      expect(find.text('文字动势'), findsNWidgets(2));
       expect(find.text('背景短线密度'), findsOneWidget);
       expect(find.text('整体后处理滤镜'), findsOneWidget);
       expect(find.text('外层边框'), findsOneWidget);
@@ -254,6 +321,12 @@ void main() {
       expect(find.text('禁用暗角'), findsOneWidget);
       expect(find.text('添加封面色彩'), findsOneWidget);
       expect(find.text('恢复默认'), findsOneWidget);
+      // Folium tunables (multipliers, identity x1).
+      expect(find.text('镜头幅度'), findsOneWidget);
+      expect(find.text('呼吸浮动'), findsOneWidget);
+      expect(find.text('转场故障'), findsOneWidget);
+      // 11 tunables at identity, plus typographyMotion and mgDensity.
+      expect(find.text('×1.00'), findsNWidgets(13));
     });
 
     testWidgets('toggling a switch updates the tuning live', (tester) async {

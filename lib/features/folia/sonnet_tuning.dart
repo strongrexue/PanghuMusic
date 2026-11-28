@@ -17,7 +17,8 @@ import 'sonnet_mg.dart';
 //   在矢量渲染（CustomPaint + Impeller）里没有对应概念，已整
 //   项删除，不存不显；旧存量 JSON 里若有这三个键，fromJson 静默
 //   忽略（只读已知键），不会崩。
-//   11 个 folium tunables 是纯 mod API（zh-CN.ts 里 0 命中），不在 UI 里。
+//   11 个 folium tunables 是纯 mod API（zh-CN.ts 里 0 命中），
+//   2026-11-29 起进 UI（抽屉「倍率乘子」组），见 SonnetTunables。
 //   通用背景 — CommonBackgroundSettingsCard.tsx，4 项。
 //
 // 存储：各一组 JSON 落 SharedPreferences（键见下），缺失/损坏/越界
@@ -26,6 +27,162 @@ import 'sonnet_mg.dart';
 
 const String _kSonnetTuningKey = 'sonnet_tuning';
 const String _kFoliaCommonBackgroundKey = 'folia_common_background';
+const String _kSonnetTunablesKey = 'sonnet_tunables';
+
+/// The 11 folium tunables (blueprint entry.tsx foliumTunables,
+/// SONNET_TUNABLE = { min: 0, max: 3, identity: 1 }):
+/// "Every sonnet tunable is a multiplier: 1 leaves the builtin look
+/// unchanged." 0 switches that effect off, 3 triples it.
+///
+/// Wiring (verified against the blueprint before connecting):
+///   cameraScale — cameraIntensity (sonnetShotFrame.ts:84)
+///   motionScale — typographyMotion (:83)
+///   breathScale — breathing float (:119)
+///   parallaxScale — decor-layer parallax (:185–186; the glyph
+///     zDepth parallax at :271 is not ported)
+///   mgSwimScale — decor-layer swim rotation (:190)
+///   driftScale — gap drift after a shot ends (:102)
+///   caScale — chromatic-aberration separation (:300)
+///   ghostScale — echo-ghost spread (:315)
+///   transitionMotionScale — transition displacement
+///     (createSonnetPixiRuntime.ts:470; the blueprint's own
+///     transition frames carry no motion — x 0, scale 1 — so this
+///     multiplier has no visible effect yet, here or there)
+///   transitionBlurScale — transition blur (:471)
+///   transitionGlitchScale — transition glitch (:472)
+@immutable
+class SonnetTunables {
+  const SonnetTunables({
+    this.cameraScale = 1,
+    this.motionScale = 1,
+    this.breathScale = 1,
+    this.parallaxScale = 1,
+    this.mgSwimScale = 1,
+    this.driftScale = 1,
+    this.caScale = 1,
+    this.ghostScale = 1,
+    this.transitionMotionScale = 1,
+    this.transitionBlurScale = 1,
+    this.transitionGlitchScale = 1,
+  });
+
+  static const SonnetTunables defaults = SonnetTunables();
+
+  final double cameraScale;
+  final double motionScale;
+  final double breathScale;
+  final double parallaxScale;
+  final double mgSwimScale;
+  final double driftScale;
+  final double caScale;
+  final double ghostScale;
+  final double transitionMotionScale;
+  final double transitionBlurScale;
+  final double transitionGlitchScale;
+
+  SonnetTunables copyWith({
+    double? cameraScale,
+    double? motionScale,
+    double? breathScale,
+    double? parallaxScale,
+    double? mgSwimScale,
+    double? driftScale,
+    double? caScale,
+    double? ghostScale,
+    double? transitionMotionScale,
+    double? transitionBlurScale,
+    double? transitionGlitchScale,
+  }) => SonnetTunables(
+    cameraScale: cameraScale ?? this.cameraScale,
+    motionScale: motionScale ?? this.motionScale,
+    breathScale: breathScale ?? this.breathScale,
+    parallaxScale: parallaxScale ?? this.parallaxScale,
+    mgSwimScale: mgSwimScale ?? this.mgSwimScale,
+    driftScale: driftScale ?? this.driftScale,
+    caScale: caScale ?? this.caScale,
+    ghostScale: ghostScale ?? this.ghostScale,
+    transitionMotionScale:
+        transitionMotionScale ?? this.transitionMotionScale,
+    transitionBlurScale: transitionBlurScale ?? this.transitionBlurScale,
+    transitionGlitchScale:
+        transitionGlitchScale ?? this.transitionGlitchScale,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'cameraScale': cameraScale,
+    'motionScale': motionScale,
+    'breathScale': breathScale,
+    'parallaxScale': parallaxScale,
+    'mgSwimScale': mgSwimScale,
+    'driftScale': driftScale,
+    'caScale': caScale,
+    'ghostScale': ghostScale,
+    'transitionMotionScale': transitionMotionScale,
+    'transitionBlurScale': transitionBlurScale,
+    'transitionGlitchScale': transitionGlitchScale,
+  };
+
+  static SonnetTunables fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    return SonnetTunables(
+      cameraScale: _clampDouble(value['cameraScale'], 0, 3, 1),
+      motionScale: _clampDouble(value['motionScale'], 0, 3, 1),
+      breathScale: _clampDouble(value['breathScale'], 0, 3, 1),
+      parallaxScale: _clampDouble(value['parallaxScale'], 0, 3, 1),
+      mgSwimScale: _clampDouble(value['mgSwimScale'], 0, 3, 1),
+      driftScale: _clampDouble(value['driftScale'], 0, 3, 1),
+      caScale: _clampDouble(value['caScale'], 0, 3, 1),
+      ghostScale: _clampDouble(value['ghostScale'], 0, 3, 1),
+      transitionMotionScale:
+          _clampDouble(value['transitionMotionScale'], 0, 3, 1),
+      transitionBlurScale:
+          _clampDouble(value['transitionBlurScale'], 0, 3, 1),
+      transitionGlitchScale:
+          _clampDouble(value['transitionGlitchScale'], 0, 3, 1),
+    );
+  }
+
+  static SonnetTunables decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is SonnetTunables &&
+      cameraScale == other.cameraScale &&
+      motionScale == other.motionScale &&
+      breathScale == other.breathScale &&
+      parallaxScale == other.parallaxScale &&
+      mgSwimScale == other.mgSwimScale &&
+      driftScale == other.driftScale &&
+      caScale == other.caScale &&
+      ghostScale == other.ghostScale &&
+      transitionMotionScale == other.transitionMotionScale &&
+      transitionBlurScale == other.transitionBlurScale &&
+      transitionGlitchScale == other.transitionGlitchScale;
+
+  @override
+  int get hashCode => Object.hashAll([
+    cameraScale,
+    motionScale,
+    breathScale,
+    parallaxScale,
+    mgSwimScale,
+    driftScale,
+    caScale,
+    ghostScale,
+    transitionMotionScale,
+    transitionBlurScale,
+    transitionGlitchScale,
+  ]);
+}
 
 double _clampDouble(Object? value, double min, double max, double fallback) {
   if (value is num) return value.toDouble().clamp(min, max);
@@ -362,6 +519,34 @@ class SonnetTuningNotifier extends Notifier<SonnetTuning> {
 final sonnetTuningProvider =
     NotifierProvider<SonnetTuningNotifier, SonnetTuning>(
       SonnetTuningNotifier.new,
+    );
+
+class SonnetTunablesNotifier extends Notifier<SonnetTunables> {
+  late SharedPreferences _prefs;
+
+  @override
+  SonnetTunables build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return SonnetTunables.decode(_prefs.getString(_kSonnetTunablesKey));
+  }
+
+  Future<void> update(SonnetTunables Function(SonnetTunables) patch) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kSonnetTunablesKey, next.encode());
+  }
+
+  /// 恢复默认：清掉存量键，回到全部 ×1。
+  Future<void> resetToDefaults() async {
+    state = SonnetTunables.defaults;
+    await _prefs.remove(_kSonnetTunablesKey);
+  }
+}
+
+final sonnetTunablesProvider =
+    NotifierProvider<SonnetTunablesNotifier, SonnetTunables>(
+      SonnetTunablesNotifier.new,
     );
 
 class FoliaCommonBackgroundNotifier

@@ -77,11 +77,12 @@ const bool kSonnetTimingDiagnostics = true;
 ///     sonnetGuides.ts)
 ///
 /// Remaining known gaps (deliberately v1-scoped): the 11 folium
-/// tunables run at identity with no tuning UI; beat-impact frame
-/// interpolation is as-is; the 100-variant geometric-chaos layer
-/// (sonnetShotMg.ts) is not rendered; '♪'-only segments do not get
-/// the staff-notation view; the glitch shader renders only on
-/// Impeller and needs on-device verification.
+/// tunables are wired (transitionMotionScale has no visible effect:
+/// the blueprint's own transition frames carry no motion);
+/// beat-impact frame interpolation is as-is; the 100-variant
+/// geometric-chaos layer (sonnetShotMg.ts) is not rendered;
+/// '♪'-only segments do not get the staff-notation view; the glitch
+/// shader renders only on Impeller and needs on-device verification.
 ///
 /// Performance: no new per-frame saveLayer. Word alpha runs
 /// through the text color, glow through TextStyle shadows, CA and
@@ -650,15 +651,40 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                 ),
               if (showMg && mg.showBackgroundDecor)
                 Positioned.fill(
-                  child: CustomPaint(
-                    painter: SonnetBackgroundDecorPainter(
-                      variant: sonnetBackgroundDecorVariant(layout.shotSeed),
-                      seed: layout.shotSeed,
-                      particleCount: shot.kind == FoliaShotKind.impact
-                          ? 24
-                          : 12,
-                      primary: theme.primary,
-                      accent: theme.accent,
+                  // Decor-layer parallax + swim (sonnetShotFrame.ts):
+                  // the layer sits inside the camera transform, then
+                  // shifts by the camera translation × 0.4 ×
+                  // parallaxScale and rotates slowly with the shot
+                  // time × 0.05 × mgSwimScale, so it drifts against
+                  // the lyrics instead of moving locked to them.
+                  child: Transform.translate(
+                    offset: Offset(
+                      frame.dx *
+                          0.4 *
+                          widget.stage.sonnetTunables.parallaxScale,
+                      frame.dy *
+                          0.4 *
+                          widget.stage.sonnetTunables.parallaxScale,
+                    ),
+                    child: Transform.rotate(
+                      angle:
+                          (nowMs - shot.startMs) /
+                          1000 *
+                          0.05 *
+                          widget.stage.sonnetTunables.mgSwimScale,
+                      child: CustomPaint(
+                        painter: SonnetBackgroundDecorPainter(
+                          variant: sonnetBackgroundDecorVariant(
+                            layout.shotSeed,
+                          ),
+                          seed: layout.shotSeed,
+                          particleCount: shot.kind == FoliaShotKind.impact
+                              ? 24
+                              : 12,
+                          primary: theme.primary,
+                          accent: theme.accent,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -700,21 +726,31 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
             ],
           ),
         );
-        if (transition.blur > 0.01) {
+        // Transition blur / glitch, each multiplied by its tunable
+        // (createSonnetPixiRuntime.ts:471–472). transitionMotionScale
+        // has no visible effect: the blueprint's own transition
+        // frames carry no motion (x 0, scale 1), so there is no
+        // displacement to multiply — here or there.
+        final transitionBlur =
+            transition.blur * widget.stage.sonnetTunables.transitionBlurScale;
+        final transitionGlitch =
+            transition.glitch *
+            widget.stage.sonnetTunables.transitionGlitchScale;
+        if (transitionBlur > 0.01) {
           content = ImageFiltered(
             imageFilter: ui.ImageFilter.blur(
-              sigmaX: transition.blur,
-              sigmaY: transition.blur,
+              sigmaX: transitionBlur,
+              sigmaY: transitionBlur,
             ),
             child: content,
           );
-        } else if (transition.glitch > 0.01 &&
+        } else if (transitionGlitch > 0.01 &&
             _glitchProgram != null &&
             ui.ImageFilter.isShaderFilterSupported) {
           final shader = _glitchProgram!.fragmentShader();
           // Uniform layout: vec2 uSize is set by the engine;
           // float uAmount is slot 2, float uSeed is slot 3.
-          shader.setFloat(2, transition.glitch);
+          shader.setFloat(2, transitionGlitch);
           shader.setFloat(3, transition.glitchSeed);
           content = ImageFiltered(
             imageFilter: ui.ImageFilter.shader(shader),
@@ -1311,11 +1347,14 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     final gapMs = nowMs - shot.endMs;
     if (gapMs > 0) {
       final drift = sonnetGapDrift(frame, shot.kind, gapMs / 1000);
+      // driftScale multiplies the whole drift (blueprint: the drift
+      // speed carries mod('driftScale')).
+      final driftScale = widget.stage.sonnetTunables.driftScale;
       frame = SonnetCameraFrame(
-        x: frame.x + drift.x,
-        y: frame.y + drift.y,
-        scale: frame.scale + drift.scale,
-        rotation: frame.rotation + drift.rotation,
+        x: frame.x + drift.x * driftScale,
+        y: frame.y + drift.y * driftScale,
+        scale: frame.scale + drift.scale * driftScale,
+        rotation: frame.rotation + drift.rotation * driftScale,
       );
     }
     // Breathing float, ramped in once the reveal completes.
@@ -1335,11 +1374,21 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     }
     // Blueprint cameraIntensity (0–0.7, default 0.7): the whole
     // camera frame scales with it — 0 freezes the camera, 0.7 is
-    // the blueprint's safe maximum.
-    final intensity = widget.stage.sonnetTuning.cameraIntensity;
-    final dx = (frame.x + breath.x * breathWeight) * intensity * size.width;
+    // the blueprint's safe maximum. cameraScale multiplies it
+    // (sonnetShotFrame.ts: camera = intensity × … × cameraScale).
+    // breathScale multiplies the breathing float (:119).
+    final tunables = widget.stage.sonnetTunables;
+    final intensity =
+        widget.stage.sonnetTuning.cameraIntensity * tunables.cameraScale;
+    final breathScale = tunables.breathScale;
+    final dx =
+        (frame.x + breath.x * breathWeight * breathScale) *
+        intensity *
+        size.width;
     final dy =
-        (frame.y + breath.y * breathWeight) * intensity * size.height;
+        (frame.y + breath.y * breathWeight * breathScale) *
+        intensity *
+        size.height;
     // Foundation camera zoom (slow push-in over the shot) composed
     // with the blueprint motion frame's relative scale.
     final foundationZoom =
@@ -1348,11 +1397,13 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     final impact = _latestAnalysis?.beatImpact ?? 0;
     final zoom =
         foundationZoom *
-        (1 + (frame.scale - 1 + breath.scale * breathWeight) * intensity) *
+        (1 +
+            (frame.scale - 1 + breath.scale * breathWeight * breathScale) *
+                intensity) *
         sonnetBeatZoom(impact);
     final rotation =
         frame.rotation * intensity +
-        breath.rotation * breathWeight * intensity +
+        breath.rotation * breathWeight * breathScale * intensity +
         sonnetBeatRotation(impact, _beatIndex);
     final focus = _focusAt(layout, nowMs);
     final matrix = Matrix4.identity()
@@ -1360,7 +1411,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
       ..scaleByDouble(zoom, zoom, 1, 1)
       ..rotateZ(rotation)
       ..translateByDouble(-focus.x, -focus.y, 0, 1);
-    return _CameraEvaluation(matrix: matrix);
+    // dx/dy ride along for the decor layer's parallax offset
+    // (blueprint: particle parallax = camera translation × 0.4 ×
+    // parallaxScale, sonnetShotFrame.ts:185–186).
+    return _CameraEvaluation(matrix: matrix, dx: dx, dy: dy);
   }
 
   double _phaseFor(FoliaShot shot) {
@@ -1453,7 +1507,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
       ],
     );
     // typographyMotion scales the decoration entrance travel too.
-    final motion = widget.stage.sonnetTuning.typographyMotion;
+    // motionScale multiplies it (sonnetShotFrame.ts:83).
+    final motion =
+        widget.stage.sonnetTuning.typographyMotion *
+        widget.stage.sonnetTunables.motionScale;
     return Positioned(
       left: decoration.x,
       top: decoration.y,
@@ -1521,7 +1578,11 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     // along the layout normal — vertical for a vertical column,
     // horizontal otherwise (sonnetTextViewBuilder.ts).
     if (placement.role == SonnetRole.semiHero) {
-      final spread = fontSize * kSonnetGhostSpreadFactor;
+      // ghostScale multiplies the echo spread (sonnetShotFrame.ts:315).
+      final spread =
+          fontSize *
+          kSonnetGhostSpreadFactor *
+          widget.stage.sonnetTunables.ghostScale;
       final side = placement.flowIndex.isEven ? 1.0 : -1.0;
       final isVertical =
           placement.layoutDirection == SonnetLayoutDirection.vertical;
@@ -1562,7 +1623,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         nowMs,
       );
       // Starts separated (6px) and merges to a subtle 1px offset.
-      final mergeOffset = 1 + (1 - sonnetEaseInOut(progress)) * 5;
+      // caScale multiplies the separation (sonnetShotFrame.ts:300).
+      final mergeOffset =
+          (1 + (1 - sonnetEaseInOut(progress)) * 5) *
+          widget.stage.sonnetTunables.caScale;
       children.addAll([
         Transform.translate(
           offset: Offset(-mergeOffset, 0),
@@ -1605,9 +1669,11 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         placement.enterY +
         (placement.vertical ? 0 : stagger * fontSize * 0.24);
     // typographyMotion scales the entrance travel/rotation
-    // (blueprint: motion = tuning.typographyMotion × …);
+    // (blueprint: motion = tuning.typographyMotion × … × motionScale);
     // 0 = words fade in place, 2 = double the travel.
-    final motion = widget.stage.sonnetTuning.typographyMotion;
+    final motion =
+        widget.stage.sonnetTuning.typographyMotion *
+        widget.stage.sonnetTunables.motionScale;
     return Positioned(
       left: placement.x,
       top: placement.y,
@@ -1632,9 +1698,14 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
 }
 
 class _CameraEvaluation {
-  const _CameraEvaluation({required this.matrix});
+  const _CameraEvaluation({required this.matrix, required this.dx, required this.dy});
 
   final Matrix4 matrix;
+
+  /// Camera translation in logical px (before the focus pivot):
+  /// the decor layer's parallax offset derives from it.
+  final double dx;
+  final double dy;
 }
 
 class _FlowWord {

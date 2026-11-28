@@ -9,11 +9,13 @@ import 'sonnet_tuning.dart';
 // 商籁参数抽屉（方案 B：右侧抽屉，⋯ 菜单 → 舞台参数）。
 //
 // 内容是蓝本设置页的 SonnetTuning 面板（SonnetSettingsPanel.tsx，
-// 蓝本 5 组）+ 通用背景 4 项，中文名一律用蓝本原文；11 个 folium
-// tunables 是纯 mod API，不进 UI。蓝本的「渲染质量」「渲染」
-// 两组在矢量渲染里没有对应概念，已整组删除（见 sonnet_tuning.dart）。
+// 蓝本 5 组）+ 11 个 folium 倍率乘子（entry.tsx foliumTunables，
+// 0–3，默认 ×1）+ 通用背景 4 项，中文名一律用蓝本原文（乘子用
+// 拟定译名）。蓝本的「渲染质量」「渲染」两组在矢量渲染里没有
+// 对应概念，已整组删除（见 sonnet_tuning.dart）。
 // 改动即时生效：每一次滑动/开关都写 sonnetTuningProvider /
-// foliaCommonBackgroundProvider，舞台页 watch 到后实时重建舞台。
+// sonnetTunablesProvider / foliaCommonBackgroundProvider，
+// 舞台页 watch 到后实时重建舞台。
 //
 // 宽：屏宽 ×45%，夹在 360–540dp 之间。800dp 横屏手机上是
 // 360dp（占屏 45%），舞台左侧留 440dp（55%）；宽屏封顶
@@ -24,6 +26,7 @@ class SonnetParamsDrawer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tuning = ref.watch(sonnetTuningProvider);
+    final tunables = ref.watch(sonnetTunablesProvider);
     final common = ref.watch(foliaCommonBackgroundProvider);
     final scheme = Theme.of(context).colorScheme;
     final width = (MediaQuery.sizeOf(context).width * 0.45).clamp(360.0, 540.0);
@@ -57,6 +60,9 @@ class SonnetParamsDrawer extends ConsumerWidget {
             _Header(
               onReset: () async {
                 await ref.read(sonnetTuningProvider.notifier).resetToDefaults();
+                await ref
+                    .read(sonnetTunablesProvider.notifier)
+                    .resetToDefaults();
                 await ref
                     .read(foliaCommonBackgroundProvider.notifier)
                     .resetToDefaults();
@@ -202,6 +208,19 @@ class SonnetParamsDrawer extends ConsumerWidget {
                     ],
                   ),
                   _Group(
+                    title: '倍率乘子',
+                    children: [
+                      const _Note(
+                        '全部是倍率乘子：0 = 关掉该效果，1 = 蓝本原貌，最大 3。',
+                      ),
+                      ..._tunableSliders(context, ref, tunables),
+                      const _Note(
+                        '转场位移：蓝本转场帧本身没有位移（x = 0、缩放 = 1），'
+                        '此项暂无可见效果。',
+                      ),
+                    ],
+                  ),
+                  _Group(
                     title: '通用背景',
                     children: [
                       _SwitchRow(
@@ -257,6 +276,85 @@ class SonnetParamsDrawer extends ConsumerWidget {
     ),
     ),
     );
+  }
+
+  List<Widget> _tunableSliders(
+    BuildContext context,
+    WidgetRef ref,
+    SonnetTunables tunables,
+  ) {
+    final notifier = ref.read(sonnetTunablesProvider.notifier);
+    Widget slider({
+      required String label,
+      required double value,
+      required SonnetTunables Function(SonnetTunables current, double value)
+      patch,
+    }) => _SliderRow(
+      label: label,
+      value: value,
+      min: 0,
+      max: 3,
+      divisions: 30,
+      format: _times,
+      onChanged: (v) => notifier.update((t) => patch(t, v)),
+    );
+    return [
+      slider(
+        label: '镜头幅度',
+        value: tunables.cameraScale,
+        patch: (t, v) => t.copyWith(cameraScale: v),
+      ),
+      slider(
+        label: '文字动势',
+        value: tunables.motionScale,
+        patch: (t, v) => t.copyWith(motionScale: v),
+      ),
+      slider(
+        label: '呼吸浮动',
+        value: tunables.breathScale,
+        patch: (t, v) => t.copyWith(breathScale: v),
+      ),
+      slider(
+        label: '视差深度',
+        value: tunables.parallaxScale,
+        patch: (t, v) => t.copyWith(parallaxScale: v),
+      ),
+      slider(
+        label: '装饰游动',
+        value: tunables.mgSwimScale,
+        patch: (t, v) => t.copyWith(mgSwimScale: v),
+      ),
+      slider(
+        label: '间隙漂移',
+        value: tunables.driftScale,
+        patch: (t, v) => t.copyWith(driftScale: v),
+      ),
+      slider(
+        label: '色散分离',
+        value: tunables.caScale,
+        patch: (t, v) => t.copyWith(caScale: v),
+      ),
+      slider(
+        label: '残影扩散',
+        value: tunables.ghostScale,
+        patch: (t, v) => t.copyWith(ghostScale: v),
+      ),
+      slider(
+        label: '转场位移',
+        value: tunables.transitionMotionScale,
+        patch: (t, v) => t.copyWith(transitionMotionScale: v),
+      ),
+      slider(
+        label: '转场模糊',
+        value: tunables.transitionBlurScale,
+        patch: (t, v) => t.copyWith(transitionBlurScale: v),
+      ),
+      slider(
+        label: '转场故障',
+        value: tunables.transitionGlitchScale,
+        patch: (t, v) => t.copyWith(transitionGlitchScale: v),
+      ),
+    ];
   }
 
   List<Widget> _postSliders(
@@ -393,6 +491,25 @@ class _Group extends StatelessWidget {
           const Divider(height: 12),
           ...children,
         ],
+      ),
+    );
+  }
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 4),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }

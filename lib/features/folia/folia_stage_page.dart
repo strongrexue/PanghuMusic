@@ -112,6 +112,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       // Live tuning: every drawer change rebuilds the stage with
       // the new values, so tweaks apply while the song plays.
       sonnetTuning: ref.watch(sonnetTuningProvider),
+      sonnetTunables: ref.watch(sonnetTunablesProvider),
       commonBackground: ref.watch(foliaCommonBackgroundProvider),
       // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
       coverImage: ref.watch(playerArtworkProvider),

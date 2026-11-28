@@ -38,6 +38,7 @@ class FoliaStageContext {
     required this.positionNow,
     required this.playingNow,
     this.sonnetTuning = SonnetTuning.defaults,
+    this.sonnetTunables = SonnetTunables.defaults,
     this.commonBackground = FoliaCommonBackgroundSettings.defaults,
     this.coverImage,
   });
@@ -56,6 +57,10 @@ class FoliaStageContext {
   /// 商籁调音（蓝本 SonnetTuning 面板）：舞台页从
   /// sonnetTuningProvider 取当前值传进来；调参时舞台实时重建。
   final SonnetTuning sonnetTuning;
+
+  /// 11 个 folium 倍率乘子（蓝本 entry.tsx foliumTunables）：
+  /// 舞台页从 sonnetTunablesProvider 取当前值传进来。
+  final SonnetTunables sonnetTunables;
 
   /// 通用背景设置（蓝本 common）：同上，由舞台页传入。
   final FoliaCommonBackgroundSettings commonBackground;
