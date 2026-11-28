@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -24,13 +26,31 @@ class SonnetParamsDrawer extends ConsumerWidget {
     final common = ref.watch(foliaCommonBackgroundProvider);
     final scheme = Theme.of(context).colorScheme;
     final width = (MediaQuery.sizeOf(context).width * 0.45).clamp(360.0, 540.0);
-    return Material(
-      color: scheme.surface,
-      elevation: 8,
-      child: SizedBox(
-        width: width,
-        height: double.infinity,
-        child: Column(
+    // 磨砂玻璃：BackdropFilter 模糊背后的舞台 + 半透明 surface。
+    // surface 本身跟随亮暗（浅色白玻璃、深色黑玻璃）。模糊取
+    // 10px：背后舞台一直在动，强度再大就吃性能；再小则看不出
+    // 玻璃感。左侧一条细边分隔舞台与抽屉。
+    return SizedBox(
+      width: width,
+      height: double.infinity,
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+          child: Container(
+            decoration: BoxDecoration(
+              color: scheme.surface.withValues(alpha: 0.75),
+              border: Border(
+                left: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+            // 透明 Material：SwitchListTile 的水波纹画在最近的
+            // Material 祖先上，玻璃层本身是 DecoratedBox，没有它
+            //  ink 会被玻璃背景盖住（ListTile 会直接断言报错）。
+            child: Material(
+              color: Colors.transparent,
+              child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Header(
@@ -270,6 +290,9 @@ class SonnetParamsDrawer extends ConsumerWidget {
           ],
         ),
       ),
+      ),
+    ),
+    ),
     );
   }
 
