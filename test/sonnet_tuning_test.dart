@@ -9,11 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('SonnetTuning defaults (blueprint DEFAULT_SONNET_TUNING)', () {
-    test('all 21 fields match the blueprint', () {
+    test('all 18 fields match the blueprint', () {
       const tuning = SonnetTuning.defaults;
-      expect(tuning.renderScale, SonnetRenderScale.global);
-      expect(tuning.renderAntialias, SonnetRenderAntialias.global);
-      expect(tuning.textureResolution, 1.5);
       expect(tuning.cameraIntensity, 0.7);
       expect(tuning.typographyMotion, 1);
       expect(tuning.mgDensity, 1);
@@ -47,9 +44,6 @@ void main() {
   group('SonnetTuning JSON', () {
     test('round-trip preserves every field', () {
       const tuning = SonnetTuning(
-        renderScale: SonnetRenderScale.two,
-        renderAntialias: SonnetRenderAntialias.off,
-        textureResolution: 2.5,
         cameraIntensity: 0.35,
         typographyMotion: 1.5,
         mgDensity: 0.5,
@@ -85,7 +79,6 @@ void main() {
 
     test('out-of-range values clamp to the blueprint ranges', () {
       final tuning = SonnetTuning.fromJson({
-        'textureResolution': 99,
         'cameraIntensity': -1,
         'typographyMotion': 5,
         'mgDensity': -0.5,
@@ -93,7 +86,6 @@ void main() {
         'postProcessVignette': -1,
         'outerFrameMode': 'bogus',
       });
-      expect(tuning.textureResolution, 4);
       expect(tuning.cameraIntensity, 0);
       expect(tuning.typographyMotion, 2);
       expect(tuning.mgDensity, 0);
@@ -103,6 +95,25 @@ void main() {
       // Untouched fields keep their defaults.
       expect(tuning.showGuide, isTrue);
       expect(tuning.postProcessLensDispersion, 0.6);
+    });
+
+    test('legacy stored JSON with the removed render keys still parses', () {
+      // Pre-removal stored values carried textureResolution /
+      // renderScale / renderAntialias; fromJson only reads known
+      // keys, so the old keys are silently ignored and the rest
+      // of the stored tuning survives.
+      final tuning = SonnetTuning.fromJson({
+        'textureResolution': 2.5,
+        'renderScale': '2',
+        'renderAntialias': 'off',
+        'cameraIntensity': 0.35,
+        'showGuide': false,
+      });
+      expect(tuning.cameraIntensity, 0.35);
+      expect(tuning.showGuide, isFalse);
+      expect(tuning.encode(), isNot(contains('textureResolution')));
+      expect(tuning.encode(), isNot(contains('renderScale')));
+      expect(tuning.encode(), isNot(contains('renderAntialias')));
     });
 
     test('garbage input falls back to defaults', () {
@@ -222,12 +233,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('shows all five SonnetTuning groups + common background',
+    testWidgets('shows all SonnetTuning groups + common background',
         (tester) async {
       await pumpDrawer(tester);
       for (final title in [
-        '渲染质量',
-        '渲染',
         '动态与构图',
         '后处理',
         '显示内容',

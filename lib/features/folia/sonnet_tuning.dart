@@ -12,7 +12,11 @@ import 'sonnet_mg.dart';
 // 两层蓝本对照（2026-11-29 核对 folia-sonnet-research）：
 //   SonnetTuning — 蓝本用户在「歌词样式」设置页里真正能调的面板
 //   （SonnetSettingsPanel.tsx + types.ts DEFAULT_SONNET_TUNING +
-//   zh-CN.ts 5252–5280 行）。21 个字段，分 5 组；中文名一律用蓝本原文。
+//   zh-CN.ts 5252–5280 行）。蓝本 21 个字段，分 5 组；中文名一律用蓝本原文。
+//   其中 3 个（纹理分辨率 / 歌词画布分辨率 / 歌词画布抗锯齿）
+//   在矢量渲染（CustomPaint + Impeller）里没有对应概念，已整
+//   项删除，不存不显；旧存量 JSON 里若有这三个键，fromJson 静默
+//   忽略（只读已知键），不会崩。
 //   11 个 folium tunables 是纯 mod API（zh-CN.ts 里 0 命中），不在 UI 里。
 //   通用背景 — CommonBackgroundSettingsCard.tsx，4 项。
 //
@@ -22,46 +26,6 @@ import 'sonnet_mg.dart';
 
 const String _kSonnetTuningKey = 'sonnet_tuning';
 const String _kFoliaCommonBackgroundKey = 'folia_common_background';
-
-/// 蓝本 render.scale：歌词画布分辨率倍数（LYRIC_RENDER_SCALES =
-/// 0.5/0.75/1/1.5/2），global = 跟随全局挡位。当前 Flutter 实现是
-/// 矢量渲染，没有画布分辨率概念，此项只存不消费（抽屉里置灰）。
-enum SonnetRenderScale {
-  global('global', '跟随全局'),
-  half('0.5', '0.5×'),
-  threeQuarter('0.75', '0.75×'),
-  one('1', '1×'),
-  oneHalf('1.5', '1.5×'),
-  two('2', '2×');
-
-  const SonnetRenderScale(this.code, this.label);
-
-  final String code;
-  final String label;
-
-  static SonnetRenderScale fromCode(String? code) => values.firstWhere(
-        (scale) => scale.code == code,
-        orElse: () => global,
-      );
-}
-
-/// 蓝本 render.antialias：歌词画布抗锯齿，global = 跟随全局挡位。
-/// 同上，当前实现无消费点，只存不消费（抽屉里置灰）。
-enum SonnetRenderAntialias {
-  global('global', '跟随全局'),
-  on('on', '开'),
-  off('off', '关');
-
-  const SonnetRenderAntialias(this.code, this.label);
-
-  final String code;
-  final String label;
-
-  static SonnetRenderAntialias fromCode(String? code) => values.firstWhere(
-        (mode) => mode.code == code,
-        orElse: () => global,
-      );
-}
 
 double _clampDouble(Object? value, double min, double max, double fallback) {
   if (value is num) return value.toDouble().clamp(min, max);
@@ -73,16 +37,14 @@ bool _clampBool(Object? value, bool fallback) {
   return fallback;
 }
 
-/// 商籁调音（蓝本 SonnetTuning，21 个字段）。
+/// 商籁调音（蓝本 SonnetTuning，18 个字段——蓝本 21 个，去掉
+/// 矢量渲染里不存在的纹理分辨率 / 画布分辨率 / 画布抗锯齿三项）。
 ///
 /// 范围与默认值全部取自 DEFAULT_SONNET_TUNING；cameraIntensity 的
 /// 上限 0.7 即默认值（蓝本注释：默认即安全上限，只能往下收）。
 @immutable
 class SonnetTuning {
   const SonnetTuning({
-    this.renderScale = SonnetRenderScale.global,
-    this.renderAntialias = SonnetRenderAntialias.global,
-    this.textureResolution = 1.5,
     this.cameraIntensity = 0.7,
     this.typographyMotion = 1,
     this.mgDensity = 1,
@@ -105,13 +67,6 @@ class SonnetTuning {
   });
 
   static const SonnetTuning defaults = SonnetTuning();
-
-  // 渲染质量：纹理分辨率 0.5–4，步进 0.25。
-  final double textureResolution;
-
-  // 渲染：画布分辨率 / 抗锯齿，默认跟随全局。
-  final SonnetRenderScale renderScale;
-  final SonnetRenderAntialias renderAntialias;
 
   // 动态与构图：镜头运动强度 0–0.7；文字动势 0–2；背景短线密度 0–2。
   final double cameraIntensity;
@@ -139,9 +94,6 @@ class SonnetTuning {
   final bool enableTransitions;
 
   SonnetTuning copyWith({
-    SonnetRenderScale? renderScale,
-    SonnetRenderAntialias? renderAntialias,
-    double? textureResolution,
     double? cameraIntensity,
     double? typographyMotion,
     double? mgDensity,
@@ -162,9 +114,6 @@ class SonnetTuning {
     bool? showBackgroundDecor,
     bool? enableTransitions,
   }) => SonnetTuning(
-    renderScale: renderScale ?? this.renderScale,
-    renderAntialias: renderAntialias ?? this.renderAntialias,
-    textureResolution: textureResolution ?? this.textureResolution,
     cameraIntensity: cameraIntensity ?? this.cameraIntensity,
     typographyMotion: typographyMotion ?? this.typographyMotion,
     mgDensity: mgDensity ?? this.mgDensity,
@@ -190,9 +139,6 @@ class SonnetTuning {
   );
 
   Map<String, dynamic> toJson() => {
-    'renderScale': renderScale.code,
-    'renderAntialias': renderAntialias.code,
-    'textureResolution': textureResolution,
     'cameraIntensity': cameraIntensity,
     'typographyMotion': typographyMotion,
     'mgDensity': mgDensity,
@@ -216,13 +162,9 @@ class SonnetTuning {
 
   static SonnetTuning fromJson(Object? value) {
     if (value is! Map) return defaults;
+    // 只读已知键：旧存量 JSON 里的 textureResolution /
+    // renderScale / renderAntialias 在此静默忽略，不会崩。
     return SonnetTuning(
-      renderScale: SonnetRenderScale.fromCode(value['renderScale'] as String?),
-      renderAntialias: SonnetRenderAntialias.fromCode(
-        value['renderAntialias'] as String?,
-      ),
-      textureResolution:
-          _clampDouble(value['textureResolution'], 0.5, 4, 1.5),
       cameraIntensity: _clampDouble(value['cameraIntensity'], 0, 0.7, 0.7),
       typographyMotion: _clampDouble(value['typographyMotion'], 0, 2, 1),
       mgDensity: _clampDouble(value['mgDensity'], 0, 2, 1),
@@ -267,9 +209,6 @@ class SonnetTuning {
   @override
   bool operator ==(Object other) =>
       other is SonnetTuning &&
-      renderScale == other.renderScale &&
-      renderAntialias == other.renderAntialias &&
-      textureResolution == other.textureResolution &&
       cameraIntensity == other.cameraIntensity &&
       typographyMotion == other.typographyMotion &&
       mgDensity == other.mgDensity &&
@@ -292,9 +231,6 @@ class SonnetTuning {
 
   @override
   int get hashCode => Object.hashAll([
-    renderScale,
-    renderAntialias,
-    textureResolution,
     cameraIntensity,
     typographyMotion,
     mgDensity,

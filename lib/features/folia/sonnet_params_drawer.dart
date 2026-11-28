@@ -9,10 +9,11 @@ import 'sonnet_tuning.dart';
 // 商籁参数抽屉（方案 B：右侧抽屉，⋯ 菜单 → 舞台参数）。
 //
 // 内容是蓝本设置页的 SonnetTuning 面板（SonnetSettingsPanel.tsx，
-// 5 组）+ 通用背景 4 项，中文名一律用蓝本原文；11 个 folium
-// tunables 是纯 mod API，不进 UI。改动即时生效：每一次滑动/开关
-// 都写 sonnetTuningProvider / foliaCommonBackgroundProvider，
-// 舞台页 watch 到后实时重建舞台。
+// 蓝本 5 组）+ 通用背景 4 项，中文名一律用蓝本原文；11 个 folium
+// tunables 是纯 mod API，不进 UI。蓝本的「渲染质量」「渲染」
+// 两组在矢量渲染里没有对应概念，已整组删除（见 sonnet_tuning.dart）。
+// 改动即时生效：每一次滑动/开关都写 sonnetTuningProvider /
+// foliaCommonBackgroundProvider，舞台页 watch 到后实时重建舞台。
 //
 // 宽：屏宽 ×45%，夹在 360–540dp 之间。800dp 横屏手机上是
 // 360dp（占屏 45%），舞台左侧留 440dp（55%）；宽屏封顶
@@ -68,43 +69,6 @@ class SonnetParamsDrawer extends ConsumerWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 children: [
-                  _Group(
-                    title: '渲染质量',
-                    children: [
-                      _SliderRow(
-                        label: '纹理分辨率',
-                        value: tuning.textureResolution,
-                        min: 0.5,
-                        max: 4,
-                        divisions: 14,
-                        format: _times,
-                        // 当前实现是矢量渲染，没有纹理分辨率概念：
-                        // 只存蓝本默认值，不接渲染。
-                        onChanged: null,
-                        note: '当前实现为矢量渲染，无纹理分辨率概念，此项不起作用。',
-                      ),
-                      const _Note(
-                        '提高纹理分辨率会增加 GPU 显存占用和渲染负载，可能影响性能。',
-                      ),
-                    ],
-                  ),
-                  _Group(
-                    title: '渲染',
-                    children: [
-                      _DisabledDropdownRow<SonnetRenderScale>(
-                        label: '歌词画布分辨率',
-                        value: tuning.renderScale,
-                        options: SonnetRenderScale.values,
-                        note: '跟随全局（当前无全局渲染挡位，矢量渲染由引擎处理）。',
-                      ),
-                      _DisabledSegmentedRow<SonnetRenderAntialias>(
-                        label: '歌词画布抗锯齿',
-                        value: tuning.renderAntialias,
-                        options: SonnetRenderAntialias.values,
-                        note: '跟随全局（当前无全局渲染挡位，矢量渲染由引擎处理）。',
-                      ),
-                    ],
-                  ),
                   _Group(
                     title: '动态与构图',
                     children: [
@@ -464,7 +428,6 @@ class _SliderRow extends StatelessWidget {
     required this.format,
     required this.onChanged,
     this.enabled = true,
-    this.note,
   });
 
   final String label;
@@ -475,7 +438,6 @@ class _SliderRow extends StatelessWidget {
   final String Function(double value) format;
   final ValueChanged<double>? onChanged;
   final bool enabled;
-  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -506,7 +468,6 @@ class _SliderRow extends StatelessWidget {
             divisions: divisions,
             onChanged: disabled ? null : onChanged,
           ),
-          if (note != null) _Note(note!),
         ],
       ),
     );
@@ -568,92 +529,6 @@ class _SegmentedRow<T> extends StatelessWidget {
               if (selected.isNotEmpty) onChanged(selected.first);
             },
           ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 置灰的下拉行：当前实现没有消费点，只展示蓝本默认值。
-class _DisabledDropdownRow<T> extends StatelessWidget {
-  const _DisabledDropdownRow({
-    required this.label,
-    required this.value,
-    required this.options,
-    required this.note,
-  });
-
-  final String label;
-  final T value;
-  final List<T> options;
-  final String note;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(label, style: Theme.of(context).textTheme.bodyMedium),
-              const Spacer(),
-              DropdownButton<T>(
-                value: value,
-                items: [
-                  for (final option in options)
-                    DropdownMenuItem<T>(
-                      value: option,
-                      child: Text((option as dynamic).label as String),
-                    ),
-                ],
-                onChanged: null,
-              ),
-            ],
-          ),
-          _Note(note),
-        ],
-      ),
-    );
-  }
-}
-
-/// 置灰的分段行：当前实现没有消费点，只展示蓝本默认值。
-class _DisabledSegmentedRow<T> extends StatelessWidget {
-  const _DisabledSegmentedRow({
-    required this.label,
-    required this.value,
-    required this.options,
-    required this.note,
-  });
-
-  final String label;
-  final T value;
-  final List<T> options;
-  final String note;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 6),
-          SegmentedButton<T>(
-            segments: [
-              for (final option in options)
-                ButtonSegment<T>(
-                  value: option,
-                  label: Text((option as dynamic).label as String),
-                ),
-            ],
-            selected: {value},
-            onSelectionChanged: null,
-          ),
-          _Note(note),
         ],
       ),
     );
