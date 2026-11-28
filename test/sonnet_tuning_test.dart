@@ -1,0 +1,277 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:panghu_music/core/storage/settings_store.dart';
+import 'package:panghu_music/features/folia/sonnet_mg.dart';
+import 'package:panghu_music/features/folia/sonnet_params_drawer.dart';
+import 'package:panghu_music/features/folia/sonnet_tuning.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('SonnetTuning defaults (blueprint DEFAULT_SONNET_TUNING)', () {
+    test('all 21 fields match the blueprint', () {
+      const tuning = SonnetTuning.defaults;
+      expect(tuning.renderScale, SonnetRenderScale.global);
+      expect(tuning.renderAntialias, SonnetRenderAntialias.global);
+      expect(tuning.textureResolution, 1.5);
+      expect(tuning.cameraIntensity, 0.7);
+      expect(tuning.typographyMotion, 1);
+      expect(tuning.mgDensity, 1);
+      expect(tuning.postProcessEnabled, isFalse);
+      expect(tuning.postProcessGrain, 0.2);
+      expect(tuning.postProcessContrast, 0);
+      expect(tuning.postProcessRgbShift, 0);
+      expect(tuning.postProcessLensDistortion, 0.3);
+      expect(tuning.postProcessLensDispersion, 0.6);
+      expect(tuning.postProcessHalftone, 0);
+      expect(tuning.postProcessVignette, 0.85);
+      expect(tuning.outerFrameMode, SonnetOuterFrameMode.full);
+      expect(tuning.showOnlyText, isFalse);
+      expect(tuning.showGuide, isTrue);
+      expect(tuning.showBackgroundMg, isTrue);
+      expect(tuning.showFixedGeo, isTrue);
+      expect(tuning.showGiantDecorativeText, isTrue);
+      expect(tuning.showBackgroundDecor, isTrue);
+      expect(tuning.enableTransitions, isTrue);
+    });
+
+    test('common background defaults match the blueprint', () {
+      const common = FoliaCommonBackgroundSettings.defaults;
+      expect(common.disableVignette, isFalse);
+      expect(common.disableGeometricBackground, isFalse);
+      expect(common.useCoverColorBg, isFalse);
+      expect(common.opacity, 0.75);
+    });
+  });
+
+  group('SonnetTuning JSON', () {
+    test('round-trip preserves every field', () {
+      const tuning = SonnetTuning(
+        renderScale: SonnetRenderScale.two,
+        renderAntialias: SonnetRenderAntialias.off,
+        textureResolution: 2.5,
+        cameraIntensity: 0.35,
+        typographyMotion: 1.5,
+        mgDensity: 0.5,
+        postProcessEnabled: true,
+        postProcessGrain: 0.8,
+        postProcessContrast: 0.4,
+        postProcessRgbShift: 0.1,
+        postProcessLensDistortion: 1.2,
+        postProcessLensDispersion: 0.9,
+        postProcessHalftone: 0.7,
+        postProcessVignette: 1.6,
+        outerFrameMode: SonnetOuterFrameMode.frame,
+        showOnlyText: true,
+        showGuide: false,
+        showBackgroundMg: false,
+        showFixedGeo: false,
+        showGiantDecorativeText: false,
+        showBackgroundDecor: false,
+        enableTransitions: false,
+      );
+      expect(SonnetTuning.decode(tuning.encode()), tuning);
+      const common = FoliaCommonBackgroundSettings(
+        disableVignette: true,
+        disableGeometricBackground: true,
+        useCoverColorBg: true,
+        opacity: 0.5,
+      );
+      expect(
+        FoliaCommonBackgroundSettings.decode(common.encode()),
+        common,
+      );
+    });
+
+    test('out-of-range values clamp to the blueprint ranges', () {
+      final tuning = SonnetTuning.fromJson({
+        'textureResolution': 99,
+        'cameraIntensity': -1,
+        'typographyMotion': 5,
+        'mgDensity': -0.5,
+        'postProcessGrain': 2,
+        'postProcessVignette': -1,
+        'outerFrameMode': 'bogus',
+      });
+      expect(tuning.textureResolution, 4);
+      expect(tuning.cameraIntensity, 0);
+      expect(tuning.typographyMotion, 2);
+      expect(tuning.mgDensity, 0);
+      expect(tuning.postProcessGrain, 1);
+      expect(tuning.postProcessVignette, 0);
+      expect(tuning.outerFrameMode, SonnetOuterFrameMode.full);
+      // Untouched fields keep their defaults.
+      expect(tuning.showGuide, isTrue);
+      expect(tuning.postProcessLensDispersion, 0.6);
+    });
+
+    test('garbage input falls back to defaults', () {
+      expect(SonnetTuning.decode('not json'), SonnetTuning.defaults);
+      expect(SonnetTuning.decode(null), SonnetTuning.defaults);
+      expect(SonnetTuning.fromJson(['a list']), SonnetTuning.defaults);
+      expect(
+        FoliaCommonBackgroundSettings.decode('{bad'),
+        FoliaCommonBackgroundSettings.defaults,
+      );
+    });
+  });
+
+  group('sonnetDensityLineCount (blueprint round(4 + mgDensity * 5))', () {
+    test('0 → 4, 1 → 9, 2 → 14', () {
+      expect(sonnetDensityLineCount(0), 4);
+      expect(sonnetDensityLineCount(1), 9);
+      expect(sonnetDensityLineCount(2), 14);
+      expect(sonnetDensityLineCount(0.5), 7);
+    });
+  });
+
+  group('SonnetTuningNotifier persistence', () {
+    late SharedPreferences prefs;
+    late ProviderContainer container;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      prefs = await SharedPreferences.getInstance();
+      container = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      );
+    });
+
+    tearDown(() => container.dispose());
+
+    test('update writes JSON and reset clears the key', () async {
+      final notifier = container.read(sonnetTuningProvider.notifier);
+      expect(container.read(sonnetTuningProvider), SonnetTuning.defaults);
+
+      await notifier.update((t) => t.copyWith(cameraIntensity: 0.35));
+      expect(
+        container.read(sonnetTuningProvider).cameraIntensity,
+        0.35,
+      );
+      expect(prefs.getString('sonnet_tuning'), contains('"cameraIntensity":0.35'));
+
+      await notifier.resetToDefaults();
+      expect(container.read(sonnetTuningProvider), SonnetTuning.defaults);
+      expect(prefs.containsKey('sonnet_tuning'), isFalse);
+    });
+
+    test('stored JSON hydrates on build', () async {
+      const stored = SonnetTuning(
+        cameraIntensity: 0.2,
+        showGuide: false,
+        outerFrameMode: SonnetOuterFrameMode.none,
+      );
+      await prefs.setString('sonnet_tuning', stored.encode());
+      final fresh = ProviderContainer(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(fresh.dispose);
+      expect(fresh.read(sonnetTuningProvider), stored);
+    });
+
+    test('common background update + reset', () async {
+      final notifier = container.read(
+        foliaCommonBackgroundProvider.notifier,
+      );
+      await notifier.update((c) => c.copyWith(disableVignette: true));
+      expect(
+        container.read(foliaCommonBackgroundProvider).disableVignette,
+        isTrue,
+      );
+      expect(
+        prefs.getString('folia_common_background'),
+        contains('"disableVignette":true'),
+      );
+      await notifier.resetToDefaults();
+      expect(
+        container.read(foliaCommonBackgroundProvider),
+        FoliaCommonBackgroundSettings.defaults,
+      );
+      expect(prefs.containsKey('folia_common_background'), isFalse);
+    });
+  });
+
+  group('SonnetParamsDrawer widget', () {
+    late SharedPreferences prefs;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      prefs = await SharedPreferences.getInstance();
+    });
+
+    Future<void> pumpDrawer(WidgetTester tester) async {
+      // Tall viewport: the drawer is a ListView and only builds
+      // visible rows — a 600px viewport leaves the later groups
+      // unbuilt and unfindable.
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.centerRight,
+                child: SonnetParamsDrawer(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows all five SonnetTuning groups + common background',
+        (tester) async {
+      await pumpDrawer(tester);
+      for (final title in [
+        '渲染质量',
+        '渲染',
+        '动态与构图',
+        '后处理',
+        '显示内容',
+        '通用背景',
+      ]) {
+        expect(find.text(title), findsOneWidget);
+      }
+      // Blueprint labels, not the tunable names.
+      expect(find.text('镜头运动强度'), findsOneWidget);
+      expect(find.text('文字动势'), findsOneWidget);
+      expect(find.text('背景短线密度'), findsOneWidget);
+      expect(find.text('整体后处理滤镜'), findsOneWidget);
+      expect(find.text('外层边框'), findsOneWidget);
+      expect(find.text('仅显示文字'), findsOneWidget);
+      expect(find.text('禁用暗角'), findsOneWidget);
+      expect(find.text('添加封面色彩'), findsOneWidget);
+      expect(find.text('恢复默认'), findsOneWidget);
+    });
+
+    testWidgets('toggling a switch updates the tuning live', (tester) async {
+      await pumpDrawer(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SonnetParamsDrawer)),
+      );
+      expect(container.read(sonnetTuningProvider).showGuide, isTrue);
+      await tester.tap(find.widgetWithText(SwitchListTile, '轨迹线'));
+      await tester.pump();
+      expect(container.read(sonnetTuningProvider).showGuide, isFalse);
+    });
+
+    testWidgets('reset restores blueprint defaults', (tester) async {
+      await pumpDrawer(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SonnetParamsDrawer)),
+      );
+      await container
+          .read(sonnetTuningProvider.notifier)
+          .update((t) => t.copyWith(cameraIntensity: 0.1, showGuide: false));
+      await tester.pump();
+      expect(find.text('×0.10'), findsOneWidget);
+      await tester.tap(find.text('恢复默认'));
+      await tester.pump();
+      expect(container.read(sonnetTuningProvider), SonnetTuning.defaults);
+      expect(find.text('×0.70'), findsOneWidget);
+    });
+  });
+}

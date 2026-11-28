@@ -77,3 +77,4 @@ flutter:
   shaders:
     - shaders/flowing_light.frag
     - shaders/sonnet_glitch.frag
+    - shaders/sonnet_post.frag

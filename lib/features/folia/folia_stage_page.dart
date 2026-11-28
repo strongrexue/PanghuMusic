@@ -12,6 +12,8 @@ import 'audio_analysis.dart';
 import 'folia_chrome.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
+import 'sonnet_params_drawer.dart';
+import 'sonnet_tuning.dart';
 
 /// The folia mode's full-screen landscape stage shell. It draws its
 /// own background (Folia's built-in 'common': a dark cover-derived
@@ -38,6 +40,10 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
   // kept here for the dispose-time restore.
   late final FoliaChromeNotifier _chrome;
 
+  // Same for the parameter drawer flag: leaving folia mode closes
+  // the drawer so it does not pop back open on the next entry.
+  late final StateController<bool> _drawerFlag;
+
   @override
   void initState() {
     super.initState();
@@ -52,12 +58,14 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     _chrome = ref.read(foliaChromeProvider.notifier);
     _chrome.syncPlaying(playing);
     if (playing) _chrome.hide();
+    _drawerFlag = ref.read(foliaParamsDrawerVisibleProvider.notifier);
   }
 
   @override
   void dispose() {
     // Leaving folia mode restores the normal chrome.
     _chrome.show();
+    _drawerFlag.state = false;
     unawaited(_analysis.dispose());
     super.dispose();
   }
@@ -101,7 +109,12 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       songId: vm.trackId ?? '',
       positionNow: () => ref.read(playerControllerProvider).position,
       playingNow: () => ref.read(playerControllerProvider).playing,
+      // Live tuning: every drawer change rebuilds the stage with
+      // the new values, so tweaks apply while the song plays.
+      sonnetTuning: ref.watch(sonnetTuningProvider),
+      commonBackground: ref.watch(foliaCommonBackgroundProvider),
     );
+    final drawerVisible = ref.watch(foliaParamsDrawerVisibleProvider);
     // The folia background (Folia's built-in 'common'): an opaque
     // bottom layer that replaces the player page's background (the
     // KTV photo) while in folia mode. KTV and portrait keep their
@@ -115,7 +128,11 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     if (vm.lyricLoading) {
       return Stack(
         fit: StackFit.expand,
-        children: [backgroundLayer, const _FoliaStatus(text: '歌词加载中')],
+        children: [
+          backgroundLayer,
+          const _FoliaStatus(text: '歌词加载中'),
+          ..._drawerOverlay(drawerVisible),
+        ],
       );
     }
     if (vm.lyrics.isEmpty) {
@@ -126,6 +143,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
           _FoliaStatus(
             text: vm.localWithoutLyrics ? '本地播放 · 未找到歌词' : '暂无歌词',
           ),
+          ..._drawerOverlay(drawerVisible),
         ],
       );
     }
@@ -172,8 +190,34 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
           bottom: 0,
           child: _FoliaProgressLine(),
         ),
+        ..._drawerOverlay(drawerVisible),
       ],
     );
+  }
+
+  /// Parameter drawer overlay (right side, 640px max): a scrim over
+  /// the stage — tap it to close — with the drawer above it. The
+  /// stage keeps playing and animating on the left while the drawer
+  /// is open; every drawer change rebuilds the stage live.
+  List<Widget> _drawerOverlay(bool visible) {
+    if (!visible) return const [];
+    return [
+      Positioned.fill(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => ref
+              .read(foliaParamsDrawerVisibleProvider.notifier)
+              .state = false,
+          child: Container(color: Colors.black.withValues(alpha: 0.35)),
+        ),
+      ),
+      const Positioned(
+        top: 0,
+        bottom: 0,
+        right: 0,
+        child: SonnetParamsDrawer(),
+      ),
+    ];
   }
 }
 

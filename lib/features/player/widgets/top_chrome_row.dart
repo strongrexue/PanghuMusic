@@ -10,6 +10,7 @@ import '../../cast/cast_session.dart';
 import '../../cast/widgets/cast_device_sheet.dart';
 import '../../cast/widgets/cast_status_strip.dart';
 import '../../equalizer/widgets/equalizer_popup.dart';
+import '../../folia/sonnet_tuning.dart';
 import '../../shell/player_pull_scope.dart';
 import '../player_controller.dart';
 import '../sleep_timer_controller.dart';
@@ -540,6 +541,16 @@ class _MoreMenuItems extends ConsumerWidget {
                     : PlayerStyle.folia,
               ),
         ),
+        // Folia 模式下才有：打开右侧参数抽屉（商籁调音）。
+        if (playerStyle == PlayerStyle.folia)
+          prism.PopupMenuItem(
+            label: '舞台参数',
+            leading: leading(Icons.tune_rounded),
+            executeImmediately: true,
+            onPressed: () => ref
+                .read(foliaParamsDrawerVisibleProvider.notifier)
+                .state = true,
+          ),
         prism.PopupMenuItem(
           label: '定时关闭',
           subtitle: remaining == null

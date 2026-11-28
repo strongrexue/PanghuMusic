@@ -137,11 +137,19 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
   // the alpha component of the mono-glitch frame.
   ui.FragmentProgram? _glitchProgram;
 
+  // Scene-wide post-process shader (Impeller only). Null until
+  // loaded, or on backends that cannot run it — the shader passes
+  // (RGB shift, lens distortion/dispersion, halftone) are then
+  // skipped; the widget-level passes (grain, contrast, vignette)
+  // still apply.
+  ui.FragmentProgram? _postProgram;
+
   @override
   void initState() {
     super.initState();
     _compile();
     _loadGlitchProgram();
+    _loadPostProgram();
     _ticker = createTicker((_) {
       if (mounted) setState(() {});
     });
@@ -165,12 +173,114 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     }
   }
 
+  Future<void> _loadPostProgram() async {
+    try {
+      final program = await ui.FragmentProgram.fromAsset(
+        'shaders/sonnet_post.frag',
+      );
+      if (mounted) setState(() => _postProgram = program);
+    } catch (_) {
+      // Shader unavailable: the four shader post passes are
+      // skipped; grain, contrast and vignette still apply.
+    }
+  }
+
+  /// Scene-wide post-process stack (blueprint SonnetTuning).
+  /// Off by default: with the master switch off this returns the
+  /// child untouched — zero extra layers on the normal path.
+  /// Order follows the blueprint's filter stack: shader passes
+  /// first, then contrast, then grain and vignette overlays.
+  Widget _applyPostProcess(Widget child) {
+    final tuning = widget.stage.sonnetTuning;
+    if (!tuning.postProcessEnabled) return child;
+    var scene = child;
+    // Shader passes (RGB shift, lens distortion/dispersion,
+    // halftone) share one fragment program; 0 = pass-through per
+    // effect. Uniform layout: vec2 uSize is set by the engine;
+    // float uRgbShift is slot 2, uLensDistortion 3,
+    // uLensDispersion 4, uHalftone 5.
+    final needsShader =
+        tuning.postProcessRgbShift > 0 ||
+        tuning.postProcessLensDistortion > 0 ||
+        tuning.postProcessLensDispersion > 0 ||
+        tuning.postProcessHalftone > 0;
+    if (needsShader &&
+        _postProgram != null &&
+        ui.ImageFilter.isShaderFilterSupported) {
+      final shader = _postProgram!.fragmentShader();
+      shader.setFloat(2, tuning.postProcessRgbShift);
+      shader.setFloat(3, tuning.postProcessLensDistortion);
+      shader.setFloat(4, tuning.postProcessLensDispersion);
+      shader.setFloat(5, tuning.postProcessHalftone);
+      scene = ImageFiltered(
+        imageFilter: ui.ImageFilter.shader(shader),
+        child: scene,
+      );
+    }
+    // Contrast boost: identity at 0, so skip the layer then.
+    if (tuning.postProcessContrast > 0) {
+      final factor = 1 + tuning.postProcessContrast;
+      final t = 0.5 * (1 - factor);
+      scene = ColorFiltered(
+        colorFilter: ColorFilter.matrix(<double>[
+          factor, 0, 0, 0, t,
+          0, factor, 0, 0, t,
+          0, 0, factor, 0, t,
+          0, 0, 0, 1, 0,
+        ]),
+        child: scene,
+      );
+    }
+    // Grain + vignette ride on top as overlays (no extra raster
+    // of the scene itself). The vignette reuses the background
+    // layer's gradient (transparent 40% → black 60% at the edges);
+    // the post amount scales the edge black (2 = double the base).
+    if (tuning.postProcessGrain > 0 || tuning.postProcessVignette > 0) {
+      scene = Stack(
+        fit: StackFit.expand,
+        children: [
+          scene,
+          if (tuning.postProcessGrain > 0)
+            _SonnetGrainOverlay(amount: tuning.postProcessGrain),
+          if (tuning.postProcessVignette > 0)
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.center,
+                    radius: 0.75,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(
+                        alpha: (0.6 * tuning.postProcessVignette).clamp(
+                          0.0,
+                          1.0,
+                        ),
+                      ),
+                    ],
+                    stops: const [0.4, 1.0],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    return scene;
+  }
+
   @override
   void didUpdateWidget(SonnetStageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.stage.songId != widget.stage.songId ||
         !identical(oldWidget.stage.lyrics, widget.stage.lyrics)) {
       _compile();
+    }
+    // Tuning changes (e.g. showGiantDecorativeText) are baked into
+    // the cached shot layouts: drop the cache so the next frame
+    // recomputes with the new tuning.
+    if (oldWidget.stage.sonnetTuning != widget.stage.sonnetTuning) {
+      _layoutCache.clear();
     }
   }
 
@@ -476,7 +586,19 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         final frame = _cameraFrame(shot, layout, nowMs, size);
         final transition = _transitionFrame(shot, nowMs);
         _maybeLogTimingSample(shot, layout, nowMs, frame, transition);
-        const mg = SonnetMgSettings.blueprintDefaults;
+        // Display switches come from the live SonnetTuning (the
+        // parameter drawer); blueprintDefaults is only the fallback
+        // shape. showOnlyText hides every MG layer — text only.
+        final tuning = widget.stage.sonnetTuning;
+        final mg = SonnetMgSettings.blueprintDefaults.copyWith(
+          showGuide: tuning.showGuide,
+          showBackgroundMg: tuning.showBackgroundMg,
+          showFixedGeo: tuning.showFixedGeo,
+          showGiantDecorativeText: tuning.showGiantDecorativeText,
+          showBackgroundDecor: tuning.showBackgroundDecor,
+          outerFrameMode: tuning.outerFrameMode,
+        );
+        final showMg = !tuning.showOnlyText;
         Widget content = Transform(
           transform: frame.matrix,
           child: Stack(
@@ -490,7 +612,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
             // full stage size.
             fit: StackFit.expand,
             children: [
-              if (mg.showBackgroundMg)
+              if (showMg && mg.showBackgroundMg)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: SonnetBackgroundHudPainter(
@@ -503,10 +625,11 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                       isTableauOrReveal:
                           shot.kind == FoliaShotKind.tableau ||
                           shot.kind == FoliaShotKind.reveal,
+                      mgDensity: tuning.mgDensity,
                     ),
                   ),
                 ),
-              if (mg.showFixedGeo)
+              if (showMg && mg.showFixedGeo)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: SonnetFixedGeoShotPainter(
@@ -519,7 +642,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                     ),
                   ),
                 ),
-              if (mg.showBackgroundDecor)
+              if (showMg && mg.showBackgroundDecor)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: SonnetBackgroundDecorPainter(
@@ -533,7 +656,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                     ),
                   ),
                 ),
-              if (mg.showGuide)
+              if (showMg && mg.showGuide)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: SonnetGuidePainter(
@@ -543,7 +666,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                     ),
                   ),
                 ),
-              if (mg.showFixedGeo && layout.textFixedGeoSpecs.isNotEmpty)
+              if (showMg && mg.showFixedGeo && layout.textFixedGeoSpecs.isNotEmpty)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: SonnetTextFixedGeoPainter(
@@ -553,10 +676,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                     ),
                   ),
                 ),
-              if (mg.showGiantDecorativeText)
+              if (showMg && mg.showGiantDecorativeText)
                 for (final decoration in layout.decorations)
                   _decorationWidget(decoration, layout, nowMs, theme),
-              if (layout.frameDecorSpecs.isNotEmpty)
+              if (showMg && layout.frameDecorSpecs.isNotEmpty)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: SonnetFrameDecorPainter(
@@ -595,17 +718,22 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         if (transition.alpha < 1) {
           content = Opacity(opacity: transition.alpha, child: content);
         }
-        if (!mg.showFrameOverlay) return content;
-        return Stack(
-          children: [
-            content,
-            Positioned.fill(
-              child: CustomPaint(
-                painter: SonnetFrameOverlayPainter(primary: theme.primary),
+        // Outer frame overlay (off when hidden or text-only), then
+        // the post-process stack over the whole scene.
+        Widget scene = content;
+        if (showMg && mg.showFrameOverlay) {
+          scene = Stack(
+            children: [
+              content,
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: SonnetFrameOverlayPainter(primary: theme.primary),
+                ),
               ),
-            ),
-          ],
-        );
+            ],
+          );
+        }
+        return _applyPostProcess(scene);
       },
     );
   }
@@ -972,7 +1100,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     // Giant decorative text (sonnetTypographyLayout.ts): hollow
     // oversized copies of the heroes, never for tableau or poster.
     final decorations = <_DecorationPlacement>[];
-    if (SonnetMgSettings.blueprintDefaults.showGiantDecorativeText) {
+    if (widget.stage.sonnetTuning.showGiantDecorativeText) {
       for (final decoration in sonnetDecorations(
         boxes: outcome.boxes,
         heroFontScale: scales.hero,
@@ -1169,7 +1297,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         _phaseFor(shot),
       );
     }
-    final intensity = kSonnetCameraIntensity;
+    // Blueprint cameraIntensity (0–0.7, default 0.7): the whole
+    // camera frame scales with it — 0 freezes the camera, 0.7 is
+    // the blueprint's safe maximum.
+    final intensity = widget.stage.sonnetTuning.cameraIntensity;
     final dx = (frame.x + breath.x * breathWeight) * intensity * size.width;
     final dy =
         (frame.y + breath.y * breathWeight) * intensity * size.height;
@@ -1209,6 +1340,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
   SonnetTransitionFrame _transitionFrame(FoliaShot shot, int nowMs) {
     final program = _program;
     if (program == null) return kSonnetIdleTransitionFrame;
+    // enableTransitions off: cuts are instant, no blur/glitch.
+    if (!widget.stage.sonnetTuning.enableTransitions) {
+      return kSonnetIdleTransitionFrame;
+    }
     final shots = program.shots;
     final index = shots.indexOf(shot);
     if (index < 0) return kSonnetIdleTransitionFrame;
@@ -1281,6 +1416,8 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         ),
       ],
     );
+    // typographyMotion scales the decoration entrance travel too.
+    final motion = widget.stage.sonnetTuning.typographyMotion;
     return Positioned(
       left: decoration.x,
       top: decoration.y,
@@ -1288,8 +1425,8 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         alignment: Alignment.center,
         transform: Matrix4.identity()
           ..translateByDouble(
-            decoration.enterX * glyph.offsetFactor,
-            decoration.enterY * glyph.offsetFactor,
+            decoration.enterX * glyph.offsetFactor * motion,
+            decoration.enterY * glyph.offsetFactor * motion,
             0,
             1,
           )
@@ -1431,6 +1568,10 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     final enterY =
         placement.enterY +
         (placement.vertical ? 0 : stagger * fontSize * 0.24);
+    // typographyMotion scales the entrance travel/rotation
+    // (blueprint: motion = tuning.typographyMotion × …);
+    // 0 = words fade in place, 2 = double the travel.
+    final motion = widget.stage.sonnetTuning.typographyMotion;
     return Positioned(
       left: placement.x,
       top: placement.y,
@@ -1438,13 +1579,14 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         alignment: Alignment.center,
         transform: Matrix4.identity()
           ..translateByDouble(
-            enterX * glyph.offsetFactor,
-            enterY * glyph.offsetFactor,
+            enterX * glyph.offsetFactor * motion,
+            enterY * glyph.offsetFactor * motion,
             0,
             1,
           )
           ..rotateZ(
-            placement.rotation + placement.entryRotation * glyph.offsetFactor,
+            placement.rotation +
+                placement.entryRotation * glyph.offsetFactor * motion,
           )
           ..scaleByDouble(glyph.scale, glyph.scale, 1, 1),
         child: Stack(children: children),
@@ -1616,4 +1758,71 @@ class _ShotLayout {
   final int shotSeed;
   final int sceneSeed;
   final int programSeed;
+}
+
+/// Film-grain overlay for the post-process stack: a static 128×128
+/// noise tile, generated once and tiled over the stage. Opacity
+/// follows the grain amount (0.2 default → faint). The tile is
+/// cached across mounts so toggling the switch costs no regeneration.
+class _SonnetGrainOverlay extends StatefulWidget {
+  const _SonnetGrainOverlay({required this.amount});
+
+  final double amount;
+
+  @override
+  State<_SonnetGrainOverlay> createState() => _SonnetGrainOverlayState();
+}
+
+class _SonnetGrainOverlayState extends State<_SonnetGrainOverlay> {
+  static ui.Image? _tile;
+  static Future<ui.Image>? _tileFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_tile == null) {
+      _tileFuture ??= _makeTile();
+      unawaited(
+        _tileFuture!.then((image) {
+          if (mounted) setState(() => _tile = image);
+        }),
+      );
+    }
+  }
+
+  static Future<ui.Image> _makeTile() async {
+    const size = 128;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final rng = math.Random(0x5eed);
+    final paint = Paint();
+    for (var y = 0; y < size; y++) {
+      for (var x = 0; x < size; x++) {
+        final v = rng.nextInt(256);
+        paint.color = Color.fromARGB(255, v, v, v);
+        canvas.drawRect(
+          Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1),
+          paint,
+        );
+      }
+    }
+    return recorder.endRecording().toImage(size, size);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tile = _tile;
+    if (tile == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: Opacity(
+        opacity: (widget.amount * 0.35).clamp(0.0, 1.0),
+        child: RawImage(
+          image: tile,
+          repeat: ImageRepeat.repeat,
+          fit: BoxFit.none,
+          alignment: Alignment.topLeft,
+        ),
+      ),
+    );
+  }
 }

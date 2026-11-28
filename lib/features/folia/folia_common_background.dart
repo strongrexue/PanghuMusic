@@ -52,6 +52,12 @@ FoliaStageBackground commonStageBackground() => FoliaStageBackground(
     seed: stage.songId,
     analysis: stage.analysis,
     playingNow: stage.playingNow,
+    // 通用背景开关接舞台 context 里的当前设置（舞台页从
+    // foliaCommonBackgroundProvider 传入）。useCoverColorBg 与
+    // opacity 的封面色彩流体层未移植，只存不消费。
+    disableGeometricBackground:
+        stage.commonBackground.disableGeometricBackground,
+    disableVignette: stage.commonBackground.disableVignette,
   ),
 );
 

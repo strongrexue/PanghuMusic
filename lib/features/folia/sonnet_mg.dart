@@ -87,7 +87,28 @@ class SonnetMgSettings {
   );
 }
 
-enum SonnetOuterFrameMode { full, none }
+/// 蓝本外层边框三档（SonnetTuning.outerFrameMode）：full 完全显示
+/// （画框 + 主题元数据文字）、frame 仅显示框架（只画框）、none
+/// 完全隐藏。主题元数据文字尚未移植，所以 frame 与 full 在当前
+/// 实现里画出来一样（见 SonnetTuning 的说明）；none 隐藏画框层。
+enum SonnetOuterFrameMode {
+  full('full'),
+  frame('frame'),
+  none('none');
+
+  const SonnetOuterFrameMode(this.code);
+
+  final String code;
+
+  static SonnetOuterFrameMode fromCode(String? code) => values.firstWhere(
+        (mode) => mode.code == code,
+        orElse: () => full,
+      );
+}
+
+/// Background short-line count from mgDensity (sonnetSceneBuilder.ts):
+/// round(4 + mgDensity × 5) — 4 at 0, 9 at 1, 14 at 2.
+int sonnetDensityLineCount(double mgDensity) => (4 + mgDensity * 5).round();
 
 /// Scene hairlines: (sceneSeed % 6) + 4 lines (mgDensity 1 → 9).
 /// (sonnetBackgroundMgVariants.ts scene hairlines).
@@ -339,6 +360,7 @@ class SonnetBackgroundHudPainter extends CustomPainter {
     required this.accent,
     required this.isEditorial,
     required this.isTableauOrReveal,
+    this.mgDensity = 1.0,
   });
 
   final int variant;
@@ -348,6 +370,10 @@ class SonnetBackgroundHudPainter extends CustomPainter {
   final Color accent;
   final bool isEditorial;
   final bool isTableauOrReveal;
+
+  /// 蓝本 mgDensity（背景短线密度 0–2）：短线条数 =
+  /// round(4 + mgDensity × 5)，0 → 4 条、1 → 9 条、2 → 14 条。
+  final double mgDensity;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -366,6 +392,32 @@ class SonnetBackgroundHudPainter extends CustomPainter {
       final x2 = -x1;
       final y2 = -y1;
       canvas.drawLine(Offset(x1, y1), Offset(x2, y2), linePaint);
+    }
+
+    // Blueprint density short-lines (sonnetSceneBuilder.ts): count =
+    // round(4 + mgDensity × 5); positions and lengths are pure
+    // functions of the scene seed; colours alternate primary/accent.
+    // (Canvas is translated to the centre here, so absolute blueprint
+    // coordinates shift by half the size.)
+    final density = sonnetDensityLineCount(mgDensity);
+    final shortPaint = Paint()..style = PaintingStyle.stroke;
+    for (var i = 0; i < density; i++) {
+      final x = ((sceneSeed + i * 97) % 997) / 997 * size.width;
+      final y = ((sceneSeed + i * 193) % 991) / 991 * size.height;
+      final length = 32 + ((sceneSeed + i * 43) % 180);
+      shortPaint
+        ..color = (i.isEven ? primary : accent).withValues(
+          alpha: 0.12 + (i % 4) * 0.04,
+        )
+        ..strokeWidth = i % 3 == 0 ? 2 : 1;
+      canvas.drawLine(
+        Offset(x - size.width / 2, y - size.height / 2),
+        Offset(
+          math.min(size.width, x + length) - size.width / 2,
+          y - size.height / 2,
+        ),
+        shortPaint,
+      );
     }
 
     final marginW = size.width * 0.05;
