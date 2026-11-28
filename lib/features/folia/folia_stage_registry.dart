@@ -39,6 +39,7 @@ class FoliaStageContext {
     required this.playingNow,
     this.sonnetTuning = SonnetTuning.defaults,
     this.commonBackground = FoliaCommonBackgroundSettings.defaults,
+    this.coverImage,
   });
 
   final KaraokeLyrics lyrics;
@@ -58,6 +59,10 @@ class FoliaStageContext {
 
   /// 通用背景设置（蓝本 common）：同上，由舞台页传入。
   final FoliaCommonBackgroundSettings commonBackground;
+
+  /// 当前歌曲的封面图（蓝本 common 的 FluidBackground 用它画
+  /// 模糊封面层；无封面时流体层只画主题色渐变）。
+  final ImageProvider<Object>? coverImage;
 }
 
 /// One registered stage style: an id, the display label shown in the

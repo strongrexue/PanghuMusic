@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -10,15 +11,20 @@ import 'folia_theme.dart';
 /// Folia's built-in "common" (通用) background, ported from
 /// src/components/visualizer/backgrounds/common/ (entry.tsx,
 /// GeometricBackground.tsx, GeometricBackground.css,
-/// CommonBackgroundSettingsCard.tsx).
+/// CommonBackgroundSettingsCard.tsx, FluidBackground.tsx).
 ///
 /// Layers, in order (all full-screen, like the blueprint):
-/// 1. Base colour: the resolved theme background, opaque — the
-///    blueprint daylight base (#f5f5f4) in light mode, the
-///    cover-derived dark base in dark mode (see
-///    FoliaTheme.resolveForBrightness; buildAppStyle.ts,
-///    baseThemes.ts).
-/// 2. Geometric layer: 15 drifting shapes + 20 rising particles,
+/// 1. Cover-colour fluid layer (only when useCoverColorBg is on):
+///    the cover, blurred and zoomed 1.2×, under a diagonal
+///    primary → transparent → secondary gradient at 0.4 with an
+///    overlay blend (blueprint FluidBackground: the cover is baked
+///    blurred 40px at 1.5× zoom, then shown at 1.2× scale).
+///    No cover: the gradient alone.
+/// 2. Base colour at opacity 1, or at the stored opacity while the
+///    fluid layer is on (blueprint entry.tsx: the base div's opacity
+///    is `useCoverColorBg ? opacity : 1`) — the lower the opacity,
+///    the more cover shows through.
+/// 3. Geometric layer: 15 drifting shapes + 20 rising particles,
 ///    pulsing gently with the audio bands, over a vignette.
 ///
 /// Defaults, verified against the blueprint (entry.tsx +
@@ -26,24 +32,17 @@ import 'folia_theme.dart';
 /// useCoverColorBg = false, opacity = 0.75, disableVignette = false,
 /// disableGeometricBackground = false.
 ///
-/// The blueprint's cover-colour fluid layer (FluidBackground: a
-/// blurred cover under a gradient) is OFF by default and is NOT
-/// ported here: it needs cover-image plumbing plus a settings entry,
-/// neither of which exists yet. The base colour below is the
-/// brightness-resolved theme background (blueprint daylight base in
-/// light mode, cover-derived dark base in dark mode), so the lyrics
-/// stay readable in both — the reason this background was ported.
-///
 /// What is common's own layer vs the sonnet style's MG decor: the
 /// geometric shapes / particles / vignette below are common's. The
 /// sonnet MG layer (guides, HUD, frames) is the style's own and is
 /// already ported in sonnet_mg.dart — it is NOT redrawn here.
 ///
-/// Performance: no per-frame saveLayer (plain fills/strokes in one
-/// CustomPaint, no blur, no ImageFilter). The geometric layer
-/// repaints at most ~10Hz on a timer plus the ~12Hz analysis
-/// cadence for the audio scale; the drift itself is a pure function
-/// of elapsed time, so nothing is allocated per frame.
+/// Performance: the fluid layer is a static blurred image per cover,
+/// isolated in a RepaintBoundary so the 10Hz geometric repaints do
+/// not re-raster it; no per-frame saveLayer anywhere (plain
+/// fills/strokes in one CustomPaint, no blur, no ImageFilter in the
+/// geometric layer itself). The drift itself is a pure function of
+/// elapsed time, so nothing is allocated per frame.
 FoliaStageBackground commonStageBackground() => FoliaStageBackground(
   id: 'common',
   label: '通用',
@@ -53,11 +52,13 @@ FoliaStageBackground commonStageBackground() => FoliaStageBackground(
     analysis: stage.analysis,
     playingNow: stage.playingNow,
     // 通用背景开关接舞台 context 里的当前设置（舞台页从
-    // foliaCommonBackgroundProvider 传入）。useCoverColorBg 与
-    // opacity 的封面色彩流体层未移植，只存不消费。
+    // foliaCommonBackgroundProvider 传入）。
     disableGeometricBackground:
         stage.commonBackground.disableGeometricBackground,
     disableVignette: stage.commonBackground.disableVignette,
+    useCoverColorBg: stage.commonBackground.useCoverColorBg,
+    opacity: stage.commonBackground.opacity,
+    coverImage: stage.coverImage,
   ),
 );
 
@@ -73,6 +74,9 @@ class FoliaCommonBackground extends StatelessWidget {
     required this.playingNow,
     this.disableGeometricBackground = false,
     this.disableVignette = false,
+    this.useCoverColorBg = false,
+    this.opacity = 0.75,
+    this.coverImage,
   });
 
   /// Brightness-resolved base colour (blueprint theme.backgroundColor,
@@ -98,14 +102,37 @@ class FoliaCommonBackground extends StatelessWidget {
   /// is on).
   final bool disableVignette;
 
+  /// Blueprint common.useCoverColorBg (default false: the fluid
+  /// layer is off).
+  final bool useCoverColorBg;
+
+  /// Blueprint common.opacity 0–1: the base colour's opacity while
+  /// the fluid layer is on (1 while it is off). Lower = more cover
+  /// shows through.
+  final double opacity;
+
+  /// Current song's cover image for the fluid layer; null when the
+  /// song has no cover (the gradient still draws).
+  final ImageProvider<Object>? coverImage;
+
   @override
   Widget build(BuildContext context) {
+    // Base colour: opaque while the fluid layer is off, at the
+    // stored opacity while it is on (blueprint entry.tsx).
+    final base = Container(color: theme.background);
     return Stack(
       fit: StackFit.expand,
       children: [
-        // Base colour, opaque (blueprint: opacity 1 while the cover
-        // colour layer is off).
-        Container(color: theme.background),
+        if (useCoverColorBg)
+          FoliaCoverFluidLayer(
+            coverImage: coverImage,
+            primary: theme.primary,
+            secondary: theme.accent,
+          ),
+        if (useCoverColorBg)
+          Opacity(opacity: opacity, child: base)
+        else
+          base,
         if (!disableGeometricBackground)
           FoliaGeometricBackground(
             seed: seed,
@@ -120,6 +147,87 @@ class FoliaCommonBackground extends StatelessWidget {
           ),
         if (!disableVignette) const FoliaVignette(),
       ],
+    );
+  }
+}
+
+/// The cover-colour fluid layer (blueprint FluidBackground):
+/// blurred cover at 1.2× scale under a diagonal gradient
+/// (primary → transparent → secondary) at 0.4 alpha with an
+/// overlay blend. No cover: the gradient alone, at 0.4 alpha over
+/// the base colour (blueprint draws the same gradient div when the
+/// cover failed to load).
+///
+/// The blur is static per cover, so the whole layer sits in a
+/// RepaintBoundary: the geometric layer's 10Hz repaints do not
+/// re-raster it.
+class FoliaCoverFluidLayer extends StatelessWidget {
+  const FoliaCoverFluidLayer({
+    super.key,
+    required this.coverImage,
+    required this.primary,
+    required this.secondary,
+  });
+
+  final ImageProvider<Object>? coverImage;
+
+  /// Blueprint theme.primaryColor.
+  final Color primary;
+
+  /// Blueprint theme.secondaryColor; our theme maps it to accent.
+  final Color secondary;
+
+  /// Blueprint gradient: linear-gradient(to bottom right, primary,
+  /// transparent, secondary) — each half keeps its own colour and
+  /// only its alpha falls to 0 at the middle.
+  LinearGradient get _overlayGradient => LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [primary, Colors.transparent, Colors.transparent, secondary],
+    stops: const [0.0, 0.5, 0.5, 1.0],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = coverImage;
+    if (cover == null) {
+      // No cover: gradient alone, src-over at the blueprint's 0.4.
+      return Opacity(
+        opacity: 0.4,
+        child: Container(decoration: BoxDecoration(gradient: _overlayGradient)),
+      );
+    }
+    // Blurred cover (sigma 20 ≈ the blueprint's 40px bake on a
+    // small canvas) at 1.2×, with the gradient overlaid in overlay
+    // blend at 0.4 alpha (baked into the gradient's solid stops).
+    final gradient = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        primary.withValues(alpha: 0.4),
+        Colors.transparent,
+        Colors.transparent,
+        secondary.withValues(alpha: 0.4),
+      ],
+      stops: const [0.0, 0.5, 0.5, 1.0],
+    );
+    return RepaintBoundary(
+      child: ShaderMask(
+        shaderCallback: (bounds) => gradient.createShader(bounds),
+        blendMode: BlendMode.overlay,
+        child: Transform.scale(
+          scale: 1.2,
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: Image(
+              image: cover,
+              fit: BoxFit.cover,
+              width: double.infinity,
+              height: double.infinity,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

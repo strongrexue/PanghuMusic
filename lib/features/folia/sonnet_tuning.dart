@@ -255,8 +255,8 @@ class SonnetTuning {
 
 /// 通用背景设置（蓝本 CommonBackgroundSettingsCard.tsx，4 项）。
 ///
-/// 注意：useCoverColorBg + opacity 的封面色彩流体层未移植（蓝本
-/// 默认就是关），这两项只存不消费；disableVignette /
+/// useCoverColorBg + opacity 接在通用背景的封面色彩流体层上
+/// （FoliaCoverFluidLayer：模糊封面 + 对角渐变）；disableVignette /
 /// disableGeometricBackground 直接接在背景 widget 上。
 @immutable
 class FoliaCommonBackgroundSettings {

@@ -113,6 +113,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       // the new values, so tweaks apply while the song plays.
       sonnetTuning: ref.watch(sonnetTuningProvider),
       commonBackground: ref.watch(foliaCommonBackgroundProvider),
+      // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
+      coverImage: ref.watch(playerArtworkProvider),
     );
     final drawerVisible = ref.watch(foliaParamsDrawerVisibleProvider);
     // The folia background (Folia's built-in 'common'): an opaque

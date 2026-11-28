@@ -245,7 +245,6 @@ class SonnetParamsDrawer extends ConsumerWidget {
                             .read(foliaCommonBackgroundProvider.notifier)
                             .update((c) => c.copyWith(opacity: value)),
                       ),
-                      const _Note('封面色彩流体层尚未移植：开关与透明度已保存，待后续实现。'),
                     ],
                   ),
                 ],
@@ -394,25 +393,6 @@ class _Group extends StatelessWidget {
           const Divider(height: 12),
           ...children,
         ],
-      ),
-    );
-  }
-}
-
-class _Note extends StatelessWidget {
-  const _Note(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 4),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
       ),
     );
   }

@@ -161,6 +161,9 @@ void main() {
       WidgetTester tester, {
       bool disableGeometricBackground = false,
       bool disableVignette = false,
+      bool useCoverColorBg = false,
+      double opacity = 0.75,
+      ImageProvider<Object>? coverImage,
     }) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -171,6 +174,9 @@ void main() {
             playingNow: () => true,
             disableGeometricBackground: disableGeometricBackground,
             disableVignette: disableVignette,
+            useCoverColorBg: useCoverColorBg,
+            opacity: opacity,
+            coverImage: coverImage,
           ),
         ),
       );
@@ -216,6 +222,42 @@ void main() {
       await pumpBackground(tester, disableVignette: true);
       expect(find.byType(FoliaVignette), findsNothing);
       expect(find.byType(FoliaGeometricBackground), findsOneWidget);
+      await pumpAway(tester);
+    });
+
+    testWidgets('cover-colour fluid layer: off by default, on when enabled',
+        (tester) async {
+      await pumpBackground(tester);
+      expect(find.byType(FoliaCoverFluidLayer), findsNothing);
+      await pumpAway(tester);
+
+      await pumpBackground(tester, useCoverColorBg: true);
+      expect(find.byType(FoliaCoverFluidLayer), findsOneWidget);
+      await pumpAway(tester);
+    });
+
+    testWidgets('base colour thins to the stored opacity while the fluid '
+        'layer is on', (tester) async {
+      // No cover here: the fluid layer is the gradient alone, and
+      // the base div is the one Opacity at 0.5 (the gradient's own
+      // Opacity is the blueprint's 0.4).
+      await pumpBackground(
+        tester,
+        useCoverColorBg: true,
+        opacity: 0.5,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Opacity && w.opacity == 0.5,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Container && w.color == _theme.background,
+        ),
+        findsOneWidget,
+      );
       await pumpAway(tester);
     });
   });
