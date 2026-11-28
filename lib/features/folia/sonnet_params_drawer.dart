@@ -382,12 +382,26 @@ class _Header extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
       child: Row(
         children: [
-          Text(
-            '舞台参数 · 商籁',
-            style: Theme.of(context).textTheme.titleLarge,
+          // 标题可省：窄抽屉里标题 + 恢复默认 + × 三者不能互相挤截。
+          Flexible(
+            child: Text(
+              '舞台参数 · 商籁',
+              style: Theme.of(context).textTheme.titleLarge,
+              overflow: TextOverflow.ellipsis,
+              maxLines: 1,
+            ),
           ),
-          const Spacer(),
-          TextButton(onPressed: onReset, child: const Text('恢复默认')),
+          TextButton(
+            onPressed: onReset,
+            // 紧凑按钮：默认 TextButton 的最小尺寸会在窄抽屉里
+            // 把「恢复默认」四个字截断，收掉内边距与点击区。
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text('恢复默认'),
+          ),
           IconButton(
             icon: const Icon(Icons.close_rounded),
             tooltip: '关闭',

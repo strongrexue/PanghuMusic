@@ -258,6 +258,32 @@ void main() {
       expect(container.read(sonnetTuningProvider).showGuide, isFalse);
     });
 
+    testWidgets('header does not overflow at phone-landscape width',
+        (tester) async {
+      // 800dp landscape phone: drawer is 360dp wide; title +
+      // 恢复默认 + × must fit without a RenderFlex overflow.
+      tester.view.physicalSize = const Size(500, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.centerRight,
+                child: SonnetParamsDrawer(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('舞台参数 · 商籁'), findsOneWidget);
+      expect(find.text('恢复默认'), findsOneWidget);
+      expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    });
+
     testWidgets('reset restores blueprint defaults', (tester) async {
       await pumpDrawer(tester);
       final container = ProviderScope.containerOf(

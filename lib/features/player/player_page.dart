@@ -6,6 +6,7 @@ import '../../core/storage/settings_store.dart';
 import '../../theme/app_motion.dart';
 import '../folia/folia_chrome.dart';
 import '../folia/folia_stage_page.dart';
+import '../folia/sonnet_tuning.dart';
 import '../shell/player_transition.dart';
 import 'player_controller.dart';
 import 'widgets/album_cluster.dart';
@@ -155,6 +156,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       onOpenEqualizer: () => widget.onDismissRequested('/settings/equalizer'),
       compactPageProgress: _compactPageProgress,
     );
+    // 参数抽屉打开时隐藏顶栏：抽屉叠在 FoliaStagePage 的 Stack
+    // 里（_NowPlayingBody 的子节点），而顶栏是 PlayerPage 层级
+    // 后画的兄弟节点，抽屉再怎么盖也盖不住它。抽屉是模态调参
+    // 面板，打开时顶栏本就无用，隐藏是最直接的正确修法；关抽屉
+    // 后顶栏按 foliaChrome 状态恢复。
+    final drawerVisible = ref.watch(foliaParamsDrawerVisibleProvider);
 
     ref.listen<PlayerState>(playerControllerProvider, (prev, next) {
       // The page outlives the route, so without this guard a playback error
@@ -254,21 +261,24 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                 : _NowPlayingBody(
                                     pageProgress: _compactPageProgress,
                                   ),
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: SafeArea(
-                                bottom: false,
-                                child: Listener(
-                                  behavior: HitTestBehavior.translucent,
-                                  onPointerDown: (_) => ref
-                                      .read(foliaChromeProvider.notifier)
-                                      .poke(),
-                                  child: FoliaChromeFade(child: topChromeRow),
+                            if (!drawerVisible)
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: SafeArea(
+                                  bottom: false,
+                                  child: Listener(
+                                    behavior: HitTestBehavior.translucent,
+                                    onPointerDown: (_) => ref
+                                        .read(foliaChromeProvider.notifier)
+                                        .poke(),
+                                    child: FoliaChromeFade(
+                                      child: topChromeRow,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
                           ],
                         )
                       : stageChromePinned
