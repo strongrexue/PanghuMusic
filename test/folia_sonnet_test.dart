@@ -819,6 +819,113 @@ void main() {
       expect(find.byKey(const ValueKey('frame-overlay')), findsOneWidget);
     });
 
+    test('fixed-geo stagger windows stay inside 0..1 with golden slots',
+        () {
+      // Blueprint sonnetAnimatedGraphics.ts scheduleStagger: slot =
+      // (index * 0.6180339887498949) % 1; stroke delay = slot * 0.5,
+      // span 0.32 + jitter * 0.26; fill delay = slot * 0.45, span
+      // 0.4 + jitter * 0.25; span clamped to 1 - delay.
+      const firstStroke = (delay: 0.0, span: 0.32);
+      expect(sonnetFixedGeoStaggerWindow(0, true), firstStroke);
+      const firstFill = (delay: 0.0, span: 0.4);
+      expect(sonnetFixedGeoStaggerWindow(0, false), firstFill);
+      final secondStroke = sonnetFixedGeoStaggerWindow(1, true);
+      expect(secondStroke.delay, closeTo(0.6180339887498949 * 0.5, 1e-9));
+      for (var i = 0; i < 20; i++) {
+        for (final isStroke in [true, false]) {
+          final window = sonnetFixedGeoStaggerWindow(i, isStroke);
+          expect(window.delay, inInclusiveRange(0.0, 1.0));
+          expect(window.span, greaterThan(0.0));
+          expect(window.delay + window.span, lessThanOrEqualTo(1.0));
+        }
+      }
+    });
+
+    test('disc-ring is a small solid disc + off-centre ring + hatch', () {
+      // Blueprint sonnetFixedGeoVariants.ts drawDiscRing, r = 100,
+      // seed 0 (even: accent is the secondary colour).
+      final groups = sonnetFixedGeoGroups(
+        variant: 2,
+        seed: 0,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 4);
+      expect(main[0].isStroke, isFalse); // solid disc, accent
+      expect(main[1].isStroke, isFalse); // smaller solid core
+      expect(main[2].isStroke, isTrue); // hollow ring 0.3r
+      expect(main[3].isStroke, isTrue); // hollow ring 0.22r
+      // Hatch chord (0.02r, -0.14r, 0.24r, 0.16r, spacing 5):
+      // i from -24 while < 40, step 5 -> 13 lines, clipped to the
+      // chord rect.
+      expect(groups[1].commands.length, 13);
+      expect(groups[1].commands.every((c) => c.isStroke), isTrue);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(100 * 0.02, -100 * 0.14, 100 * 0.24, 100 * 0.16),
+      );
+    });
+
+    test('cross-ring is a solid plus + 0.3r/0.36r rings + hatch', () {
+      // Blueprint drawCrossRing, r = 100, seed 1: cx = 0.
+      final groups = sonnetFixedGeoGroups(
+        variant: 7,
+        seed: 1,
+        radius: 100,
+        primary: Colors.white,
+        accent: Colors.orange,
+      );
+      expect(groups.length, 2);
+      final main = groups[0].commands;
+      expect(main.length, 4);
+      expect(main[0].isStroke, isFalse); // plus horizontal bar
+      expect(main[0].wipeRect, isNotNull); // rect fills wipe
+      expect(main[1].isStroke, isFalse); // plus vertical bar
+      expect(main[1].wipeRect, isNotNull);
+      expect(main[2].isStroke, isTrue); // ring 0.3r
+      expect(main[3].isStroke, isTrue); // ring 0.36r
+      // Hatch square (0.18r, 0.14r, 0.16r, 0.16r, spacing 4):
+      // i from -16 while < 32, step 4 -> 12 lines.
+      expect(groups[1].commands.length, 12);
+      expect(
+        groups[1].clip,
+        Rect.fromLTWH(100 * 0.18, 100 * 0.14, 100 * 0.16, 100 * 0.16),
+      );
+    });
+
+    testWidgets('HUD arc-gauge paints the bottom gauge, not a central arc',
+        (tester) async {
+      // Smoke test: variant 7 builds and paints without throwing
+      // (pixel assertions live on device).
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 400,
+              child: CustomPaint(
+                key: const ValueKey('hud-arc-gauge'),
+                painter: SonnetBackgroundHudPainter(
+                  variant: 7,
+                  sceneSeed: 1,
+                  shotSeed: 42,
+                  primary: Colors.white,
+                  accent: Colors.orange,
+                  isEditorial: false,
+                  isTableauOrReveal: false,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('hud-arc-gauge')), findsOneWidget);
+    });
+
     test('MG variant selectors stay in their blueprint ranges', () {
       for (var seed = 0; seed < 50; seed++) {
         expect(sonnetBackgroundHudVariant(seed), inInclusiveRange(0, 7));

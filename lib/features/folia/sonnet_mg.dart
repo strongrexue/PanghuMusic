@@ -432,10 +432,6 @@ class SonnetBackgroundHudPainter extends CustomPainter {
       ..color = primary.withValues(alpha: 0.25)
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
-    final arcPaint = Paint()
-      ..color = accent.withValues(alpha: 0.4)
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
     switch (variant % 8) {
       case 0: // classic-cross
         final crossPaint = Paint()
@@ -571,26 +567,108 @@ class SonnetBackgroundHudPainter extends CustomPainter {
             rulerPaint,
           );
         }
-      case 7: // arc-gauge
+      case 7: // arc-gauge (sonnetBackgroundMgVariants.ts drawArcGauge):
+        // quarter-arcs in the four corners, edge node dots, and a
+        // bottom semicircular gauge with a seed-fixed needle — not
+        // a central arc.
+        final arcR = math.min(size.width, size.height) * 0.5 * 0.11;
+        final corners = <(Offset center, double start, double end)>[
+          (Offset(left, top), 0, math.pi / 2),
+          (Offset(right, top), math.pi / 2, math.pi),
+          (Offset(right, bottom), math.pi, math.pi * 1.5),
+          (Offset(left, bottom), math.pi * 1.5, math.pi * 2),
+        ];
+        for (var i = 0; i < corners.length; i++) {
+          final (center, start, end) = corners[i];
+          final outerArcPaint = Paint()
+            ..color = primary.withValues(alpha: 0.5)
+            ..strokeWidth = 2
+            ..style = PaintingStyle.stroke;
+          final innerArcPaint = Paint()
+            ..color = primary.withValues(alpha: 0.25)
+            ..strokeWidth = 1
+            ..style = PaintingStyle.stroke;
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: arcR),
+            start,
+            math.pi / 2,
+            false,
+            outerArcPaint,
+          );
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: arcR * 0.72),
+            start,
+            math.pi / 2,
+            false,
+            innerArcPaint,
+          );
+          final mid = (start + end) / 2;
+          canvas.drawCircle(
+            center +
+                Offset(math.cos(mid) * arcR, math.sin(mid) * arcR),
+            2,
+            Paint()
+              ..color = (i.isEven ? accent : primary).withValues(
+                alpha: 0.6,
+              ),
+          );
+        }
+        // Edge node dots halfway along three sides.
+        final nodePaint = Paint()
+          ..color = primary.withValues(alpha: 0.45);
+        canvas.drawCircle(Offset(0, top), 2, nodePaint);
+        canvas.drawCircle(Offset(left, 0), 2, nodePaint);
+        canvas.drawCircle(Offset(right, 0), 2, nodePaint);
+        // Bottom semicircular gauge with a seed-fixed needle.
+        final gaugeY = bottom + arcR * 0.4;
+        final gaugeR = math.min(size.width, size.height) * 0.5 * 0.16;
+        final gaugePaint = Paint()
+          ..color = primary.withValues(alpha: 0.4)
+          ..strokeWidth = 1.5
+          ..style = PaintingStyle.stroke;
         canvas.drawArc(
-          Rect.fromCircle(
-            center: const Offset(0, 0),
-            radius: size.width * 0.3,
-          ),
-          -math.pi / 4,
-          math.pi / 2,
+          Rect.fromCircle(center: Offset(0, gaugeY), radius: gaugeR),
+          math.pi,
+          math.pi,
           false,
-          arcPaint,
+          gaugePaint,
         );
-        canvas.drawArc(
-          Rect.fromCircle(
-            center: const Offset(0, 0),
-            radius: size.width * 0.28,
+        for (var i = 0; i <= 8; i++) {
+          final angle = math.pi + (i / 8) * math.pi;
+          final tickPaint = Paint()
+            ..color = (i % 4 == 0 ? accent : primary).withValues(
+              alpha: 0.45,
+            )
+            ..strokeWidth = 1
+            ..style = PaintingStyle.stroke;
+          canvas.drawLine(
+            Offset(
+              math.cos(angle) * (gaugeR - 5),
+              gaugeY + math.sin(angle) * (gaugeR - 5),
+            ),
+            Offset(
+              math.cos(angle) * gaugeR,
+              gaugeY + math.sin(angle) * gaugeR,
+            ),
+            tickPaint,
+          );
+        }
+        final needle = math.pi + ((shotSeed % 100) / 100) * math.pi;
+        canvas.drawLine(
+          Offset(0, gaugeY),
+          Offset(
+            math.cos(needle) * (gaugeR - 8),
+            gaugeY + math.sin(needle) * (gaugeR - 8),
           ),
-          -math.pi / 4,
-          math.pi / 2,
-          false,
-          arcPaint,
+          Paint()
+            ..color = accent.withValues(alpha: 0.6)
+            ..strokeWidth = 2
+            ..style = PaintingStyle.stroke,
+        );
+        canvas.drawCircle(
+          Offset(0, gaugeY),
+          2.5,
+          Paint()..color = primary.withValues(alpha: 0.7),
         );
     }
 
@@ -1011,11 +1089,227 @@ class SonnetBackgroundDecorPainter extends CustomPainter {
       oldDelegate.accent != accent;
 }
 
+/// Entrance stagger window (sonnetAnimatedGraphics.ts
+/// scheduleStagger): every stroke/fill command gets its own time
+/// window inside the shot's 0..1 entrance progress. Golden-ratio
+/// slots spread the start times evenly, per-command jitter varies
+/// the durations, and every span is clamped so all commands
+/// complete exactly at progress 1. Stroke and fill commands count
+/// separately, and each hatch patch restarts its own schedule (it
+/// is its own AnimatedGraphics in the blueprint).
+({double delay, double span}) sonnetFixedGeoStaggerWindow(
+  int index,
+  bool isStroke,
+) {
+  const golden = 0.6180339887498949;
+  final slot = (index * golden) % 1;
+  final jitter = ((index * 2654435761) & 0xFFFFFFFF) / 4294967296;
+  final delay = slot * (isStroke ? 0.5 : 0.45);
+  final span = math.min(
+    isStroke ? 0.32 + jitter * 0.26 : 0.4 + jitter * 0.25,
+    1 - delay,
+  );
+  return (delay: delay, span: span);
+}
+
+/// One recorded fixed-geo draw command (sonnetAnimatedGraphics.ts
+/// AnimatedGraphics): a path with its paint, drawn either as a
+/// stroke (trimmed to the staggered length) or a fill (alpha eased
+/// in over the first half of its window; rect fills wipe
+/// left-to-right instead).
+class SonnetFixedGeoCommand {
+  const SonnetFixedGeoCommand({
+    required this.path,
+    required this.paint,
+    required this.isStroke,
+    this.wipeRect,
+  });
+
+  final Path path;
+  final Paint paint;
+  final bool isStroke;
+
+  /// For rect fills: the rect to wipe left-to-right.
+  final Rect? wipeRect;
+}
+
+/// A stagger group: commands sharing one stagger schedule, drawn
+/// under one optional clip (the hatch mask).
+typedef SonnetFixedGeoGroup = ({
+  List<SonnetFixedGeoCommand> commands,
+  Rect? clip,
+});
+
+/// Diagonal hatch patch clipped to a rect (sonnetFixedGeoVariants.ts
+/// drawHatching): 1px lines at alpha 0.15, spacing 6 by default.
+/// Each line is its own stroke command.
+List<SonnetFixedGeoCommand> sonnetFixedGeoHatch(
+  Color primary,
+  double x,
+  double y,
+  double w,
+  double h, [
+  double spacing = 6,
+]) {
+  final paint = Paint()
+    ..color = primary.withValues(alpha: 0.15)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1;
+  final commands = <SonnetFixedGeoCommand>[];
+  for (var i = -w; i < w + h; i += spacing) {
+    commands.add(
+      SonnetFixedGeoCommand(
+        path: Path()
+          ..moveTo(x + i, y)
+          ..lineTo(x + i + h, y + h),
+        paint: paint,
+        isStroke: true,
+      ),
+    );
+  }
+  return commands;
+}
+
+/// Stagger groups for the blueprint-faithful fixed-geo variants
+/// (sonnetFixedGeoVariants.ts). Only disc-ring (2) and cross-ring
+/// (7) are built here — the other six keep the earlier port's
+/// static geometry (see SonnetFixedGeoShotPainter).
+///
+/// The blueprint's accent alternates per seed: even seeds take the
+/// secondary colour (our accent), odd seeds the primary. Alphas are
+/// the blueprint's own (no global layer dimming: the blueprint
+/// draws these at full alpha).
+List<SonnetFixedGeoGroup> sonnetFixedGeoGroups({
+  required int variant,
+  required int seed,
+  required double radius,
+  required Color primary,
+  required Color accent,
+}) {
+  final r = radius;
+  final geoAccent = seed.isEven ? accent : primary;
+  Paint fill(Color color, double alpha) => Paint()
+    ..color = color.withValues(alpha: alpha)
+    ..style = PaintingStyle.fill;
+  Paint stroke(Color color, double width, double alpha) => Paint()
+    ..color = color.withValues(alpha: alpha)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = width;
+  Path circle(Offset center, double circleRadius) =>
+      Path()..addOval(Rect.fromCircle(center: center, radius: circleRadius));
+  Path rect(double x, double y, double w, double h) =>
+      Path()..addRect(Rect.fromLTWH(x, y, w, h));
+  switch (variant % 8) {
+    case 2: // disc-ring: small solid disc + smaller solid core +
+      // off-centre hollow ring + hatch chord.
+      final hatchX = r * 0.02;
+      final hatchY = -r * 0.14;
+      final hatchW = r * 0.24;
+      final hatchH = r * 0.16;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: circle(Offset(-r * 0.2, r * 0.12), r * 0.15),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+            ),
+            SonnetFixedGeoCommand(
+              path: circle(Offset(-r * 0.2, r * 0.12), r * 0.06),
+              paint: fill(primary, 0.5),
+              isStroke: false,
+            ),
+            SonnetFixedGeoCommand(
+              path: circle(Offset(r * 0.14, -r * 0.06), r * 0.3),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: circle(Offset(r * 0.14, -r * 0.06), r * 0.22),
+              paint: stroke(primary, 1, 0.3),
+              isStroke: true,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            5,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    case 7: // cross-ring: solid plus mark inside a hollow ring
+      // (0.3r / 0.36r) + hatch square.
+      final cx = (seed % 3 - 1) * r * 0.08;
+      final arm = r * 0.17;
+      final thick = r * 0.075;
+      final hatchX = cx + r * 0.18;
+      final hatchY = r * 0.14;
+      final hatchW = r * 0.16;
+      final hatchH = r * 0.16;
+      return [
+        (
+          commands: [
+            SonnetFixedGeoCommand(
+              path: rect(cx - arm, -thick / 2, arm * 2, thick),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(cx - arm, -thick / 2, arm * 2, thick),
+            ),
+            SonnetFixedGeoCommand(
+              path: rect(cx - thick / 2, -arm, thick, arm * 2),
+              paint: fill(geoAccent, 0.7),
+              isStroke: false,
+              wipeRect: Rect.fromLTWH(cx - thick / 2, -arm, thick, arm * 2),
+            ),
+            SonnetFixedGeoCommand(
+              path: circle(Offset(cx, 0), r * 0.3),
+              paint: stroke(primary, 2, 0.6),
+              isStroke: true,
+            ),
+            SonnetFixedGeoCommand(
+              path: circle(Offset(cx, 0), r * 0.36),
+              paint: stroke(primary, 1, 0.25),
+              isStroke: true,
+            ),
+          ],
+          clip: null,
+        ),
+        (
+          commands: sonnetFixedGeoHatch(
+            primary,
+            hatchX,
+            hatchY,
+            hatchW,
+            hatchH,
+            4,
+          ),
+          clip: Rect.fromLTWH(hatchX, hatchY, hatchW, hatchH),
+        ),
+      ];
+    default:
+      return const [];
+  }
+}
+
 /// Shot-level fixed geometry (sonnetFixedGeoVariants.ts): 8
 /// variants (classic-blocks, twin-pillars, disc-ring,
 /// diamond-pair, stripe-stack, corner-els, twin-wedges,
 /// cross-ring) plus hatching. Alpha 0.4 (chorus) / 0.25
 /// (sonnetTextFixedGeo.ts).
+///
+/// disc-ring (2) and cross-ring (7) are ported faithfully from the
+/// blueprint (small off-centre compositions + hatch + entrance
+/// stagger, see [sonnetFixedGeoGroups]); the other six variants
+/// still draw the earlier port's static centred geometry, which
+/// diverges from the blueprint in the same way (oversized centred
+/// shapes, no hatch, no stagger) — a follow-up batch, not this one.
 class SonnetFixedGeoShotPainter extends CustomPainter {
   const SonnetFixedGeoShotPainter({
     required this.variant,
@@ -1024,6 +1318,7 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
     required this.primary,
     required this.accent,
     required this.isChorus,
+    this.progress = 1.0,
   });
 
   final int variant;
@@ -1032,6 +1327,12 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
   final Color primary;
   final Color accent;
   final bool isChorus;
+
+  /// Shot entrance progress 0..1 (blueprint sonnetShotMg.ts
+  /// updateTime: from the shot start to max(last word start,
+  /// start + 95% of the shot duration)). The staggered variants
+  /// grow with it; the static variants ignore it.
+  final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1083,17 +1384,17 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
           ),
           accentPaint,
         );
-      case 2: // disc-ring
-        canvas.drawCircle(
-          const Offset(0, 0),
-          radius,
-          primaryPaint,
-        );
-        canvas.drawCircle(
-          const Offset(0, 0),
-          radius * 0.7,
-          accentPaint,
-        );
+      case 2: // disc-ring (blueprint, staggered)
+      case 7: // cross-ring (blueprint, staggered)
+        for (final group in sonnetFixedGeoGroups(
+          variant: variant,
+          seed: seed,
+          radius: radius,
+          primary: primary,
+          accent: accent,
+        )) {
+          _drawStaggeredGroup(canvas, group, progress);
+        }
       case 3: // diamond-pair
         final diamondPath = Path()
           ..moveTo(0, -radius)
@@ -1156,24 +1457,83 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
           ..lineTo(radius, radius)
           ..close();
         canvas.drawPath(wedgePath2, accentPaint);
-      case 7: // cross-ring
-        canvas.drawCircle(
-          const Offset(0, 0),
-          radius,
-          primaryPaint,
-        );
-        canvas.drawLine(
-          Offset(-radius, 0),
-          Offset(radius, 0),
-          accentPaint,
-        );
-        canvas.drawLine(
-          Offset(0, -radius),
-          Offset(0, radius),
-          accentPaint,
-        );
     }
     canvas.restore();
+  }
+
+  /// Draws one stagger group (sonnetAnimatedGraphics.ts update):
+  /// each command runs in its own golden-ratio window; strokes are
+  /// trimmed to the eased length, fills fade in over the first half
+  /// of their window, rect fills wipe left-to-right. A command
+  /// still waiting for its window draws nothing.
+  void _drawStaggeredGroup(
+    Canvas canvas,
+    SonnetFixedGeoGroup group,
+    double progress,
+  ) {
+    var strokeIndex = 0;
+    var fillIndex = 0;
+    final clip = group.clip;
+    if (clip != null) {
+      canvas.save();
+      canvas.clipRect(clip);
+    }
+    for (final command in group.commands) {
+      final index = command.isStroke ? strokeIndex++ : fillIndex++;
+      final window = sonnetFixedGeoStaggerWindow(index, command.isStroke);
+      final localRaw = ((progress - window.delay) / window.span).clamp(
+        0.0,
+        1.0,
+      );
+      if (localRaw <= 0) continue;
+      // Cubic ease-out, applied locally per command.
+      final local = 1 - math.pow(1 - localRaw, 3).toDouble();
+      if (command.isStroke) {
+        canvas.drawPath(_trimPath(command.path, local), command.paint);
+      } else if (command.wipeRect != null) {
+        final rect = command.wipeRect!;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            rect.left,
+            rect.top,
+            rect.width * local,
+            rect.height,
+          ),
+          command.paint,
+        );
+      } else {
+        final alphaProgress =
+            1 - math.pow(1 - math.min(1, localRaw * 2), 3).toDouble();
+        canvas.drawPath(
+          command.path,
+          Paint()
+            ..color = command.paint.color.withValues(
+              alpha: command.paint.color.a * alphaProgress,
+            )
+            ..style = command.paint.style
+            ..strokeWidth = command.paint.strokeWidth,
+        );
+      }
+    }
+    if (clip != null) canvas.restore();
+  }
+
+  /// The first [fraction] of [path] by arc length.
+  Path _trimPath(Path path, double fraction) {
+    final metrics = path.computeMetrics().toList();
+    var total = 0.0;
+    for (final metric in metrics) {
+      total += metric.length;
+    }
+    var target = total * fraction.clamp(0.0, 1.0);
+    final out = Path();
+    for (final metric in metrics) {
+      if (target <= 0) break;
+      final length = math.min(target, metric.length);
+      out.addPath(metric.extractPath(0, length), Offset.zero);
+      target -= length;
+    }
+    return out;
   }
 
   @override
@@ -1185,7 +1545,8 @@ class SonnetFixedGeoShotPainter extends CustomPainter {
       oldDelegate.radius != radius ||
       oldDelegate.primary != primary ||
       oldDelegate.accent != accent ||
-      oldDelegate.isChorus != isChorus;
+      oldDelegate.isChorus != isChorus ||
+      oldDelegate.progress != progress;
 }
 
 /// One fixed-geometric frame around a word (sonnetTextFixedGeo.ts):

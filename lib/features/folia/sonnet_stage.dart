@@ -639,6 +639,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
                       primary: theme.primary,
                       accent: theme.accent,
                       isChorus: layout.isChorus,
+                      // Entrance progress (blueprint sonnetShotMg.ts
+                      // updateTime): from the shot start to
+                      // max(last word start, start + 95% of the
+                      // shot duration), so long held notes keep the
+                      // geometry growing instead of freezing early.
+                      progress: _fixedGeoProgress(shot, layout, nowMs),
                     ),
                   ),
                 ),
@@ -743,6 +749,29 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         return _applyPostProcess(scene);
       },
     );
+  }
+
+  /// Fixed-geo entrance progress (blueprint sonnetShotMg.ts
+  /// updateTime): (now - shotStart) / drawDuration, where
+  /// drawDuration ends at max(last word start, shotStart + 95% of
+  /// the shot duration), capped at the shot end.
+  double _fixedGeoProgress(FoliaShot shot, _ShotLayout layout, int nowMs) {
+    final durationMs = math.max(1, shot.endMs - shot.startMs);
+    var lastWordStartMs = shot.startMs;
+    for (final placement in layout.placements) {
+      if (placement.word.startMs > lastWordStartMs) {
+        lastWordStartMs = placement.word.startMs;
+      }
+    }
+    final targetFinishMs = math.min(
+      shot.endMs,
+      math.max(
+        lastWordStartMs,
+        shot.startMs + (durationMs * 0.95).round(),
+      ),
+    );
+    final drawMs = math.max(1, targetFinishMs - shot.startMs);
+    return ((nowMs - shot.startMs) / drawMs).clamp(0.0, 1.0);
   }
 
   List<SonnetGuideSpec> _guideSpecs(_ShotLayout layout, int nowMs) {
