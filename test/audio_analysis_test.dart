@@ -76,6 +76,53 @@ void main() {
       expect(later.beatImpact, closeTo(0.86 * 0.86, 0.001));
     });
 
+    test('beats fire at the real BASS FFT scale (device regression)', () {
+      // Device log 2026-11-29: 50+ samples, beatImpact always 0.
+      // BASS FFT1024 bins are 0..1 linear magnitudes; for real music
+      // the mean bin is ~0.002, so power = sqrt(mean) is ~0.03-0.07
+      // and the old 0.2 floor vetoed every onset. At that scale an
+      // onset must still fire.
+      final processor = AudioAnalysisProcessor();
+      // Quiet verse: fill 0.002 -> power ~0.045.
+      for (var t = 0; t <= 400; t += 80) {
+        final frame = processor.process(_fft(fill: 0.002), 44100, t);
+        if (t > 0) expect(frame.beat, isFalse);
+      }
+      // Kick onset: fill 0.008 -> power ~0.089, ~2x the verse.
+      final onset = processor.process(_fft(fill: 0.008), 44100, 500);
+      expect(onset.power, closeTo(0.089, 0.005));
+      expect(onset.beat, isTrue);
+      expect(onset.beatImpact, 1);
+    });
+
+    test('near-silence never fires, even on a ratio jump', () {
+      final processor = AudioAnalysisProcessor();
+      for (var t = 0; t <= 400; t += 80) {
+        processor.process(_fft(fill: 0.0001), 44100, t);
+      }
+      // Power ~0.014 doubles, but stays below the floor.
+      final jump = processor.process(_fft(fill: 0.0002), 44100, 500);
+      expect(jump.beat, isFalse);
+      expect(jump.beatImpact, 0);
+    });
+
+    test('a 120 BPM kick pattern fires on every kick at real scale', () {
+      final processor = AudioAnalysisProcessor();
+      var beats = 0;
+      // 80ms ticks; a kick every 6 ticks (480ms ≈ 125 BPM).
+      for (var t = 0; t < 3000; t += 80) {
+        final kick = t % 480 == 0;
+        final frame = processor.process(
+          _fft(fill: kick ? 0.004 : 0.001),
+          44100,
+          t,
+        );
+        if (frame.beat) beats++;
+      }
+      // Kicks at 0/480/960/1440/1920/2400/2880.
+      expect(beats, 7);
+    });
+
     test('reset clears the peak and beat state', () {
       final processor = AudioAnalysisProcessor();
       processor.process(_fft(fill: 0.09), 44100, 0);

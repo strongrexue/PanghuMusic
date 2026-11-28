@@ -262,6 +262,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
       'shot=${shot.startMs}-${shot.endMs} kind=${shot.kind} '
       'words=$visible/${layout.placements.length} '
       'firstWord=$firstWordStart lastWord=$lastWordStart '
+      'power=${_latestAnalysis?.power.toStringAsFixed(3) ?? 'null'} '
       'beat=${impact?.toStringAsFixed(3) ?? 'null'} '
       'beatNaN=${impact?.isNaN ?? false} '
       'cam=[${storage[0].toStringAsFixed(2)},'

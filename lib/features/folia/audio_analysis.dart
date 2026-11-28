@@ -57,7 +57,16 @@ class AudioAnalysisFrame {
 /// (peak + last beat); no allocations beyond one frame per call.
 class AudioAnalysisProcessor {
   static const double _kBeatThreshold = 1.12;
-  static const double _kBeatMinPower = 0.2;
+  // Absolute power floor, on the real BASS FFT1024 scale. BASS bins
+  // are 0..1 linear magnitudes (un4seen BASS_ChannelGetData), and for
+  // real music the mean bin is ~0.002, so power = sqrt(mean) is only
+  // ~0.03-0.07 even for loud music — a 0.2 floor needs a mean bin of
+  // 0.04, which no real music reaches, so no beat could ever fire
+  // (device log 2026-11-29: 50+ samples, beatImpact always 0).
+  // 0.02 sits ~2x below a quiet verse and far above digital silence
+  // (exactly 0); the 1.12x ratio gate above does the real onset
+  // discrimination, the floor only guards silence.
+  static const double _kBeatMinPower = 0.02;
   static const int _kBeatMinIntervalMs = 220;
   static const double _kPeakDecay = 0.94;
   static const double _kImpactDecay = 0.86;
