@@ -12,7 +12,9 @@ import 'sonnet_tuning.dart';
 // 都写 sonnetTuningProvider / foliaCommonBackgroundProvider，
 // 舞台页 watch 到后实时重建舞台。
 //
-// 宽：640px（效果图），窄屏上按 70% 屏宽收，保底 320px。
+// 宽：屏宽 ×45%，夹在 360–540dp 之间。800dp 横屏手机上是
+// 360dp（占屏 45%），舞台左侧留 440dp（55%）；宽屏封顶
+// 540dp。下限 360dp 保证滑块行可用。
 class SonnetParamsDrawer extends ConsumerWidget {
   const SonnetParamsDrawer({super.key});
 
@@ -21,7 +23,7 @@ class SonnetParamsDrawer extends ConsumerWidget {
     final tuning = ref.watch(sonnetTuningProvider);
     final common = ref.watch(foliaCommonBackgroundProvider);
     final scheme = Theme.of(context).colorScheme;
-    final width = (MediaQuery.sizeOf(context).width * 0.7).clamp(320.0, 640.0);
+    final width = (MediaQuery.sizeOf(context).width * 0.45).clamp(360.0, 540.0);
     return Material(
       color: scheme.surface,
       elevation: 8,
