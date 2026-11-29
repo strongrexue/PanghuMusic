@@ -28,6 +28,8 @@ import 'sonnet_mg.dart';
 const String _kSonnetTuningKey = 'sonnet_tuning';
 const String _kFoliaCommonBackgroundKey = 'folia_common_background';
 const String _kSonnetTunablesKey = 'sonnet_tunables';
+const String _kFoliaLyricsFontKey = 'folia_lyrics_font_settings';
+const String _kFoliaSubtitleKey = 'folia_subtitle_settings';
 
 /// The 11 folium tunables (blueprint entry.tsx foliumTunables,
 /// SONNET_TUNABLE = { min: 0, max: 3, identity: 1 }):
@@ -192,6 +194,41 @@ double _clampDouble(Object? value, double min, double max, double fallback) {
 bool _clampBool(Object? value, bool fallback) {
   if (value is bool) return value;
   return fallback;
+}
+
+int _clampInt(Object? value, int min, int max, int fallback) {
+  if (value is num) return value.round().clamp(min, max);
+  return fallback;
+}
+
+/// 字重：null = 自动；给出时夹取到 100–900 并取整到 10 的倍数。
+int? _normalizeFontWeight(Object? value) {
+  if (value == null) return null;
+  if (value is! num) return null;
+  final w = value.round().clamp(100, 900);
+  return (w / 10).round() * 10;
+}
+
+/// 字符串枚举：命中候选集原样返回，否则回落默认值。
+String _clampString(Object? value, List<String> allowed, String fallback) {
+  if (value is String && allowed.contains(value)) return value;
+  return fallback;
+}
+
+/// 字符串列表：只保留 String 元素，否则回落默认值。
+List<String> _clampStringList(Object? value, List<String> fallback) {
+  if (value is List) {
+    return value.whereType<String>().toList();
+  }
+  return List<String>.from(fallback);
+}
+
+bool _stringListsEqual(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// 商籁调音（蓝本 SonnetTuning，18 个字段——蓝本 21 个，去掉
@@ -582,6 +619,353 @@ final foliaCommonBackgroundProvider =
       FoliaCommonBackgroundNotifier,
       FoliaCommonBackgroundSettings
     >(FoliaCommonBackgroundNotifier.new);
+
+/// 供可空字段在 copyWith 里区分「未传」与「显式传 null（恢复自动/清除）」。
+const Object _unset = Object();
+
+/// Folia「字体」tab 的歌词字体设置。蓝本 typography settings，
+/// 落一枚独立 SP JSON，键见 _kFoliaLyricsFontKey。
+@immutable
+class FoliaLyricsFontSettings {
+  const FoliaLyricsFontSettings({
+    this.fontStyle = 'sans',
+    this.fontScale = 1.0,
+    this.fontWeight,
+    this.customFontFamily,
+    this.fallbackFamilies = const <String>[],
+    this.lyricsOpacity = 1.0,
+  });
+
+  static const FoliaLyricsFontSettings defaults = FoliaLyricsFontSettings();
+
+  final String fontStyle; // sans / serif / mono
+  final double fontScale; // 0.85–1.4
+  final int? fontWeight; // null = 自动；否则 100–900 且 10 的倍数
+  final String? customFontFamily;
+  final List<String> fallbackFamilies;
+  final double lyricsOpacity; // 0.2–1
+
+  FoliaLyricsFontSettings copyWith({
+    String? fontStyle,
+    double? fontScale,
+    Object? fontWeight = _unset,
+    Object? customFontFamily = _unset,
+    List<String>? fallbackFamilies,
+    double? lyricsOpacity,
+  }) => FoliaLyricsFontSettings(
+    fontStyle: fontStyle ?? this.fontStyle,
+    fontScale: fontScale ?? this.fontScale,
+    fontWeight: identical(fontWeight, _unset)
+        ? this.fontWeight
+        : fontWeight as int?,
+    customFontFamily: identical(customFontFamily, _unset)
+        ? this.customFontFamily
+        : customFontFamily as String?,
+    fallbackFamilies: fallbackFamilies ?? this.fallbackFamilies,
+    lyricsOpacity: lyricsOpacity ?? this.lyricsOpacity,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'fontStyle': fontStyle,
+    'fontScale': fontScale,
+    'fontWeight': fontWeight,
+    'customFontFamily': customFontFamily,
+    'fallbackFamilies': fallbackFamilies,
+    'lyricsOpacity': lyricsOpacity,
+  };
+
+  static FoliaLyricsFontSettings fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    return FoliaLyricsFontSettings(
+      fontStyle: _clampString(
+        value['fontStyle'],
+        const <String>['sans', 'serif', 'mono'],
+        'sans',
+      ),
+      fontScale: _clampDouble(value['fontScale'], 0.85, 1.4, 1.0),
+      fontWeight: _normalizeFontWeight(value['fontWeight']),
+      customFontFamily: value['customFontFamily'] is String
+          ? value['customFontFamily'] as String
+          : null,
+      fallbackFamilies:
+          _clampStringList(value['fallbackFamilies'], const <String>[]),
+      lyricsOpacity: _clampDouble(value['lyricsOpacity'], 0.2, 1, 1.0),
+    );
+  }
+
+  static FoliaLyricsFontSettings decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is FoliaLyricsFontSettings &&
+      fontStyle == other.fontStyle &&
+      fontScale == other.fontScale &&
+      fontWeight == other.fontWeight &&
+      customFontFamily == other.customFontFamily &&
+      _stringListsEqual(fallbackFamilies, other.fallbackFamilies) &&
+      lyricsOpacity == other.lyricsOpacity;
+
+  @override
+  int get hashCode => Object.hash(
+    fontStyle,
+    fontScale,
+    fontWeight,
+    customFontFamily,
+    Object.hashAll(fallbackFamilies),
+    lyricsOpacity,
+  );
+}
+
+/// Folia「字幕」tab 的字幕设置。蓝本 typography settings，
+/// 落一枚独立 SP JSON，键见 _kFoliaSubtitleKey。
+@immutable
+class FoliaSubtitleSettings {
+  const FoliaSubtitleSettings({
+    this.hidePlayerTranslationSubtitle = false,
+    this.subtitleOverlayRows = 1,
+    this.subtitleContentMode = 'translation',
+    this.subtitleOverlayOpacity = 0.6,
+    this.subtitleUpcomingLyricsBlur = true,
+    this.showHarmonySubtitle = true,
+    this.harmonySubtitleBackground = true,
+    this.subtitleFontInheritsLyrics = true,
+    this.subtitleFontScale = 1.0,
+    this.subtitleFontStyle = 'sans',
+    this.subtitleFontWeight,
+    this.subtitleFontFamily,
+    this.subtitleFontFallbackFamilies = const <String>[],
+  });
+
+  static const FoliaSubtitleSettings defaults = FoliaSubtitleSettings();
+
+  final bool hidePlayerTranslationSubtitle;
+  final int subtitleOverlayRows; // 1–3
+  final String subtitleContentMode; // translation / romanization / both / none
+  final double subtitleOverlayOpacity; // 0.2–1
+  final bool subtitleUpcomingLyricsBlur;
+  final bool showHarmonySubtitle;
+  final bool harmonySubtitleBackground;
+  final bool subtitleFontInheritsLyrics;
+  final double subtitleFontScale; // 0.85–1.4
+  final String subtitleFontStyle; // sans / serif / mono
+  final int? subtitleFontWeight; // null = 自动
+  final String? subtitleFontFamily;
+  final List<String> subtitleFontFallbackFamilies;
+
+  FoliaSubtitleSettings copyWith({
+    bool? hidePlayerTranslationSubtitle,
+    int? subtitleOverlayRows,
+    String? subtitleContentMode,
+    double? subtitleOverlayOpacity,
+    bool? subtitleUpcomingLyricsBlur,
+    bool? showHarmonySubtitle,
+    bool? harmonySubtitleBackground,
+    bool? subtitleFontInheritsLyrics,
+    double? subtitleFontScale,
+    String? subtitleFontStyle,
+    Object? subtitleFontWeight = _unset,
+    Object? subtitleFontFamily = _unset,
+    List<String>? subtitleFontFallbackFamilies,
+  }) => FoliaSubtitleSettings(
+    hidePlayerTranslationSubtitle:
+        hidePlayerTranslationSubtitle ?? this.hidePlayerTranslationSubtitle,
+    subtitleOverlayRows: subtitleOverlayRows ?? this.subtitleOverlayRows,
+    subtitleContentMode: subtitleContentMode ?? this.subtitleContentMode,
+    subtitleOverlayOpacity:
+        subtitleOverlayOpacity ?? this.subtitleOverlayOpacity,
+    subtitleUpcomingLyricsBlur:
+        subtitleUpcomingLyricsBlur ?? this.subtitleUpcomingLyricsBlur,
+    showHarmonySubtitle: showHarmonySubtitle ?? this.showHarmonySubtitle,
+    harmonySubtitleBackground:
+        harmonySubtitleBackground ?? this.harmonySubtitleBackground,
+    subtitleFontInheritsLyrics:
+        subtitleFontInheritsLyrics ?? this.subtitleFontInheritsLyrics,
+    subtitleFontScale: subtitleFontScale ?? this.subtitleFontScale,
+    subtitleFontStyle: subtitleFontStyle ?? this.subtitleFontStyle,
+    subtitleFontWeight: identical(subtitleFontWeight, _unset)
+        ? this.subtitleFontWeight
+        : subtitleFontWeight as int?,
+    subtitleFontFamily: identical(subtitleFontFamily, _unset)
+        ? this.subtitleFontFamily
+        : subtitleFontFamily as String?,
+    subtitleFontFallbackFamilies:
+        subtitleFontFallbackFamilies ?? this.subtitleFontFallbackFamilies,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'hidePlayerTranslationSubtitle': hidePlayerTranslationSubtitle,
+    'subtitleOverlayRows': subtitleOverlayRows,
+    'subtitleContentMode': subtitleContentMode,
+    'subtitleOverlayOpacity': subtitleOverlayOpacity,
+    'subtitleUpcomingLyricsBlur': subtitleUpcomingLyricsBlur,
+    'showHarmonySubtitle': showHarmonySubtitle,
+    'harmonySubtitleBackground': harmonySubtitleBackground,
+    'subtitleFontInheritsLyrics': subtitleFontInheritsLyrics,
+    'subtitleFontScale': subtitleFontScale,
+    'subtitleFontStyle': subtitleFontStyle,
+    'subtitleFontWeight': subtitleFontWeight,
+    'subtitleFontFamily': subtitleFontFamily,
+    'subtitleFontFallbackFamilies': subtitleFontFallbackFamilies,
+  };
+
+  static FoliaSubtitleSettings fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    return FoliaSubtitleSettings(
+      hidePlayerTranslationSubtitle:
+          _clampBool(value['hidePlayerTranslationSubtitle'], false),
+      subtitleOverlayRows:
+          _clampInt(value['subtitleOverlayRows'], 1, 3, 1),
+      subtitleContentMode: _clampString(
+        value['subtitleContentMode'],
+        const <String>['translation', 'romanization', 'both', 'none'],
+        'translation',
+      ),
+      subtitleOverlayOpacity:
+          _clampDouble(value['subtitleOverlayOpacity'], 0.2, 1, 0.6),
+      subtitleUpcomingLyricsBlur:
+          _clampBool(value['subtitleUpcomingLyricsBlur'], true),
+      showHarmonySubtitle: _clampBool(value['showHarmonySubtitle'], true),
+      harmonySubtitleBackground:
+          _clampBool(value['harmonySubtitleBackground'], true),
+      subtitleFontInheritsLyrics:
+          _clampBool(value['subtitleFontInheritsLyrics'], true),
+      subtitleFontScale:
+          _clampDouble(value['subtitleFontScale'], 0.85, 1.4, 1.0),
+      subtitleFontStyle: _clampString(
+        value['subtitleFontStyle'],
+        const <String>['sans', 'serif', 'mono'],
+        'sans',
+      ),
+      subtitleFontWeight: _normalizeFontWeight(value['subtitleFontWeight']),
+      subtitleFontFamily: value['subtitleFontFamily'] is String
+          ? value['subtitleFontFamily'] as String
+          : null,
+      subtitleFontFallbackFamilies: _clampStringList(
+        value['subtitleFontFallbackFamilies'],
+        const <String>[],
+      ),
+    );
+  }
+
+  static FoliaSubtitleSettings decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is FoliaSubtitleSettings &&
+      hidePlayerTranslationSubtitle == other.hidePlayerTranslationSubtitle &&
+      subtitleOverlayRows == other.subtitleOverlayRows &&
+      subtitleContentMode == other.subtitleContentMode &&
+      subtitleOverlayOpacity == other.subtitleOverlayOpacity &&
+      subtitleUpcomingLyricsBlur == other.subtitleUpcomingLyricsBlur &&
+      showHarmonySubtitle == other.showHarmonySubtitle &&
+      harmonySubtitleBackground == other.harmonySubtitleBackground &&
+      subtitleFontInheritsLyrics == other.subtitleFontInheritsLyrics &&
+      subtitleFontScale == other.subtitleFontScale &&
+      subtitleFontStyle == other.subtitleFontStyle &&
+      subtitleFontWeight == other.subtitleFontWeight &&
+      subtitleFontFamily == other.subtitleFontFamily &&
+      _stringListsEqual(
+        subtitleFontFallbackFamilies,
+        other.subtitleFontFallbackFamilies,
+      );
+
+  @override
+  int get hashCode => Object.hash(
+    hidePlayerTranslationSubtitle,
+    subtitleOverlayRows,
+    subtitleContentMode,
+    subtitleOverlayOpacity,
+    subtitleUpcomingLyricsBlur,
+    showHarmonySubtitle,
+    harmonySubtitleBackground,
+    subtitleFontInheritsLyrics,
+    subtitleFontScale,
+    subtitleFontStyle,
+    subtitleFontWeight,
+    subtitleFontFamily,
+    Object.hashAll(subtitleFontFallbackFamilies),
+  );
+}
+
+class FoliaLyricsFontSettingsNotifier
+    extends Notifier<FoliaLyricsFontSettings> {
+  late SharedPreferences _prefs;
+
+  @override
+  FoliaLyricsFontSettings build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return FoliaLyricsFontSettings.decode(
+      _prefs.getString(_kFoliaLyricsFontKey),
+    );
+  }
+
+  Future<void> update(
+    FoliaLyricsFontSettings Function(FoliaLyricsFontSettings) patch,
+  ) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kFoliaLyricsFontKey, next.encode());
+  }
+
+  Future<void> resetToDefaults() async {
+    state = FoliaLyricsFontSettings.defaults;
+    await _prefs.remove(_kFoliaLyricsFontKey);
+  }
+}
+
+final foliaLyricsFontSettingsProvider =
+    NotifierProvider<
+      FoliaLyricsFontSettingsNotifier,
+      FoliaLyricsFontSettings
+    >(FoliaLyricsFontSettingsNotifier.new);
+
+class FoliaSubtitleSettingsNotifier extends Notifier<FoliaSubtitleSettings> {
+  late SharedPreferences _prefs;
+
+  @override
+  FoliaSubtitleSettings build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return FoliaSubtitleSettings.decode(_prefs.getString(_kFoliaSubtitleKey));
+  }
+
+  Future<void> update(
+    FoliaSubtitleSettings Function(FoliaSubtitleSettings) patch,
+  ) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kFoliaSubtitleKey, next.encode());
+  }
+
+  Future<void> resetToDefaults() async {
+    state = FoliaSubtitleSettings.defaults;
+    await _prefs.remove(_kFoliaSubtitleKey);
+  }
+}
+
+final foliaSubtitleSettingsProvider =
+    NotifierProvider<FoliaSubtitleSettingsNotifier, FoliaSubtitleSettings>(
+      FoliaSubtitleSettingsNotifier.new,
+    );
 
 /// 参数抽屉（右侧）是否打开。⋯ 菜单里的「舞台参数」置 true，
 /// 舞台页监听到后把抽屉叠在舞台右侧；离开 Folia 模式时舞台页

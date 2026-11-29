@@ -43,6 +43,8 @@ class FoliaStageContext {
     this.commonBackground = FoliaCommonBackgroundSettings.defaults,
     this.smartBeat = SmartBeatSettings.defaults,
     this.gyroTilt = GyroTiltSettings.defaults,
+    this.lyricsFont = const FoliaLyricsFontSettings(),
+    this.subtitleSettings = const FoliaSubtitleSettings(),
     this.coverImage,
   });
 
@@ -74,6 +76,14 @@ class FoliaStageContext {
 
   /// 陀螺仪适配（蓝本全局 tab）：同上，由舞台页传入。
   final GyroTiltSettings gyroTilt;
+
+  /// 歌词字体设置（蓝本歌词 tab 的字体/字号/字重/自定义字体/回退字体/透明度）：
+  /// 由舞台页从 foliaLyricsFontSettingsProvider 取当前值传入。
+  final FoliaLyricsFontSettings lyricsFont;
+
+  /// 字幕设置（蓝本字幕 tab：隐藏译文、字幕叠层行数/内容/透明度/模糊、
+  /// 和声字幕及字体继承等）：由舞台页从 foliaSubtitleSettingsProvider 取当前值传入。
+  final FoliaSubtitleSettings subtitleSettings;
 
   /// 当前歌曲的封面图（蓝本 common 的 FluidBackground 用它画
   /// 模糊封面层；无封面时流体层只画主题色渐变）。

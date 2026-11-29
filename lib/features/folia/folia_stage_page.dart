@@ -117,6 +117,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       commonBackground: ref.watch(foliaCommonBackgroundProvider),
       smartBeat: ref.watch(smartBeatSettingsProvider),
       gyroTilt: ref.watch(gyroTiltSettingsProvider),
+      lyricsFont: ref.watch(foliaLyricsFontSettingsProvider),
+      subtitleSettings: ref.watch(foliaSubtitleSettingsProvider),
       // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
       coverImage: ref.watch(playerArtworkProvider),
     );

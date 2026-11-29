@@ -1,22 +1,12 @@
 #include <flutter/runtime_effect.glsl>
 
-// Scene-wide post-process for the Sonnet (商籁) stage: RGB shift,
-// lens distortion, lens dispersion and halftone share one pass.
-// Every uniform is 0 at the blueprint default except lens
-// distortion (0.3) and dispersion (0.6); 0 means that effect is a
-// pass-through. The master switch (postProcessEnabled) and the
-// widget-level passes (grain, contrast, vignette) live in
-// sonnet_stage.dart; this shader only runs when at least one of its
-// four amounts is > 0 and the program loaded (same fallback as the
-// glitch shader: null program skips the pass).
-//
-// Effect magnitudes are calibrated estimates (the blueprint runs
-// these as PixiJS filters): RGB shift ≤ ~3px at 1.0, dispersion
-// ≤ ~7px at the frame edge at 1.0, distortion is a barrel warp
-// around the centre, halftone uses 6px print dots. Verify on
-// device like the glitch shader.
+// Scene-wide post-process for the Sonnet (商籁) stage: lens distortion,
+// radial chromatic dispersion, RGB shift and halftone share one pass.
+// Formulas follow the web blueprint (sonnetLensFilter.ts,
+// sonnetPrintFilters.ts). Grain, contrast and vignette live in
+// sonnet_stage.dart. Every amount is 0 = pass-through.
 
-uniform vec2 uSize; // set by the engine to the bound texture size
+uniform vec2 uSize; // logical pixel size of the bound texture
 uniform float uRgbShift; // 0..1 uniform chromatic offset
 uniform float uLensDistortion; // 0..2 radial barrel distortion
 uniform float uLensDispersion; // 0..1 radial chromatic dispersion
@@ -25,40 +15,78 @@ uniform sampler2D uTexture;
 
 out vec4 fragColor;
 
+// sonnetPrintFilters.ts:54-61 — classic CMYK screen angles, per channel.
+float dotScreen(vec2 fragCoord, float angle, float value, float cellSize, float edge) {
+  float c = cos(angle);
+  float s = sin(angle);
+  vec2 rotated = mat2(c, s, -s, c) * fragCoord;
+  float dist = length(fract(rotated / cellSize) - 0.5) * cellSize;
+  float radius = sqrt(clamp(value, 0.0, 1.0)) * cellSize * 0.62;
+  return 1.0 - smoothstep(radius - edge, radius + edge, dist);
+}
+
 void main() {
-  vec2 uv = FlutterFragCoord().xy / uSize;
+  vec2 fragCoord = FlutterFragCoord().xy;
+  vec2 uv = fragCoord / uSize;
 #ifdef IMPELLER_TARGET_OPENGLES
   uv.y = 1.0 - uv.y;
 #endif
+  float aspect = uSize.x / uSize.y;
 
-  // Barrel distortion around the centre (0 = identity).
+  // ---- Lens distortion + dispersion (sonnetLensFilter.ts:33-63) ----
   vec2 centered = uv - 0.5;
+  centered.x *= aspect;
   float r2 = dot(centered, centered);
-  vec2 distorted = uv + centered * r2 * uLensDistortion * 0.1;
+  float curvature = uLensDistortion * 0.32;
+  float radialScale = 1.0 - curvature * r2 + curvature * 0.16 * r2 * r2;
+  vec2 lensCentered = centered * radialScale;
+  lensCentered.x /= aspect;
+  vec2 lensUv = lensCentered + 0.5;
 
-  // Chromatic separation: a uniform shift (RGB shift) plus a
-  // radial one that grows towards the edges (dispersion).
-  vec2 dir = r2 > 0.000001 ? centered / sqrt(r2) : vec2(0.0);
-  float radial = uLensDispersion * r2 * 0.03;
-  float shift = uRgbShift * 0.004;
-  vec2 rUv = distorted + dir * radial + vec2(shift, 0.0);
-  vec2 bUv = distorted - dir * radial - vec2(shift, 0.0);
-  vec3 color = vec3(
-    texture(uTexture, rUv).r,
-    texture(uTexture, distorted).g,
-    texture(uTexture, bUv).b
-  );
+  float radius = sqrt(r2);
+  vec2 radialDirection = radius > 0.0001 ? centered / radius : vec2(0.0);
+  float edgeWeight = smoothstep(0.12, 0.9, radius);
+  vec2 dispersion = radialDirection * uLensDispersion * 0.012 * edgeWeight;
+  dispersion.x /= aspect;
 
-  // Halftone: dot radius follows darkness (print behaviour:
-  // bright paper stays white, dark areas fill with ink dots).
+  // RGB shift is a second, uniform offset (sonnetPrintFilters.ts:29).
+  // A single pass cannot read the lens pass' output texture, so both
+  // offsets are composed into one three-point sample; each effect
+  // reduces exactly to the blueprint formula when the other is 0.
+  vec2 rgbOffset = vec2(0.9063, 0.4226) * uRgbShift * 3.0 / uSize;
+
+  vec4 center = texture(uTexture, lensUv);
+  vec4 redSample = texture(uTexture, lensUv + dispersion + rgbOffset);
+  vec4 blueSample = texture(uTexture, lensUv - dispersion - rgbOffset);
+  float alpha = max(center.a, max(redSample.a, blueSample.a));
+  float weight = max(uLensDispersion, uRgbShift);
+  float coreWeight = 0.84 - clamp(weight, 0.0, 1.0) * 0.18;
+  vec3 core = center.rgb * coreWeight;
+  vec3 separated = vec3(redSample.r, center.g, blueSample.b);
+  // Neutral core for thin strokes: transparent offset samples must not
+  // collapse a white line into a green-only one.
+  vec3 color = max(core, separated);
+
+  // ---- Halftone (sonnetPrintFilters.ts:54-82) ----
   if (uHalftone > 0.0) {
-    float lum = dot(color, vec3(0.299, 0.587, 0.114));
-    vec2 cell = fract(FlutterFragCoord().xy / 6.0) - 0.5;
-    float radius = (1.0 - lum) * 0.5;
-    float ink = 1.0 - smoothstep(radius - 0.05, radius + 0.05, length(cell));
-    vec3 halftone = mix(vec3(1.0), vec3(0.0), ink);
-    color = mix(color, halftone, uHalftone);
+    vec4 c = vec4(color, alpha);
+    if (c.a > 0.0) {
+      c.rgb /= c.a; // unpremultiply before screening
+    }
+    // uSize is logical pixels and FlutterFragCoord() is logical pixels,
+    // so density = 1: cell = 5 CSS px, dot edge = 1.2 px.
+    float edge = 1.2;
+    float cellSize = 5.0;
+    vec3 screened = vec3(
+      dotScreen(fragCoord, radians(15.0), c.r, cellSize, edge),
+      dotScreen(fragCoord, radians(75.0), c.g, cellSize, edge),
+      dotScreen(fragCoord, radians(0.0), c.b, cellSize, edge)
+    );
+    c.rgb = mix(c.rgb, screened, uHalftone);
+    c.rgb *= c.a; // repremultiply for the framebuffer
+    color = c.rgb;
+    alpha = c.a;
   }
 
-  fragColor = vec4(color, 1.0);
+  fragColor = vec4(color, alpha);
 }

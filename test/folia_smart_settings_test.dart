@@ -158,10 +158,15 @@ void main() {
 
     testWidgets('shows the smart beat and gyro groups', (tester) async {
       await pumpDrawer(tester);
+      // 推镜裂光随样式变，收在默认的「歌词动画」tab。
+      // 「推镜裂光」既是 _Group 标题又是组内开关，故出现两次。
+      expect(find.text('推镜裂光'), findsNWidgets(2));
+      expect(find.text('推镜裂光强度'), findsOneWidget);
+      // 智能动感 / 陀螺仪适配已移到「全局」tab。
+      await tester.tap(find.text('全局'));
+      await tester.pumpAndSettle();
       expect(find.text('智能动感'), findsOneWidget);
       expect(find.text('只用已分析'), findsOneWidget);
-      expect(find.text('推镜裂光'), findsOneWidget);
-      expect(find.text('推镜裂光强度'), findsOneWidget);
       // Cached mode has no offline pipeline: switching to it
       // shows the drawer note saying so.
       await tester.tap(find.text('只用已分析'));
@@ -184,6 +189,9 @@ void main() {
         tester.element(find.byType(SonnetParamsDrawer)),
       );
       expect(container.read(smartBeatSettingsProvider).mode, SmartBeatMode.off);
+      // 模式分段控件在「全局」tab。
+      await tester.tap(find.text('全局'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('开启'));
       await tester.pump();
       expect(container.read(smartBeatSettingsProvider).mode, SmartBeatMode.on);

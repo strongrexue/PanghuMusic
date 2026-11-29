@@ -16,6 +16,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:panghu_music/features/folia/folia_stage_registry.dart';
+import 'package:panghu_music/features/folia/folia_smart_settings.dart';
 import 'package:panghu_music/features/folia/folia_theme.dart';
 import 'package:panghu_music/features/folia/sonnet_stage.dart';
 import 'package:panghu_music/features/player/lyric_parser.dart';
@@ -122,6 +123,7 @@ void main() {
       theme: FoliaTheme.fallback,
       analysis: const Stream.empty(),
       songId: 'qq-147057',
+      gyroTilt: const GyroTiltSettings(enabled: false),
       positionNow: () => Duration(milliseconds: nowMs),
       playingNow: () => false,
     );
@@ -200,6 +202,7 @@ void main() {
       theme: FoliaTheme.fallback,
       analysis: const Stream.empty(),
       songId: 'qq-147057',
+      gyroTilt: const GyroTiltSettings(enabled: false),
       positionNow: () => Duration(milliseconds: nowMs),
       playingNow: () => false,
     );
@@ -251,6 +254,7 @@ void main() {
       theme: FoliaTheme.fallback,
       analysis: const Stream.empty(),
       songId: 'qq-147057',
+      gyroTilt: const GyroTiltSettings(enabled: false),
       positionNow: () => Duration(milliseconds: nowMs),
       playingNow: () => false,
     );
@@ -303,6 +307,7 @@ void main() {
       theme: FoliaTheme.fallback,
       analysis: const Stream.empty(),
       songId: 'qq-147057-plain',
+      gyroTilt: const GyroTiltSettings(enabled: false),
       positionNow: () => Duration(milliseconds: nowMs),
       playingNow: () => false,
     );
@@ -357,6 +362,7 @@ void main() {
       theme: FoliaTheme.fallback,
       analysis: const Stream.empty(),
       songId: 'qq-147057',
+      gyroTilt: const GyroTiltSettings(enabled: false),
       positionNow: () =>
           Duration(milliseconds: startMs + stopwatch.elapsedMilliseconds),
       playingNow: () => true,
@@ -432,6 +438,7 @@ void main() {
       theme: FoliaTheme.fallback,
       analysis: const Stream.empty(),
       songId: 'qq-147057',
+      gyroTilt: const GyroTiltSettings(enabled: false),
       positionNow: () => Duration(milliseconds: rawMs),
       playingNow: () => playing,
     );
