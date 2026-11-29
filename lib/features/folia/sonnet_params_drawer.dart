@@ -91,6 +91,7 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
     final gyroTilt = ref.watch(gyroTiltSettingsProvider);
     final lyricsFont = ref.watch(foliaLyricsFontSettingsProvider);
     final subtitle = ref.watch(foliaSubtitleSettingsProvider);
+    final fume = ref.watch(fumeTuningProvider);
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
     );
@@ -186,7 +187,9 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                         // ── 歌词动画 tab ──────────────────────────
                         ListView(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          children: [
+                          children: foliaStyleId == 'fume'
+                              ? _fumeParams(context, ref, fume)
+                              : [
                             _Group(
                               title: '动态与构图',
                               children: [
@@ -582,6 +585,96 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
         ),
       ),
     );
+  }
+
+  List<Widget> _fumeParams(
+    BuildContext context,
+    WidgetRef ref,
+    FumeTuning fume,
+  ) {
+    final notifier = ref.read(fumeTuningProvider.notifier);
+    return [
+      _Group(
+        title: '浮名参数',
+        children: [
+          const _Note('整首歌词排成文章，相机在其中穿行；以下参数实时生效。'),
+          _SwitchRow(
+            label: '隐藏打印方块',
+            value: fume.hidePrintSymbols,
+            onChanged: (v) =>
+                notifier.update((f) => f.copyWith(hidePrintSymbols: v)),
+          ),
+          _SwitchRow(
+            label: '通用几何图形',
+            value: !fume.disableGeometricBackground,
+            onChanged: (v) => notifier.update(
+              (f) => f.copyWith(disableGeometricBackground: !v),
+            ),
+          ),
+          _SliderRow(
+            label: '世界背景物体透明度',
+            value: fume.backgroundObjectOpacity,
+            min: 0,
+            max: 1,
+            divisions: 20,
+            format: _percent,
+            onChanged: (v) => notifier.update(
+              (f) => f.copyWith(backgroundObjectOpacity: v),
+            ),
+          ),
+          _SliderRow(
+            label: '文字停留比例',
+            value: fume.textHoldRatio,
+            min: 0,
+            max: 1,
+            divisions: 20,
+            format: _percent,
+            onChanged: (v) =>
+                notifier.update((f) => f.copyWith(textHoldRatio: v)),
+          ),
+          _SliderRow(
+            label: '摄影机移动速度',
+            value: fume.cameraSpeed,
+            min: 0.55,
+            max: 1.85,
+            divisions: 26,
+            format: _times,
+            onChanged: (v) =>
+                notifier.update((f) => f.copyWith(cameraSpeed: v)),
+          ),
+          _SegmentedRow<FumeCameraTrackingMode>(
+            label: '摄影机追焦方式',
+            value: fume.cameraTrackingMode,
+            options: const [
+              (FumeCameraTrackingMode.stepped, '定格'),
+              (FumeCameraTrackingMode.smooth, '平滑'),
+            ],
+            onChanged: (v) => notifier.update(
+              (f) => f.copyWith(cameraTrackingMode: v),
+            ),
+          ),
+          _SliderRow(
+            label: '当前句辉光强度',
+            value: fume.glowIntensity,
+            min: 0,
+            max: 1.8,
+            divisions: 36,
+            format: _times,
+            onChanged: (v) =>
+                notifier.update((f) => f.copyWith(glowIntensity: v)),
+          ),
+          _SliderRow(
+            label: '大标题比例',
+            value: fume.heroScale,
+            min: 0.82,
+            max: 1.32,
+            divisions: 25,
+            format: _times,
+            onChanged: (v) => notifier.update((f) => f.copyWith(heroScale: v)),
+          ),
+        ],
+      ),
+    ];
   }
 
   List<Widget> _tunableSliders(

@@ -14,8 +14,7 @@ import 'folia_stage_registry.dart';
 ///     others 3xl (30px) / weight 600 / opacity 0.3;
 ///   - translation 2xl (24px) / 0.8 / weight 500 when current,
 ///     xl (20px) / 0.3 / weight 400 otherwise, mt-3 / mt-2;
-///   - lyric colour = theme.primaryColor, translation = secondaryColor
-///     (we only carry [FoliaTheme.accent], used as the translation colour);
+///   - lyric colour = theme.primaryColor, translation = theme.secondaryColor;
 ///   - reads line.translation directly, ignoring subtitleContentMode.
 ///
 /// The blueprint's own radial vignette (VisualizerStill.tsx:47) is NOT drawn
@@ -97,7 +96,7 @@ class StillStageWidget extends StatelessWidget {
       final base = TextStyle(
         fontSize: size,
         fontWeight: isCurrent ? FontWeight.w500 : FontWeight.w400,
-        color: _withAlpha(theme.accent, isCurrent ? 0.8 : 0.3),
+        color: _withAlpha(theme.secondaryColor, isCurrent ? 0.8 : 0.3),
         letterSpacing: size * 0.025,
         shadows: const <Shadow>[
           Shadow(offset: Offset(0, 1), blurRadius: 2, color: Color(0x33000000)),

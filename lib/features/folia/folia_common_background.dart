@@ -127,7 +127,7 @@ class FoliaCommonBackground extends StatelessWidget {
           FoliaCoverFluidLayer(
             coverImage: coverImage,
             primary: theme.primary,
-            secondary: theme.accent,
+            secondary: theme.secondaryColor,
           ),
         if (useCoverColorBg)
           Opacity(opacity: opacity, child: base)
@@ -174,7 +174,7 @@ class FoliaCoverFluidLayer extends StatelessWidget {
   /// Blueprint theme.primaryColor.
   final Color primary;
 
-  /// Blueprint theme.secondaryColor; our theme maps it to accent.
+  /// Blueprint theme.secondaryColor.
   final Color secondary;
 
   /// Blueprint gradient: linear-gradient(to bottom right, primary,

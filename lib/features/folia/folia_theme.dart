@@ -5,12 +5,13 @@ import 'package:flutter/material.dart';
 import 'folia_word_colors.dart';
 
 /// Per-song stage theme: a [background] the lyrics sit on, a
-/// [primary] for the sung text, and a saturated [accent] for glows
-/// and highlights. In dark mode the background is dark (the
-/// cover-derived swatch darkened) and the primary is white; in
-/// light mode ([resolveForBrightness]) the background is the
-/// blueprint daylight base and the primary is dark ink. The song's
-/// own color rides on the accent in both modes.
+/// [primary] for the sung text, a saturated [accent] for glows
+/// and highlights, and a muted [secondaryColor] for secondary text
+/// (e.g. the still style's translation line). In dark mode the
+/// background is dark (the cover-derived swatch darkened) and the
+/// primary is white; in light mode ([resolveForBrightness]) the
+/// background is the blueprint daylight base and the primary is dark
+/// ink. The song's own color rides on the accent in both modes.
 ///
 /// [name] is the blueprint theme name (baseThemes.ts): the
 /// cover-derived dark theme is "Midnight Default", the daylight
@@ -24,6 +25,7 @@ class FoliaTheme {
     required this.accent,
     this.name = 'Midnight Default',
     this.wordColors = const <FoliaWordColor>[],
+    this.secondaryColor = const Color(0xFF71717a),
   });
 
   /// Blueprint daylight base (stone-100): Folia's
@@ -35,6 +37,11 @@ class FoliaTheme {
   /// `DAYLIGHT_THEME.primaryColor` (src/services/baseThemes.ts),
   /// the lyric text color on the daylight base.
   static const Color daylightPrimary = Color(0xFF1C1917);
+
+  /// Blueprint daylight secondary (stone-700): Folia's
+  /// `DAYLIGHT_THEME.secondaryColor` (src/services/baseThemes.ts),
+  /// used for secondary text such as the still translation line.
+  static const Color daylightSecondary = Color(0xFF44403c);
 
   /// Returns this theme resolved for the app's current brightness.
   /// Dark is unchanged (cover-derived dark base, white primary —
@@ -51,6 +58,7 @@ class FoliaTheme {
       accent: accent,
       name: 'Daylight Default',
       wordColors: wordColors,
+      secondaryColor: daylightSecondary,
     );
   }
 
@@ -58,6 +66,7 @@ class FoliaTheme {
     background: Color(0xFF0D0D12),
     primary: Colors.white,
     accent: Color(0xFFFFB547),
+    secondaryColor: Color(0xFF71717a),
   );
 
   final Color background;
@@ -69,6 +78,12 @@ class FoliaTheme {
   /// Empty by default — there is no AI/theme data source in the app yet;
   /// callers can supply entries from a future provider.
   final List<FoliaWordColor> wordColors;
+
+  /// Blueprint `Theme.secondaryColor` (types.ts:116): muted colour for
+  /// secondary text such as the still style's translation line. The
+  /// blueprint has no deterministic cover-RGBA extraction, so artwork
+  /// themes approximate it from the accent — see [_deriveSecondary].
+  final Color secondaryColor;
 
   /// Maps the few colors the native extractor returns (base + accents)
   /// onto a stage theme. The precise path is [extractFoliaTheme],
@@ -89,6 +104,7 @@ class FoliaTheme {
       background: _darken(base, 0.22),
       primary: Colors.white,
       accent: accent,
+      secondaryColor: _deriveSecondary(accent),
     );
   }
 
@@ -99,11 +115,18 @@ class FoliaTheme {
       other.primary == primary &&
       other.accent == accent &&
       other.name == name &&
+      other.secondaryColor == secondaryColor &&
       _wordColorsEqual(other.wordColors, wordColors);
 
   @override
-  int get hashCode =>
-      Object.hash(background, primary, accent, name, _wordColorsHash(wordColors));
+  int get hashCode => Object.hash(
+    background,
+    primary,
+    accent,
+    name,
+    secondaryColor,
+    _wordColorsHash(wordColors),
+  );
 }
 
 /// Derives a stage theme from raw cover RGBA bytes (row-major, 4 bytes
@@ -164,11 +187,12 @@ FoliaTheme extractFoliaTheme(Uint8List rgba) {
           accentSwatch.hsl.hue,
           accentSwatch.hsl.saturation.clamp(0.55, 1.0).toDouble(),
           0.6,
-        ).toColor();
+      ).toColor();
   return FoliaTheme(
     background: background,
     primary: Colors.white,
     accent: accent,
+    secondaryColor: _deriveSecondary(accent),
   );
 }
 
@@ -183,6 +207,16 @@ class FoliaThemeService {
     required Color base,
     required List<Color> accents,
   }) => FoliaTheme.fromArtwork(base: base, accents: accents);
+}
+
+/// Blueprint has no deterministic cover→secondaryColor extraction; its
+/// surface-theme fallback (wallpaperSurfaceTheme.ts:198) simply lightens
+/// the accent. We approximate by pulling the accent's lightness to 0.5
+/// (keeping its hue/saturation), which lands near the blueprint's muted
+/// grey secondary (#71717a).
+Color _deriveSecondary(Color accent) {
+  final hsl = HSLColor.fromColor(accent);
+  return hsl.withLightness(0.5).toColor();
 }
 
 bool _wordColorsEqual(List<FoliaWordColor> a, List<FoliaWordColor> b) {

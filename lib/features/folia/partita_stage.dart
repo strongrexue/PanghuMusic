@@ -53,8 +53,14 @@ class _PartitaStageState extends State<PartitaStageWidget>
   static const double _staggerMin = 20;
   static const double _staggerMax = 100;
   static const bool _showGuideLines = true;
-  // blueprint theme.animationIntensity; FoliaTheme has no such field.
+  // Blueprint partita_tuning.avoidOverlap defaults to false (types.ts:533).
+  static const bool _avoidOverlap = false;
+  // Blueprint theme.animationIntensity; FoliaTheme has no such field.
   static const bool _chaotic = true;
+
+  // Blueprint GUIDE_EDGE_PX (partitaLayout.ts:87/194-205): when guide lines
+  // are on, each row reserves an extra half-span of 20px on its outer edge.
+  static const double _guideEdgePx = 20;
 
   static const double _rowHeight = 100;
   static const double _wordLookaheadMs = 150;
@@ -179,6 +185,48 @@ class _PartitaStageState extends State<PartitaStageWidget>
     return painter.width;
   }
 
+  /// Blueprint partitaOverlap.ts + glowWordOverlap.ts:66-109. CSS calc/max has
+  /// no Flutter counterpart, so this is a hand-written max() simplification:
+  /// measure each word with TextPainter (px), accumulate row width with an
+  /// 0.8em word gap, and derive extra vertical margin from an em/px reach
+  /// budget. The blueprint's useOverlapFit height shrink is NOT reproduced.
+  /// Default off (blueprint avoidOverlap=false, types.ts:533).
+  double _overlapMarginForRow(
+    List<SonnetWord> chunk,
+    TextStyle style,
+    double fontPx,
+  ) {
+    if (!_avoidOverlap || chunk.isEmpty) return 0;
+    const rem = 16.0;
+    final wordGapPx = 0.8 * fontPx; // blueprint 0.8em word gap
+    var rowWidth = 0.0;
+    for (final word in chunk) {
+      rowWidth += _measureWidth(word.text, style) + wordGapPx;
+    }
+    // marginBottom = max(baseMargin, (bottomEm+topEm+0.05)em + ...px - 2*0.2rem)
+    // Simplify reach/top to 0.3em each; blueprint chaotic base ≈ 0.4rem.
+    final baseMargin = 0.4 * rem;
+    final reachMargin = (0.3 + 0.3 + 0.05) * fontPx - 2 * 0.2 * rem;
+    final vertical = math.max(baseMargin, reachMargin);
+    // Wide rows need extra breathing room (hand-written approximation of the
+    // max(widthEm, 2*halfWidth) accumulation).
+    final horizontalPressure = math.max(0.0, rowWidth - 4 * fontPx) * 0.02;
+    return math.max(0.0, vertical + horizontalPressure - baseMargin);
+  }
+
+  /// Which chunk currently holds a singing word. Used to pick the active
+  /// (colour + glow) guide bracket; earlier chunks render as passed brackets
+  /// and later chunks (waiting) render none — the blueprint's guide-line
+  /// three-state (PartitaChunk.tsx:79-96), simplified to the chunk level.
+  static int _activeChunkIndex(List<List<SonnetWord>> chunks, int nowMs) {
+    for (var i = 0; i < chunks.length; i++) {
+      for (final w in chunks[i]) {
+        if (nowMs >= w.startMs - 150 && nowMs <= w.endMs) return i;
+      }
+    }
+    return -1;
+  }
+
   /// Uneven chunk split (blueprint partitaLayout.ts splitIntoChunks):
   /// distribute [words] into [rowCount] rows with jittered, non-equal lengths.
   List<List<SonnetWord>> _splitIntoChunks(
@@ -285,6 +333,11 @@ class _PartitaStageState extends State<PartitaStageWidget>
 
         final halfViewport = width / 2 - 4;
         final rows = <Widget>[];
+        final activeChunk = _activeChunkIndex(chunks, nowMs);
+        final guideStyle = _applyLyricsFont(TextStyle(
+          fontSize: fontPx,
+          fontWeight: FontWeight.w700,
+        ));
 
         for (var r = 0; r < chunks.length; r++) {
           final chunk = chunks[r];
@@ -304,14 +357,12 @@ class _PartitaStageState extends State<PartitaStageWidget>
 
           // TextPainter-based width guard: on narrow screens, shrink the
           // stagger so the chunk stays inside the viewport.
-          final measured = _measureWidth(
-            chunkText,
-            _applyLyricsFont(TextStyle(
-              fontSize: fontPx,
-              fontWeight: FontWeight.w700,
-            )),
-          );
-          final halfRow = measured / 2 + 24;
+          final measured = _measureWidth(chunkText, guideStyle);
+          // +_guideEdgePx when guides are on, matching blueprint
+          // GUIDE_EDGE_PX half-span reservation (partitaLayout.ts:194-205).
+          final halfRow = measured / 2 +
+              24 +
+              (_showGuideLines ? _guideEdgePx : 0);
           var staggerX = staggerMagnitude * (isLeft ? -1.0 : 1.0);
           final cap = halfViewport - halfRow * scale - 12;
           if (cap < staggerX.abs()) {
@@ -373,26 +424,69 @@ class _PartitaStageState extends State<PartitaStageWidget>
             ));
           }
 
-          rows.add(Transform.translate(
-            key: ValueKey<String>('partita-stagger-$r'),
-            offset: Offset(staggerX, y),
-            child: Transform.rotate(
-              key: ValueKey<String>('partita-row-$r'),
-              angle: rotate * math.pi / 180,
-              child: Transform.scale(
-                scale: scale,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: wordWidgets,
+          final rowContent = Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: wordWidgets,
+          );
+
+          // Guide bracket: active chunk uses activeColor + glow, passed
+          // chunks white 0.22, waiting chunks (r > activeChunk) draw nothing.
+          Widget rowBody = rowContent;
+          if (_showGuideLines) {
+            Color? guideColor;
+            double guideGlow = 0;
+            if (activeChunk >= 0 && r == activeChunk) {
+              guideColor = resolveFoliaWordColor(
+                chunk.first.text,
+                theme.wordColors,
+                theme.accent,
+              );
+              guideGlow = 0.6 + audioEnergy;
+            } else if (activeChunk >= 0 && r < activeChunk) {
+              guideColor = const Color(0x38FFFFFF); // white 0.22 alpha
+            }
+            if (guideColor != null) {
+              rowBody = Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  rowContent,
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _PartitaGuidePainter(
+                        isLeft: isLeft,
+                        rowWidth: measured,
+                        color: guideColor,
+                        glow: guideGlow,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }
+          }
+
+          // avoidOverlap: extra vertical margin from the hand-written max()
+          // approximation (blueprint partitaOverlap.ts). Off by default.
+          final overlapMargin = _avoidOverlap
+              ? _overlapMarginForRow(chunk, guideStyle, fontPx)
+              : 0.0;
+
+          rows.add(Padding(
+            padding: EdgeInsets.symmetric(vertical: overlapMargin),
+            child: Transform.translate(
+              key: ValueKey<String>('partita-stagger-$r'),
+              offset: Offset(staggerX, y),
+              child: Transform.rotate(
+                key: ValueKey<String>('partita-row-$r'),
+                angle: rotate * math.pi / 180,
+                child: Transform.scale(
+                  scale: scale,
+                  child: rowBody,
                 ),
               ),
             ),
           ));
-
-          if (_showGuideLines && r < chunks.length - 1) {
-            rows.add(const SizedBox(height: 6));
-          }
         }
 
         return Center(
@@ -408,6 +502,66 @@ class _PartitaStageState extends State<PartitaStageWidget>
       },
     );
   }
+}
+
+/// Blueprint PartitaChunk.tsx:98-185 guide bracket: a 1px solid L-shaped
+/// corner (NOT dashed — grep for "dash" in the blueprint partita dir yields
+/// nothing). Even rows anchor left, odd rows right (guidePosition, :54).
+///   - vertical stroke: height 32, offset 8px outside the row
+///   - horizontal stroke: width = row width + 36, 8px below the row bottom
+/// Three states (:79-96): active = activeColor + glow, passed = white 0.22,
+/// waiting = not drawn. Flutter simplified: opacity/scale animation dropped;
+/// the bracket is drawn only for active/passed chunks.
+class _PartitaGuidePainter extends CustomPainter {
+  const _PartitaGuidePainter({
+    required this.isLeft,
+    required this.rowWidth,
+    required this.color,
+    required this.glow,
+  });
+
+  final bool isLeft;
+  final double rowWidth;
+  final Color color;
+  final double glow;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 1.0;
+    const vHeight = 32.0;
+    const hExtra = 36.0;
+    const vOutside = 8.0; // vertical stroke left:-8 / right:-8
+    const hInset = 16.0; // horizontal stroke left:-16 / right:-16
+    const vBottomOffset = 16.0; // vertical stroke bottom:-16
+    const hBelow = 8.0; // horizontal stroke bottom:-8
+
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = stroke
+      ..style = PaintingStyle.stroke;
+    if (glow > 0) {
+      paint.maskFilter = MaskFilter.blur(BlurStyle.normal, 3 * glow);
+    }
+
+    // Horizontal stroke: width = row + 36, bottom:-8. Left side starts at
+    // -16; right side mirrors it (right:-16 → start -20).
+    final hWidth = rowWidth + hExtra;
+    final hLeft = isLeft ? -hInset : -(hExtra - hInset);
+    final hY = size.height + hBelow;
+    canvas.drawLine(Offset(hLeft, hY), Offset(hLeft + hWidth, hY), paint);
+
+    // Vertical stroke: height 32, bottom:-16 → centred on the row bottom edge.
+    final vX = isLeft ? -vOutside : rowWidth + vOutside;
+    final vTop = size.height + vBottomOffset - vHeight;
+    canvas.drawLine(Offset(vX, vTop), Offset(vX, vTop + vHeight), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PartitaGuidePainter old) =>
+      old.isLeft != isLeft ||
+      old.rowWidth != rowWidth ||
+      old.color != color ||
+      old.glow != glow;
 }
 
 /// Registers the partita stage style with the Folia registry.

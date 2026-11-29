@@ -45,6 +45,7 @@ class FoliaStageContext {
     this.gyroTilt = GyroTiltSettings.defaults,
     this.lyricsFont = const FoliaLyricsFontSettings(),
     this.subtitleSettings = const FoliaSubtitleSettings(),
+    this.fumeTuning = const FumeTuning(),
     this.coverImage,
   });
 
@@ -84,6 +85,10 @@ class FoliaStageContext {
   /// 字幕设置（蓝本字幕 tab：隐藏译文、字幕叠层行数/内容/透明度/模糊、
   /// 和声字幕及字体继承等）：由舞台页从 foliaSubtitleSettingsProvider 取当前值传入。
   final FoliaSubtitleSettings subtitleSettings;
+
+  /// 浮名调参（蓝本 fume/tuning.ts 的 8 项）：舞台页从
+  /// fumeTuningProvider 取当前值传进来；调参时舞台实时重建。
+  final FumeTuning fumeTuning;
 
   /// 当前歌曲的封面图（蓝本 common 的 FluidBackground 用它画
   /// 模糊封面层；无封面时流体层只画主题色渐变）。

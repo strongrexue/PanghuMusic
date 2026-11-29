@@ -11,6 +11,11 @@ import 'folia_word_colors.dart';
 import 'sonnet_motion.dart';
 import 'sonnet_tuning.dart';
 
+// FumeTuning / FumeCameraTrackingMode were moved into sonnet_tuning.dart
+// to break the registry import cycle; re-export so existing importers of
+// fume_stage.dart keep seeing them.
+export 'sonnet_tuning.dart' show FumeTuning, FumeCameraTrackingMode;
+
 /// Fume（浮名）stage — a "文章穿行" lyric style ported from
 /// src/components/visualizer/fume/ (entry.tsx, fumeArticleLayout.ts,
 /// fumeCamera.ts, fumeReveal.ts, fumeTextStyle.ts, fumeMath.ts).
@@ -24,44 +29,8 @@ import 'sonnet_tuning.dart';
 /// available in Flutter; layout uses TextPainter and grapheme counts use
 /// runes. This is a "神似" port: the core look is preserved, not pixels.
 
-/// Blueprint camera tracking modes (tuning.ts).
-enum FumeCameraTrackingMode { stepped, smooth }
-
-/// Fume tuning fields (types.ts:549-559 / fume/tuning.ts). Kept as data
-/// even though the drawer does not expose them yet.
-@immutable
-class FumeTuning {
-  const FumeTuning({
-    this.renderScale = 1,
-    this.renderAntialias = true,
-    this.hidePrintSymbols = false,
-    this.disableGeometricBackground = true,
-    this.backgroundObjectOpacity = 0.5,
-    this.textHoldRatio = 1,
-    this.cameraTrackingMode = FumeCameraTrackingMode.smooth,
-    this.cameraSpeed = 1,
-    this.glowIntensity = 1,
-    this.heroScale = 1,
-  });
-
-  static const FumeTuning defaults = FumeTuning();
-
-  final double renderScale;
-  final bool renderAntialias;
-  final bool hidePrintSymbols;
-  final bool disableGeometricBackground;
-  final double backgroundObjectOpacity;
-  final double textHoldRatio;
-  final FumeCameraTrackingMode cameraTrackingMode;
-  final double cameraSpeed;
-  final double glowIntensity;
-  final double heroScale;
-
-  double get safeCameraSpeed => cameraSpeed.clamp(0.55, 1.85);
-  double get safeGlow => glowIntensity.clamp(0.0, 1.8);
-  double get safeHeroScale => heroScale.clamp(0.82, 1.32);
-  double get safeTextHoldRatio => textHoldRatio.clamp(0.0, 1.0);
-}
+/// FumeTuning + FumeCameraTrackingMode now live in sonnet_tuning.dart
+/// (imported above) to avoid a circular import via folia_stage_registry.
 
 /// A line's phase in the article (blueprint waiting/active/passed).
 enum FumeLinePhase { waiting, active, passed }
@@ -641,7 +610,7 @@ class _FumeStageState extends State<FumeStageWidget>
     }
 
     // Critically-damped spring, scaled by cameraSpeed (fumeCameraStep.ts).
-    final speed = FumeTuning.defaults.safeCameraSpeed;
+    final speed = widget.stage.fumeTuning.safeCameraSpeed;
     final k = 0.06 * speed;
     final ks = 0.04 * speed;
     _camX += (focus.dx - _camX) * k;
@@ -665,7 +634,7 @@ class _FumeStageState extends State<FumeStageWidget>
           constraints.maxHeight.isFinite ? constraints.maxHeight : 400.0,
         );
         _viewport = viewport;
-        final tuning = FumeTuning.defaults;
+        final tuning = widget.stage.fumeTuning;
         final article = buildFumeArticle(
           lyrics,
           viewportWidth: viewport.width,

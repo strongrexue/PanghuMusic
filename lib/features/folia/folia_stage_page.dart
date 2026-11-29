@@ -119,6 +119,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       gyroTilt: ref.watch(gyroTiltSettingsProvider),
       lyricsFont: ref.watch(foliaLyricsFontSettingsProvider),
       subtitleSettings: ref.watch(foliaSubtitleSettingsProvider),
+      fumeTuning: ref.watch(fumeTuningProvider),
       // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
       coverImage: ref.watch(playerArtworkProvider),
     );

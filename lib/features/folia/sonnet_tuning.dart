@@ -30,6 +30,7 @@ const String _kFoliaCommonBackgroundKey = 'folia_common_background';
 const String _kSonnetTunablesKey = 'sonnet_tunables';
 const String _kFoliaLyricsFontKey = 'folia_lyrics_font_settings';
 const String _kFoliaSubtitleKey = 'folia_subtitle_settings';
+const String _kFumeTuningKey = 'fume_tuning';
 
 /// The 11 folium tunables (blueprint entry.tsx foliumTunables,
 /// SONNET_TUNABLE = { min: 0, max: 3, identity: 1 }):
@@ -966,6 +967,188 @@ final foliaSubtitleSettingsProvider =
     NotifierProvider<FoliaSubtitleSettingsNotifier, FoliaSubtitleSettings>(
       FoliaSubtitleSettingsNotifier.new,
     );
+
+/// Fume（浮名）调参 — 蓝本 types.ts:549-559 / fume/tuning.ts 的 8 项参数。
+/// 下沉到本文件（纯数据模型、不 import registry），避免
+/// fume_stage.dart → folia_stage_registry.dart → sonnet_tuning.dart
+/// 的循环 import。镜像 SonnetTuning 的存储范式：独立 JSON 落 SP，
+/// 键见 _kFumeTuningKey；舞台页 watch fumeTuningProvider 实时重建。
+enum FumeCameraTrackingMode { stepped, smooth }
+
+@immutable
+class FumeTuning {
+  const FumeTuning({
+    this.renderScale = 1,
+    this.renderAntialias = true,
+    this.hidePrintSymbols = false,
+    this.disableGeometricBackground = true,
+    this.backgroundObjectOpacity = 0.5,
+    this.textHoldRatio = 1,
+    this.cameraTrackingMode = FumeCameraTrackingMode.smooth,
+    this.cameraSpeed = 1,
+    this.glowIntensity = 1,
+    this.heroScale = 1,
+  });
+
+  static const FumeTuning defaults = FumeTuning();
+
+  final double renderScale;
+  final bool renderAntialias;
+  final bool hidePrintSymbols;
+  final bool disableGeometricBackground;
+  final double backgroundObjectOpacity;
+  final double textHoldRatio;
+  final FumeCameraTrackingMode cameraTrackingMode;
+  final double cameraSpeed;
+  final double glowIntensity;
+  final double heroScale;
+
+  double get safeCameraSpeed => cameraSpeed.clamp(0.55, 1.85);
+  double get safeGlow => glowIntensity.clamp(0.0, 1.8);
+  double get safeHeroScale => heroScale.clamp(0.82, 1.32);
+  double get safeTextHoldRatio => textHoldRatio.clamp(0.0, 1.0);
+
+  FumeTuning copyWith({
+    Object? renderScale = _unset,
+    Object? renderAntialias = _unset,
+    Object? hidePrintSymbols = _unset,
+    Object? disableGeometricBackground = _unset,
+    Object? backgroundObjectOpacity = _unset,
+    Object? textHoldRatio = _unset,
+    Object? cameraTrackingMode = _unset,
+    Object? cameraSpeed = _unset,
+    Object? glowIntensity = _unset,
+    Object? heroScale = _unset,
+  }) => FumeTuning(
+    renderScale: identical(renderScale, _unset)
+        ? this.renderScale
+        : renderScale as double,
+    renderAntialias: identical(renderAntialias, _unset)
+        ? this.renderAntialias
+        : renderAntialias as bool,
+    hidePrintSymbols: identical(hidePrintSymbols, _unset)
+        ? this.hidePrintSymbols
+        : hidePrintSymbols as bool,
+    disableGeometricBackground: identical(disableGeometricBackground, _unset)
+        ? this.disableGeometricBackground
+        : disableGeometricBackground as bool,
+    backgroundObjectOpacity: identical(backgroundObjectOpacity, _unset)
+        ? this.backgroundObjectOpacity
+        : backgroundObjectOpacity as double,
+    textHoldRatio: identical(textHoldRatio, _unset)
+        ? this.textHoldRatio
+        : textHoldRatio as double,
+    cameraTrackingMode: identical(cameraTrackingMode, _unset)
+        ? this.cameraTrackingMode
+        : cameraTrackingMode as FumeCameraTrackingMode,
+    cameraSpeed: identical(cameraSpeed, _unset)
+        ? this.cameraSpeed
+        : cameraSpeed as double,
+    glowIntensity: identical(glowIntensity, _unset)
+        ? this.glowIntensity
+        : glowIntensity as double,
+    heroScale: identical(heroScale, _unset)
+        ? this.heroScale
+        : heroScale as double,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'renderScale': renderScale,
+    'renderAntialias': renderAntialias,
+    'hidePrintSymbols': hidePrintSymbols,
+    'disableGeometricBackground': disableGeometricBackground,
+    'backgroundObjectOpacity': backgroundObjectOpacity,
+    'textHoldRatio': textHoldRatio,
+    'cameraTrackingMode': cameraTrackingMode.name,
+    'cameraSpeed': cameraSpeed,
+    'glowIntensity': glowIntensity,
+    'heroScale': heroScale,
+  };
+
+  static FumeTuning fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    return FumeTuning(
+      renderScale: _clampDouble(value['renderScale'], 0.5, 2, 1),
+      renderAntialias: _clampBool(value['renderAntialias'], true),
+      hidePrintSymbols: _clampBool(value['hidePrintSymbols'], false),
+      disableGeometricBackground:
+          _clampBool(value['disableGeometricBackground'], true),
+      backgroundObjectOpacity:
+          _clampDouble(value['backgroundObjectOpacity'], 0, 1, 0.5),
+      textHoldRatio: _clampDouble(value['textHoldRatio'], 0, 1, 1),
+      cameraTrackingMode: value['cameraTrackingMode'] == 'stepped'
+          ? FumeCameraTrackingMode.stepped
+          : FumeCameraTrackingMode.smooth,
+      cameraSpeed: _clampDouble(value['cameraSpeed'], 0.55, 1.85, 1),
+      glowIntensity: _clampDouble(value['glowIntensity'], 0, 1.8, 1),
+      heroScale: _clampDouble(value['heroScale'], 0.82, 1.32, 1),
+    );
+  }
+
+  static FumeTuning decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is FumeTuning &&
+      renderScale == other.renderScale &&
+      renderAntialias == other.renderAntialias &&
+      hidePrintSymbols == other.hidePrintSymbols &&
+      disableGeometricBackground == other.disableGeometricBackground &&
+      backgroundObjectOpacity == other.backgroundObjectOpacity &&
+      textHoldRatio == other.textHoldRatio &&
+      cameraTrackingMode == other.cameraTrackingMode &&
+      cameraSpeed == other.cameraSpeed &&
+      glowIntensity == other.glowIntensity &&
+      heroScale == other.heroScale;
+
+  @override
+  int get hashCode => Object.hash(
+    renderScale,
+    renderAntialias,
+    hidePrintSymbols,
+    disableGeometricBackground,
+    backgroundObjectOpacity,
+    textHoldRatio,
+    cameraTrackingMode,
+    cameraSpeed,
+    glowIntensity,
+    heroScale,
+  );
+}
+
+class FumeTuningNotifier extends Notifier<FumeTuning> {
+  late SharedPreferences _prefs;
+
+  @override
+  FumeTuning build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return FumeTuning.decode(_prefs.getString(_kFumeTuningKey));
+  }
+
+  Future<void> update(FumeTuning Function(FumeTuning) patch) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kFumeTuningKey, next.encode());
+  }
+
+  Future<void> resetToDefaults() async {
+    state = FumeTuning.defaults;
+    await _prefs.remove(_kFumeTuningKey);
+  }
+}
+
+final fumeTuningProvider =
+    NotifierProvider<FumeTuningNotifier, FumeTuning>(FumeTuningNotifier.new);
 
 /// 参数抽屉（右侧）是否打开。⋯ 菜单里的「舞台参数」置 true，
 /// 舞台页监听到后把抽屉叠在舞台右侧；离开 Folia 模式时舞台页
