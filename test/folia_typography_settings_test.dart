@@ -67,8 +67,8 @@ void main() {
     test('defaults match the blueprint', () {
       const s = FoliaSubtitleSettings();
       expect(s.hidePlayerTranslationSubtitle, isFalse);
-      expect(s.subtitleOverlayRows, 1);
-      expect(s.subtitleContentMode, 'translation');
+      expect(s.subtitleOverlayRows, 2);
+      expect(s.subtitleContentMode, 'none');
       expect(s.subtitleOverlayOpacity, 0.6);
       expect(s.subtitleUpcomingLyricsBlur, isTrue);
       expect(s.showHarmonySubtitle, isTrue);
@@ -111,7 +111,7 @@ void main() {
         'subtitleFontWeight': 5000,
       });
       expect(s.subtitleOverlayRows, 3);
-      expect(s.subtitleContentMode, 'translation');
+      expect(s.subtitleContentMode, 'none');
       expect(s.subtitleOverlayOpacity, 1.0);
       expect(s.subtitleFontScale, 0.85);
       expect(s.subtitleFontStyle, 'sans');

@@ -92,19 +92,19 @@ void main() {
       expect(find.text('Line two'), findsNothing);
     });
 
-    testWidgets('none 模式回退到主歌词文本', (tester) async {
+    testWidgets('none 模式不显示任何副字幕轨', (tester) async {
       await _pump(
         tester,
         _stage(
           lyrics: _lyrics(),
           subtitleSettings: const FoliaSubtitleSettings(
-            subtitleOverlayRows: 1,
+            subtitleOverlayRows: 2,
             subtitleContentMode: 'none',
           ),
         ),
       );
-      expect(find.text('第一行'), findsWidgets);
       expect(find.text('Line one'), findsNothing);
+      expect(find.text('Line two'), findsNothing);
     });
 
     testWidgets('roman 模式取罗马音行', (tester) async {

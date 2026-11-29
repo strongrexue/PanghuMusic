@@ -731,8 +731,8 @@ class FoliaLyricsFontSettings {
 class FoliaSubtitleSettings {
   const FoliaSubtitleSettings({
     this.hidePlayerTranslationSubtitle = false,
-    this.subtitleOverlayRows = 1,
-    this.subtitleContentMode = 'translation',
+    this.subtitleOverlayRows = 2,
+    this.subtitleContentMode = 'none',
     this.subtitleOverlayOpacity = 0.6,
     this.subtitleUpcomingLyricsBlur = true,
     this.showHarmonySubtitle = true,
@@ -823,11 +823,11 @@ class FoliaSubtitleSettings {
       hidePlayerTranslationSubtitle:
           _clampBool(value['hidePlayerTranslationSubtitle'], false),
       subtitleOverlayRows:
-          _clampInt(value['subtitleOverlayRows'], 1, 3, 1),
+          _clampInt(value['subtitleOverlayRows'], 1, 3, 2),
       subtitleContentMode: _clampString(
         value['subtitleContentMode'],
         const <String>['translation', 'romanization', 'both', 'none'],
-        'translation',
+        'none',
       ),
       subtitleOverlayOpacity:
           _clampDouble(value['subtitleOverlayOpacity'], 0.2, 1, 0.6),

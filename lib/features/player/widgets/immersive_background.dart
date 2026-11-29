@@ -8,6 +8,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/ui/cover_image_source.dart';
 import '../../../theme/app_theme.dart';
+import '../../folia/audio_analysis.dart';
+import '../../folia/folia_common_background.dart';
+import '../../folia/folia_theme.dart';
+import '../../folia/sonnet_tuning.dart';
 import '../player_controller.dart';
 import '../flowing_light_background.dart';
 import 'ktv_background.dart';
@@ -52,6 +56,12 @@ class ImmersiveBackground extends ConsumerWidget {
     final foliaModeEnabled = ref.watch(
       settingsProvider.select((s) => s.playerStyle == PlayerStyle.folia),
     );
+    // Folia's backdrop is the stage's own common background, so the
+    // pull-down transition never reveals the KTV photo underneath.
+    final foliaCommonBg = ref.watch(foliaCommonBackgroundProvider);
+    final foliaTheme =
+        (artworkColors.valueOrNull?.foliaTheme ?? FoliaTheme.fallback)
+            .resolveForBrightness(Theme.of(context).brightness);
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final scheme = Theme.of(context).colorScheme;
@@ -97,7 +107,20 @@ class ImmersiveBackground extends ConsumerWidget {
       fit: StackFit.expand,
       children: [
         ColoredBox(color: baseSurface),
-        if ((ktvModeEnabled || foliaModeEnabled) && isLandscape)
+        if (foliaModeEnabled && isLandscape)
+          FoliaCommonBackground(
+            theme: foliaTheme,
+            seed: cover.id ?? '',
+            analysis: const Stream<AudioAnalysisFrame>.empty(),
+            playingNow: () => playing,
+            disableGeometricBackground:
+                foliaCommonBg.disableGeometricBackground,
+            disableVignette: foliaCommonBg.disableVignette,
+            useCoverColorBg: foliaCommonBg.useCoverColorBg,
+            opacity: foliaCommonBg.opacity,
+            coverImage: imageProvider,
+          )
+        else if (ktvModeEnabled && isLandscape)
           const KtvBackground()
         else if (showDiscBlurBackdrop)
           _DiscBlurBackdropLayer(

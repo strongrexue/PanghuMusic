@@ -134,6 +134,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ),
         );
     final foliaLandscape = isFolia && isLandscape;
+    // In folia landscape the backdrop must fade on the same phase as the
+    // chrome, otherwise the (previously KTV) backdrop stays fully lit
+    // while the stage fades and flashes the old image underneath.
+    final backdropOpacity = foliaLandscape
+        ? widget.progress.drive(const PlayerPhase(0.33, 0.86))
+        : widget.progress.drive(const PlayerPhase(0, 0.12));
     final stageChromePinned =
         ref.watch(
           settingsProvider.select((settings) => settings.ktvModeEnabled),
@@ -229,7 +235,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               Positioned.fill(
                 key: const ValueKey('player-backdrop'),
                 child: FadeTransition(
-                  opacity: widget.progress.drive(const PlayerPhase(0, 0.12)),
+                  opacity: backdropOpacity,
                   child: RepaintBoundary(
                     child: ImmersiveBackground(
                       revealProgress: widget.progress,

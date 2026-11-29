@@ -233,22 +233,37 @@ class FoliaCoverFluidLayer extends StatelessWidget {
 }
 
 /// Vignette: radial gradient, transparent in the middle, black 60%
-/// at the edges (blueprint: radial-gradient(circle, transparent
-/// 40%, rgba(0,0,0,0.6) 100%)).
+/// at the corners (blueprint GeometricBackground.tsx:112-119:
+/// `radial-gradient(circle, transparent 40%, rgba(0,0,0,0.6) 100%)`).
+/// CSS `radial-gradient(circle, ...)` defaults to `farthest-corner`,
+/// so the gradient line reaches the screen corners and its 40% stop
+/// sits far outside the visible area — no hard circle. Flutter's
+/// [RadialGradient.radius] is a fraction of the box's shortest side,
+/// so convert farthest-corner distance to that unit; a fixed small
+/// radius would pull the black ring into view as a visible circle.
 class FoliaVignette extends StatelessWidget {
   const FoliaVignette({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment.center,
-          radius: 0.75,
-          colors: [Colors.transparent, Color(0x99000000)],
-          stops: [0.4, 1.0],
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        final shortest = w < h ? w : h;
+        final farthestCorner = math.sqrt(w * w + h * h) / 2;
+        final radius = shortest > 0 ? farthestCorner / shortest : 1.0;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment.center,
+              radius: radius,
+              colors: const [Colors.transparent, Color(0x99000000)],
+              stops: const [0.4, 1.0],
+            ),
+          ),
+        );
+      },
     );
   }
 }
