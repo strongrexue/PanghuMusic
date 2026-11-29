@@ -1,6 +1,13 @@
+import 'blank_stage.dart';
+import 'classic_stage.dart';
 import 'folia_common_background.dart';
 import 'folia_stage_registry.dart';
+import 'fume_stage.dart';
+import 'partita_stage.dart';
+import 'prompt_stage.dart';
 import 'sonnet_stage.dart';
+import 'still_stage.dart';
+import 'tilt_stage.dart';
 
 /// Registers the sonnet (商籁) stage style: id 'sonnet', display
 /// label '商籁' — both verified against the Folia source
@@ -20,5 +27,13 @@ FoliaStageStyle sonnetStageStyle() => FoliaStageStyle(
 void registerFoliaStyles([FoliaStageRegistry? registry]) {
   final target = registry ?? foliaStageRegistry;
   target.register(sonnetStageStyle());
+  target.register(classicStageStyle());
+  target.register(stillStageStyle());
+  target.register(tiltStageStyle());
+  target.register(partitaStageStyle());
+  target.register(promptStageStyle());
+  target.register(fumeStageStyle());
+  // 'blank' has blueprint order=900 — always last in the picker.
+  target.register(blankStageStyle());
   target.registerBackground(commonStageBackground());
 }

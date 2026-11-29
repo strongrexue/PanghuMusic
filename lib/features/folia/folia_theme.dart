@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'folia_word_colors.dart';
+
 /// Per-song stage theme: a [background] the lyrics sit on, a
 /// [primary] for the sung text, and a saturated [accent] for glows
 /// and highlights. In dark mode the background is dark (the
@@ -21,6 +23,7 @@ class FoliaTheme {
     required this.primary,
     required this.accent,
     this.name = 'Midnight Default',
+    this.wordColors = const <FoliaWordColor>[],
   });
 
   /// Blueprint daylight base (stone-100): Folia's
@@ -47,6 +50,7 @@ class FoliaTheme {
       primary: daylightPrimary,
       accent: accent,
       name: 'Daylight Default',
+      wordColors: wordColors,
     );
   }
 
@@ -60,6 +64,11 @@ class FoliaTheme {
   final Color primary;
   final Color accent;
   final String name;
+
+  /// Blueprint `Theme.wordColors`: per-song keyword coloring entries.
+  /// Empty by default — there is no AI/theme data source in the app yet;
+  /// callers can supply entries from a future provider.
+  final List<FoliaWordColor> wordColors;
 
   /// Maps the few colors the native extractor returns (base + accents)
   /// onto a stage theme. The precise path is [extractFoliaTheme],
@@ -89,10 +98,12 @@ class FoliaTheme {
       other.background == background &&
       other.primary == primary &&
       other.accent == accent &&
-      other.name == name;
+      other.name == name &&
+      _wordColorsEqual(other.wordColors, wordColors);
 
   @override
-  int get hashCode => Object.hash(background, primary, accent, name);
+  int get hashCode =>
+      Object.hash(background, primary, accent, name, _wordColorsHash(wordColors));
 }
 
 /// Derives a stage theme from raw cover RGBA bytes (row-major, 4 bytes
@@ -173,6 +184,17 @@ class FoliaThemeService {
     required List<Color> accents,
   }) => FoliaTheme.fromArtwork(base: base, accents: accents);
 }
+
+bool _wordColorsEqual(List<FoliaWordColor> a, List<FoliaWordColor> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+int _wordColorsHash(List<FoliaWordColor> colors) =>
+    Object.hashAll(colors);
 
 Color _darken(Color color, double maxLightness) {
   final hsl = HSLColor.fromColor(color);
