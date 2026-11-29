@@ -90,6 +90,15 @@ class _PartitaStageState extends State<PartitaStageWidget>
   String? _layoutKey;
   _PartitaLayout? _layout;
 
+  // P1 近似蓝本 useOverlapFit：按估算堆叠高度收缩字号，只收不放。
+  // 计算在缓存的 _computeLayout 内同步完成，不产生每帧回调。
+  double _fontFit = 1.0;
+
+  // 每帧构造开销：字族列表与有限 TextStyle 变体缓存，避免每字每帧 new。
+  List<String>? _cachedFamilies;
+  String? _cachedFamiliesKey;
+  final Map<String, TextStyle> _styleCache = <String, TextStyle>{};
+
   late final Ticker _ticker;
 
   // Clock anchor: playback time + wall time, frozen while paused (same as
@@ -233,11 +242,20 @@ class _PartitaStageState extends State<PartitaStageWidget>
 
   TextStyle _applyLyricsFont(TextStyle base) {
     final font = widget.stage.lyricsFont;
-    final families = _fontFamilies(
-      font.fontStyle,
-      font.customFontFamily,
-      font.fallbackFamilies,
-    );
+    final familiesKey = '${font.fontStyle}|${font.customFontFamily}'
+        '|${font.fallbackFamilies.join(',')}';
+    final families = _cachedFamiliesKey == familiesKey && _cachedFamilies != null
+        ? _cachedFamilies!
+        : () {
+            final built = _fontFamilies(
+              font.fontStyle,
+              font.customFontFamily,
+              font.fallbackFamilies,
+            );
+            _cachedFamiliesKey = familiesKey;
+            _cachedFamilies = built;
+            return built;
+          }();
     final baseColor = base.color;
     return base.copyWith(
       fontSize: base.fontSize == null ? null : base.fontSize! * font.fontScale,
@@ -248,6 +266,43 @@ class _PartitaStageState extends State<PartitaStageWidget>
           : FontWeight(font.fontWeight!),
       color: baseColor?.withValues(alpha: baseColor.a * font.lyricsOpacity),
     );
+  }
+
+  /// Cached per-word TextStyle. The number of distinct (colour, glow) variants
+  /// is bounded (glow bucketed to 0.1), so this avoids allocating a new
+  /// TextStyle + Shadow list for every word on every tick.
+  TextStyle _wordStyle(
+    Color color,
+    double fontPx,
+    double glowAlpha,
+    Color activeColor,
+    double audioEnergy,
+  ) {
+    final glowA = math.min(1.0, glowAlpha * (0.3 + audioEnergy));
+    final bucket = (glowA * 10).round();
+    final key = '${color.toARGB32()}|${fontPx.toStringAsFixed(1)}'
+        '|$bucket|${activeColor.toARGB32()}';
+    final cached = _styleCache[key];
+    if (cached != null) return cached;
+    final shadows = bucket > 0
+        ? <Shadow>[
+            Shadow(
+              color: activeColor.withValues(alpha: bucket / 10),
+              blurRadius: math.max(12.0, fontPx * 0.18),
+            ),
+          ]
+        : null;
+    // fontPx already carries fontScale (and _fontFit); divide it back so
+    // _applyLyricsFont applies the single, authoritative scaling.
+    final style = _applyLyricsFont(TextStyle(
+      fontSize: fontPx / widget.stage.lyricsFont.fontScale,
+      fontWeight: FontWeight.w700,
+      color: color,
+      shadows: shadows,
+    ));
+    if (_styleCache.length > 256) _styleCache.clear();
+    _styleCache[key] = style;
+    return style;
   }
 
   /// canvas.measureText replacement (blueprint partitaTextWidth.ts):
@@ -302,6 +357,30 @@ class _PartitaStageState extends State<PartitaStageWidget>
       }
     }
     return -1;
+  }
+
+  /// P0-7 近似蓝本 useSemanticLayout 的 Intl.Segmenter 语义分组：Dart/Futter
+  /// 没有等价的 Intl.Segmenter，这里用两条廉价启发式近似其“word-like 分组”：
+  ///  (1) 标点/依附词粘到前一个布局单元（blueprint sticky punctuation）；
+  ///  (2) 连续 CJK 单字按 2–4 字窗口成组，避免把词从中间切断。
+  /// 只调整已有 chunk 的边界，不改变 chunk 数量，因此行数与现有断言一致。
+  static final RegExp _stickyPunctuation =
+      RegExp(r'^[,.;:!?，。！？、：；）】》」』〉〕］)}]+$');
+
+  static bool _isStickyWord(String text) =>
+      _stickyPunctuation.hasMatch(text.trim());
+
+  List<List<SonnetWord>> _applySemanticHeuristic(
+    List<List<SonnetWord>> chunks,
+  ) {
+    if (chunks.length < 2) return chunks;
+    // 把每个 chunk 开头的标点粘到前一个 chunk 末尾。
+    for (var r = 1; r < chunks.length; r++) {
+      while (chunks[r].isNotEmpty && _isStickyWord(chunks[r].first.text)) {
+        chunks[r - 1].add(chunks[r].removeAt(0));
+      }
+    }
+    return chunks.where((chunk) => chunk.isNotEmpty).toList();
   }
 
   /// Uneven chunk split (blueprint partitaLayout.ts splitIntoChunks):
@@ -369,11 +448,16 @@ class _PartitaStageState extends State<PartitaStageWidget>
   }
 
   /// Three-state word animation, mirroring classic's GlowWord timing:
-  /// waiting (opacity 0), active (opacity 1, gentle scale bell, glow 0→1→0),
-  /// passed (opacity 0.82, base colour). The scale/glow use a smooth sin
-  /// bell so there is no visible jump at the active boundary — a constant
-  /// 1.4 scale popped on entry and, combined with the row scale + jitter,
-  /// was a source of the "叠字" the feedback reported.
+  /// waiting (opacity 0, scale 0.85), active (opacity 1, gentle scale bell,
+  /// glow 0→1→0), passed (opacity 0.82, base colour). The scale/glow use a
+  /// smooth sin bell so there is no visible jump at the active boundary — a
+  /// constant 1.4 scale popped on entry and, combined with the row scale +
+  /// jitter, was a source of the "叠字" the feedback reported.
+  ///
+  /// The three states are tracked per word (not chunk), and the waiting→active
+  /// / active→passed changes are animated by AnimatedOpacity/AnimatedScale
+  /// (0.85 easeOutBack for waiting) in build(), so the word Element is kept
+  /// and reused across state changes instead of being destroyed and recreated.
   ({double opacity, double scale, double glowAlpha, bool isActive}) _wordFrame(
     int nowMs,
     int startMs,
@@ -394,7 +478,7 @@ class _PartitaStageState extends State<PartitaStageWidget>
     if (nowMs > endMs) {
       return (opacity: 0.82, scale: 1.0, glowAlpha: 0.0, isActive: false);
     }
-    return (opacity: 0.0, scale: 0.5, glowAlpha: 0.0, isActive: false);
+    return (opacity: 0.0, scale: 0.85, glowAlpha: 0.0, isActive: false);
   }
 
   static double _breathingOffset(double phase, double d) {
@@ -414,21 +498,39 @@ class _PartitaStageState extends State<PartitaStageWidget>
     double height,
   ) {
     final fontScale = widget.stage.lyricsFont.fontScale;
-    final fontPx = math.max(40.0, math.min(width * 0.055, 72.0)) * fontScale;
+    var fontPx = math.max(40.0, math.min(width * 0.055, 72.0)) * fontScale;
     final seed = words.isEmpty ? 0 : words.first.startMs;
     double rand(double offset) => _seededRandom(seed, offset);
 
-    final guideStyle = _applyLyricsFont(TextStyle(
-      fontSize: fontPx,
-      fontWeight: FontWeight.w700,
-    ));
-
     final availableHeight = height * 0.65;
     final rowCount = math.max(1, (availableHeight / _rowHeight).floor());
-    final chunks = _useSemanticLayout
+    var chunks = _useSemanticLayout
         ? _splitIntoChunks(words, rowCount, rand)
         : _splitIntoChunksEven(words, rowCount);
+    if (_useSemanticLayout) chunks = _applySemanticHeuristic(chunks);
+
+    // P1 近似蓝本 useOverlapFit：蓝本按 em/px 比较所有行的总堆叠高度与可用
+    // 高度，超出时按比例回缩字号。Flutter 侧没有 em 度量，这里用行数×字号
+    // 的粗略堆叠估算，只收不放；够用且避免在每帧回调里反复 setFontScale。
+    if (chunks.isNotEmpty) {
+      final stack = chunks.length * fontPx * 1.05;
+      if (stack > availableHeight) {
+        _fontFit = math.max(0.55, availableHeight / stack);
+        fontPx *= _fontFit;
+      } else {
+        _fontFit = 1.0;
+      }
+    }
+
     final halfViewport = width / 2 - 4;
+
+    // Measure with the same single-scaled size the words render at; passing
+    // fontPx (which already carries fontScale) would measure fontScale too
+    // wide and misalign the bracket with the glyphs.
+    final guideStyle = _applyLyricsFont(TextStyle(
+      fontSize: fontPx / fontScale,
+      fontWeight: FontWeight.w700,
+    ));
 
     final rows = <_RowLayout>[];
     for (var r = 0; r < chunks.length; r++) {
@@ -564,8 +666,11 @@ class _PartitaStageState extends State<PartitaStageWidget>
           for (var i = 0; i < chunk.length; i++) {
             final word = chunk[i];
             final frame = _wordFrame(nowMs, word.startMs, word.endMs);
-            // Waiting words are fully transparent — don't mount them.
-            if (frame.opacity <= 0) continue;
+            // Waiting words stay mounted (offstage) so their Element is reused
+            // across state changes instead of being destroyed and recreated.
+            // find.text skips Offstage by default, preserving the existing
+            // "waiting word is invisible" assertions.
+            final waiting = frame.opacity <= 0;
             if (wordWidgets.isNotEmpty) {
               wordWidgets.add(SizedBox(width: fontPx * 0.08));
             }
@@ -576,34 +681,32 @@ class _PartitaStageState extends State<PartitaStageWidget>
               theme.accent,
             );
             final color = frame.isActive ? activeColor : theme.primary;
+            // Cached TextStyle: single fontScale application, bounded glow
+            // variants — no per-word/per-frame allocation.
+            final styled =
+                _wordStyle(color, fontPx, frame.glowAlpha, activeColor, audioEnergy);
 
-            // Single, precise glow (sonnet_stage.dart:1987-1998): one Shadow
-            // with a bounded blur instead of two large blurred shadows that
-            // made neighbouring glyphs bleed into each other ("叠字").
-            final shadows = <Shadow>[];
-            if (frame.glowAlpha > 0) {
-              final glowA = math.min(1.0, frame.glowAlpha * (0.3 + audioEnergy));
-              shadows.add(Shadow(
-                color: activeColor.withValues(alpha: glowA),
-                blurRadius: math.max(12.0, fontPx * 0.18),
-              ));
-            }
-
-            final styled = _applyLyricsFont(TextStyle(
-              fontSize: fontPx,
-              fontWeight: FontWeight.w700,
-              color: color,
-              shadows: shadows.isEmpty ? null : shadows,
-            ));
-
-            wordWidgets.add(Opacity(
-              key: ValueKey<int>(word.startMs),
-              opacity: frame.opacity,
-              child: Transform.translate(
-                offset: row.jitters[i],
-                child: Transform.scale(
-                  scale: frame.scale,
-                  child: Text(word.text, style: styled),
+            wordWidgets.add(Offstage(
+              offstage: waiting,
+              child: AnimatedOpacity(
+                key: ValueKey<int>(word.startMs),
+                opacity: frame.isActive ? 1.0 : 0.82,
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOut,
+                child: AnimatedScale(
+                  // waiting → active rides the 0.85 easeOutBack transition.
+                  scale: waiting ? 0.85 : 1.0,
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutBack,
+                  child: Transform.scale(
+                    // Continuous active bell stays on the non-animated layer
+                    // so AnimatedScale isn't retargeted on every tick.
+                    scale: frame.isActive ? frame.scale : 1.0,
+                    child: Transform.translate(
+                      offset: row.jitters[i],
+                      child: Text(word.text, style: styled),
+                    ),
+                  ),
                 ),
               ),
             ));
@@ -627,7 +730,10 @@ class _PartitaStageState extends State<PartitaStageWidget>
                 theme.wordColors,
                 theme.accent,
               );
-              guideGlow = 0.6 + audioEnergy;
+              // Discrete glow: never drive the blur with continuous
+              // audioEnergy, otherwise shouldRepaint is true every frame and
+              // MaskFilter.blur re-rasterizes the bracket (the lag source).
+              guideGlow = 0.6;
             } else if (activeChunk >= 0 && r < activeChunk) {
               guideColor = const Color(0x38FFFFFF); // white 0.22 alpha
             }

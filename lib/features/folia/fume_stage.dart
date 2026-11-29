@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -18,12 +19,15 @@ export 'sonnet_tuning.dart' show FumeTuning, FumeCameraTrackingMode;
 
 /// Fume（浮名）stage — a "文章穿行" lyric style ported from
 /// src/components/visualizer/fume/ (entry.tsx, fumeArticleLayout.ts,
-/// fumeCamera.ts, fumeReveal.ts, fumeTextStyle.ts, fumeMath.ts).
+/// fumeCamera.ts, fumeCameraStep.ts, fumeReveal.ts, fumeCanvasText.ts,
+/// fumeTextStyle.ts, fumeMath.ts).
 ///
-/// The whole song is laid out as one long article of columns; a spring
-/// camera flies through it following the active line. Each line is
-/// waiting / active / passed with the blueprint's opacities, glyphs are
-/// revealed word by word, and keyword words take theme.wordColors.
+/// The whole song is laid out as one long article of columns; a dt-driven
+/// second-order spring camera flies through it following the printed glyph
+/// frontier. Each line is waiting / active / passed with the blueprint's
+/// opacities, glyphs are revealed one grapheme at a time with per-glyph
+/// keyword colouring and a drop+fade print stamp, and static blocks are
+/// cached as laid-out painters so only the printing block is re-laid-out.
 ///
 /// Chromium's live-raster / Intl.Segmenter / @chenglou/pretext are not
 /// available in Flutter; layout uses TextPainter and grapheme counts use
@@ -42,17 +46,28 @@ class FumeLineVisual {
     required this.opacity,
     required this.glow,
     required this.printedWords,
+    required this.printedRunes,
+    required this.printedProgress,
   });
 
   final FumeLinePhase phase;
   final double opacity;
   final double glow;
 
-  /// Number of leading words already printed (per-glyph reveal).
+  /// Number of leading words whose reveal has started (word-level, legacy).
   final int printedWords;
 
+  /// Number of leading visible runes already printed (grapheme-level reveal,
+  /// fumeReveal.ts resolvePrintedGraphemeCount). Drives per-glyph colouring,
+  /// the camera's printed frontier and the print-stamp animation.
+  final int printedRunes;
+
+  /// Continuous printed frontier in visible-rune units (fractional). Used by
+  /// the smooth camera tracking mode (resolvePrintedGraphemeProgress).
+  final double printedProgress;
+
   /// True while the line is active and has begun revealing glyphs.
-  bool get isPrinting => phase == FumeLinePhase.active && printedWords > 0;
+  bool get isPrinting => phase == FumeLinePhase.active && printedRunes > 0;
 }
 
 @immutable
@@ -65,6 +80,7 @@ class FumeBlock {
     required this.center,
     required this.lineHeight,
     required this.wrappedLines,
+    required this.lineWidths,
     required this.startMs,
     required this.endMs,
   });
@@ -76,6 +92,12 @@ class FumeBlock {
   final Offset center;
   final double lineHeight;
   final List<String> wrappedLines;
+
+  /// Real TextPainter-measured advance of each wrapped line, measured with the
+  /// exact same style the painter uses. Both wrapping and painting consult
+  /// this table so there is a single width model (no estimated 0.55em drift).
+  final List<double> lineWidths;
+
   final int startMs;
   final int endMs;
 }
@@ -104,30 +126,78 @@ class FumeCameraSnapshot {
   final double scale;
 }
 
-/// A fully laid-out article plus the per-block word split. Computed once
-/// per (viewport, lyrics, tuning) combination and reused every frame; only
-/// the cheap time-dependent resolve (opacity / glow / printed count) and the
-/// camera spring run per frame.
+/// Per-visible-glyph timing, built once alongside the article layout from the
+/// cached word split (fumeReveal.ts buildWordGraphemeTimings).
+@immutable
+class FumeGlyphTime {
+  const FumeGlyphTime({
+    required this.startMs,
+    required this.endMs,
+    required this.wordIndex,
+  });
+
+  final int startMs;
+  final int endMs;
+  final int wordIndex;
+}
+
+/// A fully laid-out article plus the per-block word / glyph split. Computed
+/// once per (viewport, lyrics, tuning, font) combination and reused every
+/// frame; only the cheap time-dependent resolve and the camera spring run
+/// per frame.
 @immutable
 class FumeLayout {
   const FumeLayout({
     required this.viewport,
     required this.lyrics,
     required this.tuning,
+    required this.font,
     required this.article,
     required this.wordsByBlock,
+    required this.glyphsByBlock,
   });
 
   final Size viewport;
   final KaraokeLyrics lyrics;
   final FumeTuning tuning;
+  final FoliaLyricsFontSettings font;
   final FumeArticle article;
   final Map<int, List<SonnetWord>> wordsByBlock;
+  final Map<int, List<FumeGlyphTime>> glyphsByBlock;
 
-  bool matches(Size viewport, KaraokeLyrics lyrics, FumeTuning tuning) =>
+  bool matches(
+    Size viewport,
+    KaraokeLyrics lyrics,
+    FumeTuning tuning,
+    FoliaLyricsFontSettings font,
+  ) =>
       this.viewport == viewport &&
       identical(this.lyrics, lyrics) &&
-      this.tuning == tuning;
+      this.tuning == tuning &&
+      this.font == font;
+}
+
+/// Mutable frame state for the dt-driven second-order camera spring
+/// (fumeCameraStep.ts createFumeCameraState). Kept as a plain class so the
+/// spring is testable without a widget tree.
+class FumeCameraState {
+  FumeCameraState();
+
+  double x = 0;
+  double y = 0;
+  double scale = 1.18;
+  double velocityX = 0;
+  double velocityY = 0;
+  double velocityScale = 0;
+  double focusX = 0;
+  double focusY = 0;
+  double focusScale = 1.18;
+
+  /// Source-line identity the current retarget belongs to (-1 = none).
+  int retargetSource = -1;
+  double retargetStartedAt = 0;
+  double retargetDuration = 0.18;
+  bool initialized = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +205,48 @@ class FumeLayout {
 // ---------------------------------------------------------------------------
 
 double _fumeClamp(double v, double lo, double hi) => v.clamp(lo, hi).toDouble();
+
+double _fumeLerp(double a, double b, double t) => a + (b - a) * t;
+
+double _easeOutCubic(double t) {
+  final u = 1 - t;
+  return 1 - u * u * u;
+}
+
+double _easeInOutCubic(double t) => t < 0.5
+    ? 4 * t * t * t
+    : 1 - math.pow(-2 * t + 2, 3) / 2;
+
+/// Print-stamp drop+fade pulse for one glyph (fumeCanvasText.ts §5.1). Pure
+/// and public so the drop/fade animation is unit-testable without a painter.
+/// [pulse] drives alpha; [dropProgress] 0→1 lifts the stamp from its drop
+/// offset into the glyph. Outside the stamp window [pulse] is 0.
+({double pulse, double dropProgress}) fumeStampPulse({
+  required int nowMs,
+  required FumeGlyphTime glyph,
+  required double lineDurationMs,
+  bool isHero = false,
+}) {
+  final glyphWindow = math.max(glyph.endMs - glyph.startMs, 40.0);
+  final lead = _fumeClamp(
+    math.min(glyphWindow * 0.86, lineDurationMs * 0.16),
+    55.0,
+    isHero ? 200.0 : 160.0,
+  );
+  final release = lead * 0.42;
+  final trailStart = glyph.startMs + (glyph.endMs - glyph.startMs) * 0.18;
+  final dropStart = trailStart - lead;
+  final dropPhase = _fumeClamp((nowMs - dropStart) / lead, 0, 1);
+  final dropProgress = _easeOutCubic(dropPhase);
+  final fadeProgress = _easeInOutCubic(
+      _fumeClamp((nowMs - trailStart) / math.max(release, 1), 0, 1));
+  final pulse = nowMs < trailStart
+      ? _fumeLerp(0.18, 1.0, math.pow(dropProgress, 0.78).toDouble())
+      : math.pow(1 - fadeProgress, 1.2).toDouble();
+  return (pulse: pulse, dropProgress: dropProgress);
+}
+
+double _easeInCubic(double t) => t * t * t;
 
 /// FNV-1a hash + seeded value (fumeMath.ts hashString / seeded).
 double _fumeSeeded(int seed) {
@@ -149,6 +261,9 @@ double _fumeSeeded(int seed) {
 
 int _graphemeCount(String text) => text.runes.length;
 
+bool _isWhitespaceRune(int r) =>
+    r == 0x20 || r == 0x09 || r == 0x0a || r == 0x0d;
+
 bool _isHeroLine(int index, int count) {
   if (count < 4) return index == 0;
   if (count <= 22 && (index + 1) % 6 == 0) return true;
@@ -156,26 +271,97 @@ bool _isHeroLine(int index, int count) {
   return (index + 1) % 6 == 0;
 }
 
-/// Wraps text into [maxWidth] by character advance (CJK = fontPx,
-/// ASCII ≈ 0.55 fontPx). Mirrors fumeArticleLayout runLayoutInSlices.
-List<String> _wrapText(String text, double fontPx, double maxWidth) {
-  if (text.isEmpty) return const [''];
+/// Single source of truth for the font fallback chain, shared by wrapping and
+/// painting so both measure glyph advances with the same family list.
+List<String> _familiesFor(FoliaLyricsFontSettings font) {
+  final out = <String>[];
+  void add(String? f) {
+    if (f == null || f.isEmpty || out.contains(f)) return;
+    out.add(f);
+  }
+
+  add(font.customFontFamily);
+  if (font.fontStyle == 'serif') add('Noto Serif CJK SC');
+  if (font.fontStyle == 'mono') add('monospace');
+  for (final f in kPlayerFontFallback) {
+    add(f);
+  }
+  for (final f in font.fallbackFamilies) {
+    add(f);
+  }
+  return out;
+}
+
+TextStyle _textStyleFor(
+  double fontPx,
+  FoliaLyricsFontSettings font,
+  Color color, {
+  double? glowBlur,
+  List<String>? familiesCache,
+}) {
+  final families = familiesCache ?? _familiesFor(font);
+  final weight = font.fontWeight == null
+      ? FontWeight.w500
+      : FontWeight(font.fontWeight!);
+  return TextStyle(
+    fontSize: fontPx * font.fontScale,
+    fontFamily: families.isEmpty ? null : families.first,
+    fontFamilyFallback: families.length > 1 ? families.sublist(1) : null,
+    fontWeight: weight,
+    color: color.withValues(alpha: color.a * font.lyricsOpacity),
+    shadows: glowBlur == null || glowBlur <= 0
+        ? null
+        : [Shadow(blurRadius: glowBlur, color: color.withValues(alpha: 0.5))],
+  );
+}
+
+/// Wraps [text] into [maxWidth] using REAL TextPainter advances measured with
+/// the exact style the painter uses (fumeArticleLayout runLayoutInSlices).
+/// Returns the wrapped lines plus each line's measured advance, so painting
+/// and wrapping share one width model — no 0.55em estimate drift.
+({List<String> lines, List<double> widths}) _wrapTextMeasured(
+  String text,
+  double fontPx,
+  double maxWidth,
+  FoliaLyricsFontSettings font,
+  List<String> families,
+) {
+  if (text.isEmpty) {
+    return (lines: const <String>[''], widths: const <double>[0.0]);
+  }
+  final style = _textStyleFor(fontPx, font, const Color(0xff000000),
+      familiesCache: families);
+  final tp = TextPainter(textDirection: TextDirection.ltr);
   final lines = <String>[];
+  final widths = <double>[];
   var buffer = StringBuffer();
-  var width = 0.0;
+
+  double measure(String s) {
+    if (s.isEmpty) return 0.0;
+    tp.text = TextSpan(text: s, style: style);
+    tp.layout();
+    return tp.width;
+  }
+
   for (final rune in text.runes) {
     final ch = String.fromCharCode(rune);
-    final advance = ch.trim().isEmpty ? fontPx * 0.5 : fontPx * 0.55;
-    if (width + advance > maxWidth && buffer.isNotEmpty) {
-      lines.add(buffer.toString());
-      buffer = StringBuffer();
-      width = 0;
+    final candidate = buffer.toString() + ch;
+    if (buffer.isNotEmpty && measure(candidate) > maxWidth) {
+      final line = buffer.toString();
+      lines.add(line);
+      widths.add(measure(line));
+      buffer = StringBuffer(ch);
+    } else {
+      buffer.write(ch);
     }
-    buffer.write(ch);
-    width += advance;
   }
-  if (buffer.isNotEmpty) lines.add(buffer.toString());
-  return lines.isEmpty ? const [''] : lines;
+  if (buffer.isNotEmpty) {
+    final line = buffer.toString();
+    lines.add(line);
+    widths.add(measure(line));
+  }
+  if (lines.isEmpty) return (lines: const <String>[''], widths: const <double>[0.0]);
+  return (lines: lines, widths: widths);
 }
 
 /// Builds the article layout (fumeArticleLayout.ts buildArticleLayout).
@@ -186,6 +372,7 @@ FumeArticle buildFumeArticle(
   required double viewportWidth,
   required double viewportHeight,
   FumeTuning tuning = FumeTuning.defaults,
+  FoliaLyricsFontSettings font = FoliaLyricsFontSettings.defaults,
 }) {
   final paperWidth =
       math.max(viewportWidth * 1.95, viewportWidth + 520).clamp(920.0, 2400.0);
@@ -194,6 +381,7 @@ FumeArticle buildFumeArticle(
   final columns = math.max(1, math.min(maxColumns, math.max(1, lyrics.lines.length)));
   final colWidth = paperWidth / columns * 0.92;
   final lineGap = 18.0;
+  final families = _familiesFor(font);
 
   final heights = List<double>.filled(columns, 0.0);
   final blocks = <FumeBlock>[];
@@ -208,7 +396,10 @@ FumeArticle buildFumeArticle(
         : (paperWidth / math.max(math.sqrt(density) * 2.25, 7)).clamp(14.0, 28.0);
     if (isHero) fontPx *= tuning.safeHeroScale;
 
-    final lines = _wrapText(line.text, fontPx, colWidth);
+    final wrapped =
+        _wrapTextMeasured(line.text, fontPx, colWidth, font, families);
+    final lines = wrapped.lines;
+    final lineWidths = wrapped.widths;
     final lineHeight = fontPx * 1.35;
     final blockHeight = lines.length * lineHeight + lineGap;
 
@@ -229,6 +420,7 @@ FumeArticle buildFumeArticle(
       center: Offset(cx, cy),
       lineHeight: lineHeight,
       wrappedLines: lines,
+      lineWidths: lineWidths,
       startMs: line.startMs,
       endMs: line.endMs,
     ));
@@ -246,6 +438,48 @@ FumeArticle buildFumeArticle(
   );
 }
 
+/// Builds one glyph timing per visible rune of a block from its cached word
+/// split (graphemeTiming.ts buildWordGraphemeTimings + buildLineGraphemeTimeline).
+List<FumeGlyphTime> _buildGlyphTimings(List<SonnetWord> words) {
+  final out = <FumeGlyphTime>[];
+  for (var wi = 0; wi < words.length; wi++) {
+    final w = words[wi];
+    final n = w.visibleLength;
+    if (n <= 0) continue;
+    final span = math.max(w.endMs - w.startMs, 1);
+    for (var g = 0; g < n; g++) {
+      out.add(FumeGlyphTime(
+        startMs: w.startMs + (span * g / n).round(),
+        endMs: w.startMs + (span * (g + 1) / n).round(),
+        wordIndex: wi,
+      ));
+    }
+  }
+  return out;
+}
+
+/// resolvePrintedGraphemeCount + resolvePrintedGraphemeProgress from
+/// fumeReveal.ts: an integer frontier and a continuous frontier at [nowMs].
+({int count, double progress}) _resolvePrinted(
+  List<FumeGlyphTime> glyphs,
+  int nowMs,
+  int lineStart,
+  int lineEnd,
+) {
+  if (nowMs < lineStart || glyphs.isEmpty) return (count: 0, progress: 0.0);
+  if (nowMs >= lineEnd) {
+    return (count: glyphs.length, progress: glyphs.length.toDouble());
+  }
+  var count = 0;
+  var progress = 0.0;
+  for (final g in glyphs) {
+    final dur = math.max(g.endMs - g.startMs, 1);
+    progress += _fumeClamp((nowMs - g.startMs) / dur, 0, 1);
+    if (nowMs >= g.startMs) count++;
+  }
+  return (count: count, progress: progress);
+}
+
 /// Passed-fade duration: ratio >= 1 → infinity (never fades), otherwise
 /// clamp(totalDuration * ratio, 2.4s, 130s) (fumeTextStyle.ts:46-82).
 double _passedFadeMs(KaraokeLyrics lyrics, double ratio) {
@@ -255,7 +489,7 @@ double _passedFadeMs(KaraokeLyrics lyrics, double ratio) {
   return _fumeClamp(total * ratio, 2400, 130000);
 }
 
-/// Resolves one line's phase, opacity, glow and printed-word count.
+/// Resolves one line's phase, opacity, glow and printed glyph frontier.
 /// Opacities: waiting hero .06/body .035, active hero .985/body .92,
 /// passed standard hero .74/body .58, dimmed hero .11/body .075.
 FumeLineVisual resolveFumeLineVisual({
@@ -266,13 +500,15 @@ FumeLineVisual resolveFumeLineVisual({
   required FumeTuning tuning,
   required KaraokeLyrics lyrics,
   List<SonnetWord>? words,
+  List<FumeGlyphTime>? glyphs,
 }) {
-  // [words] is cached by the stage alongside the article layout. Callers
-  // that already have it pass it in so no frame re-splits every line.
+  // [words] / [glyphs] are cached by the stage alongside the article layout.
   words ??= sonnetWordsForLine(line, limitMs: line.endMs);
-  var printed = 0;
+  glyphs ??= _buildGlyphTimings(words);
+  final printed = _resolvePrinted(glyphs, nowMs, line.startMs, line.endMs);
+  var printedWords = 0;
   for (final w in words) {
-    if (nowMs >= w.startMs) printed++;
+    if (nowMs >= w.startMs) printedWords++;
   }
 
   FumeLinePhase phase;
@@ -302,7 +538,7 @@ FumeLineVisual resolveFumeLineVisual({
       } else {
         final age = nowMs - line.endMs;
         final t = _fumeClamp(age / fadeMs, 0, 1);
-        final dim = t * t * t; // easeInCubic
+        final dim = _easeInCubic(t);
         final standardOpacity = isHero ? 0.74 : 0.58;
         final dimmedOpacity = isHero ? 0.11 : 0.075;
         opacity = standardOpacity + (dimmedOpacity - standardOpacity) * dim;
@@ -314,28 +550,56 @@ FumeLineVisual resolveFumeLineVisual({
     phase: phase,
     opacity: opacity,
     glow: glow,
-    printedWords: printed,
+    printedWords: printedWords,
+    printedRunes: printed.count,
+    printedProgress: printed.progress,
   );
 }
 
-/// Camera focus point for the active line (fumeCamera.ts
-/// resolveSmoothBlockFocusPoint / resolveFocusBlock).
+/// x advance of the printed frontier inside [block], using the SAME measured
+/// line widths the painter uses. [frontier] is in visible-glyph units; a
+/// fractional value (smooth tracking mode) yields a sub-glyph position.
+double _printedFrontierX(FumeBlock block, double frontier) {
+  if (block.wrappedLines.isEmpty) return 0.0;
+  var seen = 0.0;
+  for (var li = 0; li < block.wrappedLines.length; li++) {
+    final vis = block.wrappedLines[li].runes
+        .where((r) => !_isWhitespaceRune(r))
+        .length;
+    final end = seen + vis;
+    if (frontier <= end || li == block.wrappedLines.length - 1) {
+      final local = (frontier - seen).clamp(0.0, vis.toDouble());
+      final width = li < block.lineWidths.length
+          ? block.lineWidths[li]
+          : block.fontPx * vis;
+      return width * (vis == 0 ? 0.0 : local / vis);
+    }
+    seen = end;
+  }
+  return block.lineWidths.isEmpty ? 0.0 : block.lineWidths.last;
+}
+
+/// Camera focus point for the active line. Follows the printed glyph frontier
+/// (fumeCamera.ts resolveSteppedBlockFocusPoint / resolveSmoothBlockFocusPoint)
+/// instead of the block centre, so the camera keeps up with the reveal.
 Offset fumeFocusPoint(
   FumeArticle article,
   int activeIndex,
   int nowMs,
-  KaraokeLyrics lyrics,
-) {
+  KaraokeLyrics lyrics, {
+  FumeLineVisual? visual,
+  FumeCameraTrackingMode mode = FumeCameraTrackingMode.smooth,
+}) {
   if (article.blocks.isEmpty) {
     return Offset(article.paperWidth / 2, article.paperHeight / 2);
   }
   var idx = activeIndex.clamp(0, article.blocks.length - 1);
   var block = article.blocks[idx];
   // Before the first line starts, focus the article centre.
-  if (nowMs < lyrics.lines.first.startMs) {
+  if (lyrics.lines.isEmpty || nowMs < lyrics.lines.first.startMs) {
     return Offset(article.paperWidth / 2, article.paperHeight / 2);
   }
-  // If the active index has no block, use the last printed block.
+  // If the active index has already passed, use the last printed block.
   if (nowMs > block.endMs) {
     for (var i = article.blocks.length - 1; i >= 0; i--) {
       if (nowMs >= article.blocks[i].startMs) {
@@ -345,7 +609,15 @@ Offset fumeFocusPoint(
       }
     }
   }
-  return block.center;
+  if (visual == null || visual.printedRunes <= 0) return block.center;
+
+  final frontier = mode == FumeCameraTrackingMode.stepped
+      ? visual.printedRunes.toDouble()
+      : visual.printedProgress;
+  final baseX = block.center.dx - article.paperWidth / article.columnCount * 0.46;
+  final lineX = _printedFrontierX(block, frontier);
+  final x = baseX + lineX;
+  return Offset(x, block.center.dy);
 }
 
 /// Camera scale for a block: clamp(targetLineHeight / block.lineHeight,
@@ -366,12 +638,103 @@ double fumeCameraScale(
   return _fumeClamp(target / math.max(block.lineHeight, 1), 0.88, 2.2);
 }
 
+/// One dt step of the second-order camera spring with retarget + entry-focus
+/// bias (fumeCameraStep.ts stepFumeCamera, else/bridge-free branch).
+void stepFumeCamera(
+  FumeCameraState s, {
+  required double focusX,
+  required double focusY,
+  required double focusScale,
+  required double dt,
+  required double nowSec,
+  required int sourceLineIndex,
+  double minScale = 0.22,
+  double maxScale = 2.24,
+}) {
+  if (!s.initialized) {
+    s.x = focusX;
+    s.y = focusY;
+    s.scale = focusScale;
+    s.focusX = focusX;
+    s.focusY = focusY;
+    s.focusScale = focusScale;
+    s.initialized = true;
+    return;
+  }
+  final step = dt.clamp(0.0, 0.05);
+  if (step <= 0) return;
+
+  if (sourceLineIndex != s.retargetSource) {
+    s.retargetSource = sourceLineIndex;
+    s.retargetStartedAt = nowSec;
+    s.retargetDuration = _fumeClamp(s.retargetDuration / 1.0, 0.03, 0.3);
+  }
+  final d = s.retargetDuration <= 0 ? 0.09 : s.retargetDuration;
+  final phase = _fumeClamp((nowSec - s.retargetStartedAt) / d, 0, 1);
+  final boost = 1 - _easeOutCubic(phase);
+  final bias = math.pow(boost, 0.58).toDouble();
+
+  // Entry-focus bias blends the target toward the current position at the
+  // start of a re-target so the camera eases into a new line.
+  s.focusX = focusX + (s.x - focusX) * bias * 0.35;
+  s.focusY = focusY + (s.y - focusY) * bias * 0.35;
+  s.focusScale = focusScale + (s.scale - focusScale) * bias * 0.2;
+
+  final scaleCatch = 1 - math.exp(-step * _fumeLerp(5.4, 12.8, boost));
+  s.focusScale += (focusScale - s.focusScale) * scaleCatch;
+
+  final k = _fumeLerp(208.0, _fumeClamp(15.8 / (d * d), 260, 780), boost);
+  final damping = _fumeLerp(24.0, _fumeClamp(math.sqrt(k) * 1.36, 24, 40), boost);
+  final dist = (s.focusX - s.x).abs();
+  final maxV = _fumeLerp(1320.0, _fumeClamp(dist / (d * 0.28), 2600, 8800), boost);
+
+  var ax = (s.focusX - s.x) * k - s.velocityX * damping;
+  s.velocityX = _fumeClamp(s.velocityX + ax * step, -maxV, maxV);
+  s.x += s.velocityX * step;
+
+  var ay = (s.focusY - s.y) * k - s.velocityY * damping;
+  final maxVY = _fumeLerp(1320.0, _fumeClamp((s.focusY - s.y).abs() / (d * 0.28), 2600, 8800), boost);
+  s.velocityY = _fumeClamp(s.velocityY + ay * step, -maxVY, maxVY);
+  s.y += s.velocityY * step;
+
+  final ks = _fumeLerp(54.0, 108.0, boost);
+  final ds = _fumeLerp(13.5, 21.0, boost);
+  final as = (s.focusScale - s.scale) * ks - s.velocityScale * ds;
+  s.velocityScale = _fumeClamp(s.velocityScale + as * step, -1.6, 1.6);
+  s.scale = _fumeClamp(s.scale + s.velocityScale * step, minScale, maxScale);
+}
+
 // ---------------------------------------------------------------------------
 // Painter
 // ---------------------------------------------------------------------------
 
-/// Exposed for widget tests: reads the article / camera / visuals that a
-/// frame was painted from.
+/// One laid-out line (shared across frames) plus the x-ranges of each VISIBLE
+/// glyph, measured once from the real TextPainter when the line is built. The
+/// boxes align one-to-one, in order, with the block's glyph timing list, so
+/// print stamps land exactly on their glyph with no estimate/kerning drift.
+class LinePaint {
+  LinePaint(this.painter, this.glyphBoxes, this.glyphStart);
+
+  final TextPainter painter;
+  final List<double> glyphBoxes; // [x1, x2, x1, x2, ...] per visible glyph, relative to line left
+  final int glyphStart; // global visible-glyph index of glyphBoxes[0] in the block
+}
+
+/// Persistent paint cache (lives in the widget state, survives FumePainter
+/// instances). Static blocks are laid out once; only the printing block is
+/// re-laid-out when its printed-glyph frontier advances by one glyph.
+class FumePaintCache {
+  final Map<String, List<LinePaint>> _lines = <String, List<LinePaint>>{};
+
+  List<LinePaint> get(String key, List<LinePaint> Function() build) =>
+      _lines.putIfAbsent(key, build);
+
+  void clear() => _lines.clear();
+
+  void retainOnly(Set<String> keys) =>
+      _lines.removeWhere((k, _) => !keys.contains(k));
+}
+
 class FumePainter extends CustomPainter {
   FumePainter({
     required this.article,
@@ -383,6 +746,8 @@ class FumePainter extends CustomPainter {
     required this.font,
     required this.viewport,
     required this.wordsByBlock,
+    required this.glyphsByBlock,
+    required this.paintCache,
   });
 
   final FumeArticle article;
@@ -394,44 +759,12 @@ class FumePainter extends CustomPainter {
   final FoliaLyricsFontSettings font;
   final Size viewport;
 
-  /// Cached per-block per-word split (same object as the layout cache).
+  /// Cached per-block per-word / per-glyph split (same object as the layout cache).
   final Map<int, List<SonnetWord>> wordsByBlock;
+  final Map<int, List<FumeGlyphTime>> glyphsByBlock;
 
-  List<String> _families() {
-    final out = <String>[];
-    void add(String? f) {
-      if (f == null || f.isEmpty || out.contains(f)) return;
-      out.add(f);
-    }
-
-    add(font.customFontFamily);
-    if (font.fontStyle == 'serif') add('Noto Serif CJK SC');
-    if (font.fontStyle == 'mono') add('monospace');
-    for (final f in kPlayerFontFallback) {
-      add(f);
-    }
-    for (final f in font.fallbackFamilies) {
-      add(f);
-    }
-    return out;
-  }
-
-  TextStyle _style(double fontPx, Color color, {double? glowBlur}) {
-    final families = _families();
-    final weight = font.fontWeight == null
-        ? FontWeight.w500
-        : FontWeight(font.fontWeight!);
-    return TextStyle(
-      fontSize: fontPx * font.fontScale,
-      fontFamily: families.isEmpty ? null : families.first,
-      fontFamilyFallback: families.length > 1 ? families.sublist(1) : null,
-      fontWeight: weight,
-      color: color.withValues(alpha: color.a * font.lyricsOpacity),
-      shadows: glowBlur == null || glowBlur <= 0
-          ? null
-          : [Shadow(blurRadius: glowBlur, color: color.withValues(alpha: 0.5))],
-    );
-  }
+  /// Shared across frames so laid-out lines are reused.
+  final FumePaintCache paintCache;
 
   static int _utf16Offset(String text, int runeCount) {
     var n = 0;
@@ -444,22 +777,156 @@ class FumePainter extends CustomPainter {
     return n;
   }
 
+  /// Builds the laid-out, per-glyph-coloured lines for one block. Called only
+  /// on a cache miss — static blocks build once, the printing block rebuilds
+  /// only when its frontier crosses a glyph.
+  List<LinePaint> _buildLines(
+    FumeBlock block,
+    FumeLineVisual visual,
+    List<SonnetWord> words,
+    List<String> families,
+  ) {
+    final baseColor = theme.primary;
+    final isActive = visual.phase == FumeLinePhase.active;
+
+    // Per-rune colour map over the whole (unwrapped) line. A word takes its
+    // keyword colour; each visible rune is switched on individually at the
+    // printed frontier so the emphasis colour is strictly per-glyph.
+    final runeColor = List<Color>.filled(block.text.runes.length, baseColor);
+    var globalRune = 0;
+    var glyphIndex = 0;
+    for (final w in words) {
+      final rl = w.text.runes.length;
+      final color = resolveFoliaWordColor(
+        w.text,
+        theme.wordColors,
+        theme.accent,
+        mode: FoliaCjkMatchMode.bidirectionalContains,
+      );
+      for (var i = 0; i < rl && globalRune + i < runeColor.length; i++) {
+        final r = w.text.runes.elementAt(i);
+        if (_isWhitespaceRune(r)) continue;
+        if (glyphIndex < visual.printedRunes && isActive && w.isWordLike) {
+          runeColor[globalRune + i] = color;
+        }
+        glyphIndex++;
+      }
+      globalRune += rl;
+    }
+
+    final out = <LinePaint>[];
+    var lineRuneCursor = 0;
+    var visibleGlyphCursor = 0; // global visible-glyph index across all lines
+    for (var lineNo = 0; lineNo < block.wrappedLines.length; lineNo++) {
+      final lineText = block.wrappedLines[lineNo];
+      final runes = lineText.runes.toList();
+      if (runes.isEmpty) {
+        out.add(LinePaint(
+            TextPainter(textDirection: TextDirection.ltr),
+            const <double>[],
+            visibleGlyphCursor));
+        continue;
+      }
+      final n = runes.length;
+      final children = <InlineSpan>[];
+      for (var i = 0; i < n; i++) {
+        final c =
+            runeColor[(lineRuneCursor + i).clamp(0, runeColor.length - 1)];
+        final glowBlur = isActive && c != baseColor
+            ? (block.fontPx * 0.3 * tuning.safeGlow).roundToDouble()
+            : null;
+        children.add(TextSpan(
+          text: String.fromCharCode(runes[i]),
+          style: _textStyleFor(
+            block.fontPx,
+            font,
+            c.withValues(alpha: c.a * visual.opacity),
+            glowBlur: glowBlur,
+            familiesCache: families,
+          ),
+        ));
+      }
+      final tp = TextPainter(
+        text: TextSpan(children: children),
+        textDirection: TextDirection.ltr,
+      );
+      tp.layout();
+
+      // Stamp boxes measured ONCE from the real laid-out painter, one pair
+      // per VISIBLE glyph in this line, in the same order as the glyph timing
+      // list. This removes the estimate/kerning drift between the stamp and
+      // the coloured glyph (fumeCanvasText.ts drawFumeLiveBlock).
+      final boxes = <double>[];
+      final glyphStartHere = visibleGlyphCursor;
+      for (var i = 0; i < n; i++) {
+        final rune = runes[i];
+        if (_isWhitespaceRune(rune)) continue;
+        final rects = tp.getBoxesForSelection(TextSelection(
+          baseOffset: _utf16Offset(lineText, i),
+          extentOffset: _utf16Offset(lineText, i + 1),
+        ));
+        boxes.add(rects.isEmpty ? 0.0 : rects.first.left);
+        boxes.add(rects.isEmpty ? block.fontPx : rects.last.right);
+        visibleGlyphCursor++;
+      }
+      out.add(LinePaint(tp, boxes, glyphStartHere));
+      lineRuneCursor += n;
+    }
+    return out;
+  }
+
+  /// Per-glyph print-stamp alpha / drop offset (fumeCanvasText.ts §5.1),
+  /// cheap enough to recompute each frame (no TextPainter.layout).
+  ({double alpha, double drop, double width, double height}) _stamp(
+    FumeGlyphTime g,
+    FumeBlock block,
+    FumeLineVisual visual,
+    double glyphAdvance,
+  ) {
+    final lineDuration = math.max(block.endMs - block.startMs, 1).toDouble();
+    final stamp = fumeStampPulse(
+      nowMs: nowMs,
+      glyph: g,
+      lineDurationMs: lineDuration,
+      isHero: block.isHero,
+    );
+    final pulse = stamp.pulse;
+    final dropProgress = stamp.dropProgress;
+    if (pulse <= 0.001) return (alpha: 0, drop: 0, width: 0, height: 0);
+    final alpha = pulse * (block.isHero ? 0.82 : 0.72) * visual.opacity;
+    final drop = block.lineHeight * (block.isHero ? 0.24 : 0.2) *
+        (1 - dropProgress);
+    final visualWidth = math.max(
+      glyphAdvance * 0.88,
+      block.fontPx * (block.isHero ? 0.56 : 0.38),
+    );
+    return (
+      alpha: alpha,
+      drop: drop,
+      width: visualWidth + block.fontPx * (block.isHero ? 0.18 : 0.12),
+      height: block.fontPx * (block.isHero ? 0.72 : 0.62),
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (article.blocks.isEmpty) return;
     final cx = viewport.width / 2;
     final cy = viewport.height / 2;
 
-    // Paper-space rectangle currently visible through the camera. Blocks
-    // outside it are skipped so a long article does not repaint in full
-    // every frame — this is what keeps the camera glued to the beat.
+    // Paper-space rectangle currently visible. Margin tightened to one line
+    // height so a long article does not repaint in full every frame.
     final halfW = viewport.width / (2 * camera.scale);
     final halfH = viewport.height / (2 * camera.scale);
-    const margin = 240.0;
+    final margin = 80.0;
     final viewLeft = camera.x - halfW - margin;
     final viewRight = camera.x + halfW + margin;
     final viewTop = camera.y - halfH - margin;
     final viewBottom = camera.y + halfH + margin;
+
+    final families = _familiesFor(font);
+    final baseColor = theme.primary;
+    final validKeys = <String>{};
 
     canvas.save();
     // Camera: translate so the focus point sits at viewport centre, then zoom.
@@ -467,12 +934,11 @@ class FumePainter extends CustomPainter {
     canvas.scale(camera.scale);
     canvas.translate(-camera.x, -camera.y);
 
-    final baseColor = theme.primary;
     for (final block in article.blocks) {
       final visual = visuals[block.index];
       if (visual == null) continue;
-      final isActive = visual.phase == FumeLinePhase.active;
       final words = wordsByBlock[block.index] ?? const <SonnetWord>[];
+      final glyphs = glyphsByBlock[block.index] ?? const <FumeGlyphTime>[];
 
       final topLeft = Offset(
         block.center.dx - article.paperWidth / article.columnCount * 0.46,
@@ -488,104 +954,68 @@ class FumePainter extends CustomPainter {
         continue;
       }
 
-      // Resolve a per-rune colour map for the whole (unwrapped) line. Printed
-      // words take their keyword colour; everything else stays the base
-      // colour. This map is indexed by global rune position in block.text.
-      final runeColor =
-          List<Color>.filled(block.text.runes.length, baseColor);
-      var globalRune = 0;
-      for (var w = 0; w < words.length && globalRune < runeColor.length; w++) {
-        final word = words[w];
-        final rl = word.text.runes.length;
-        if (w < visual.printedWords && isActive && word.isWordLike) {
-          final color = resolveFoliaWordColor(
-            word.text,
-            theme.wordColors,
-            theme.accent,
-            mode: FoliaCjkMatchMode.bidirectionalContains,
-          );
-          final end = math.min(globalRune + rl, runeColor.length);
-          for (var i = globalRune; i < end; i++) {
-            runeColor[i] = color;
-          }
-        }
-        globalRune += rl;
-      }
+      // Cache key: a static block is built once; the printing block rebuilds
+      // only when the frontier crosses a glyph or its appearance changes.
+      final key = '${block.index}|${visual.phase.index}|'
+          '${visual.opacity.toStringAsFixed(3)}|${visual.printedRunes}|'
+          '${theme.hashCode}|${tuning.hashCode}|${font.hashCode}|'
+          '${tuning.hidePrintSymbols}';
+      validKeys.add(key);
+      final linePaints = paintCache.get(key, () {
+        final built = _buildLines(block, visual, words, families);
+        return built;
+      });
 
-      var lineRuneCursor = 0;
-      for (var lineNo = 0; lineNo < block.wrappedLines.length; lineNo++) {
-        final lineText = block.wrappedLines[lineNo];
+      for (var lineNo = 0;
+          lineNo < block.wrappedLines.length && lineNo < linePaints.length;
+          lineNo++) {
         final y = topLeft.dy + lineNo * block.lineHeight;
-        final runes = lineText.runes.toList();
-        if (runes.isEmpty) continue;
-        final n = runes.length;
+        final linePaint = linePaints[lineNo];
 
-        // Build one TextSpan per rune with its resolved colour, then lay the
-        // whole line out ONCE. Coloured glyphs therefore sit at exactly the
-        // same advance as the base text — no second overlay pass, no offset.
-        final children = <InlineSpan>[];
-        for (var i = 0; i < n; i++) {
-          final c = runeColor[(lineRuneCursor + i).clamp(0, runeColor.length - 1)];
-          children.add(TextSpan(
-            text: String.fromCharCode(runes[i]),
-            style: _style(
-              block.fontPx,
-              c.withValues(alpha: c.a * visual.opacity),
-              glowBlur: isActive && c != baseColor
-                  ? block.fontPx * 0.3 * tuning.safeGlow
-                  : null,
-            ),
-          ));
-        }
-        final tp = TextPainter(
-          text: TextSpan(children: children),
-          textDirection: TextDirection.ltr,
-        );
-        tp.layout();
-
-        // 印章 block behind printed active words, positioned from the SAME
-        // laid-out line so it aligns with the glyphs it backs.
-        if (!tuning.hidePrintSymbols && visual.printedWords > 0) {
-          var wordRune = 0;
-          for (var w = 0; w < words.length && wordRune < runeColor.length; w++) {
-            final word = words[w];
-            final rl = word.text.runes.length;
-            final gs = wordRune;
-            final ge = math.min(wordRune + rl, runeColor.length);
-            final overlapStart = math.max(gs, lineRuneCursor);
-            final overlapEnd = math.min(ge, lineRuneCursor + n);
-            if (w < visual.printedWords &&
-                word.isWordLike &&
-                overlapEnd > overlapStart) {
-              final localStart = overlapStart - lineRuneCursor;
-              final localEnd = overlapEnd - lineRuneCursor;
-              final boxes = tp.getBoxesForSelection(
-                TextSelection(
-                  baseOffset: _utf16Offset(lineText, localStart),
-                  extentOffset: _utf16Offset(lineText, localEnd),
-                ),
+        // Per-glyph print stamp: each visible glyph is positioned from the
+        // SAME laid-out painter that draws its coloured copy (measured x, no
+        // estimate), with a drop+fade animation from that glyph's own timing.
+        if (!tuning.hidePrintSymbols && visual.isPrinting) {
+          final boxCount = linePaint.glyphBoxes.length ~/ 2;
+          for (var b = 0; b < boxCount; b++) {
+            final glyphNo = linePaint.glyphStart + b;
+            if (glyphNo >= glyphs.length || glyphNo >= visual.printedRunes) {
+              break;
+            }
+            final g = glyphs[glyphNo];
+            final x1 = linePaint.glyphBoxes[b * 2];
+            final x2 = linePaint.glyphBoxes[b * 2 + 1];
+            final glyphAdvance = math.max(1.0, x2 - x1);
+            final st = _stamp(g, block, visual, glyphAdvance);
+            if (st.alpha > 0.001) {
+              final rect = Rect.fromLTWH(
+                topLeft.dx + x1 + glyphAdvance * 0.5 - st.width * 0.5,
+                y - block.fontPx * 0.38 - st.drop + st.height * 0.5,
+                math.max(2.0, st.width),
+                st.height,
               );
-              final x1 = boxes.isEmpty ? 0.0 : boxes.first.left;
-              final x2 = boxes.isEmpty ? block.fontPx : boxes.last.right;
+              // Blur quantised (roundShadowBlur) so the glyph raster is reused.
+              final blur = ((8 + block.fontPx * 0.24) *
+                      st.alpha *
+                      tuning.safeGlow)
+                  .roundToDouble();
+              final color = baseColor.withValues(alpha: st.alpha * 0.56);
               canvas.drawRect(
-                Rect.fromLTWH(
-                  topLeft.dx + x1,
-                  y + block.fontPx * 0.08,
-                  math.max(2.0, x2 - x1),
-                  block.fontPx * 0.82,
-                ),
+                rect,
                 Paint()
-                  ..color = runeColor[gs].withValues(alpha: 0.16 * visual.opacity),
+                  ..color = color.withValues(alpha: st.alpha * 0.6)
+                  ..maskFilter = blur > 0
+                      ? ui.MaskFilter.blur(ui.BlurStyle.normal, blur)
+                      : null,
               );
             }
-            wordRune += rl;
           }
         }
 
-        tp.paint(canvas, Offset(topLeft.dx, y));
-        lineRuneCursor += n;
+        linePaint.painter.paint(canvas, Offset(topLeft.dx, y));
       }
     }
+    paintCache.retainOnly(validKeys);
     canvas.restore();
   }
 
@@ -623,19 +1053,20 @@ class _FumeStageState extends State<FumeStageWidget>
   int _lastRawMs = -1;
   int? _pendingBackwardRawMs;
 
-  FumeArticle? _article;
   FumeLayout? _layout;
+  FumePaintCache _paintCache = FumePaintCache();
   Size _viewport = Size.zero;
-  double _camX = 0;
-  double _camY = 0;
-  double _camScale = 1.18;
-  bool _cameraReady = false;
+
+  final FumeCameraState _camera = FumeCameraState();
+  Duration _lastTick = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker((_) {
-      _advanceCamera();
+    _ticker = createTicker((elapsed) {
+      final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
+      _lastTick = elapsed;
+      _advanceCamera(dt);
       if (mounted) setState(() {});
     });
     _ticker.start();
@@ -644,12 +1075,14 @@ class _FumeStageState extends State<FumeStageWidget>
   @override
   void didUpdateWidget(covariant FumeStageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // The article layout bakes in lyrics + tuning; drop the cache when either
-    // changes so the next frame lays out with the new inputs.
+    // The article layout bakes in lyrics + tuning + font; drop the caches
+    // when any of them changes so the next frame lays out with the new inputs.
     if (!identical(oldWidget.stage.lyrics, widget.stage.lyrics) ||
-        oldWidget.stage.fumeTuning != widget.stage.fumeTuning) {
+        oldWidget.stage.fumeTuning != widget.stage.fumeTuning ||
+        oldWidget.stage.lyricsFont != widget.stage.lyricsFont) {
       _layout = null;
-      _article = null;
+      _camera.initialized = false;
+      _paintCache = FumePaintCache();
     }
   }
 
@@ -692,46 +1125,78 @@ class _FumeStageState extends State<FumeStageWidget>
     return _anchorMs + (wall - _anchorWallMs);
   }
 
-  void _advanceCamera() {
-    final article = _article;
-    if (article == null || article.blocks.isEmpty || _viewport == Size.zero) return;
+  /// Cheap time-dependent resolve for every block, reused by build and camera.
+  Map<int, FumeLineVisual> _computeVisuals(
+    int nowMs,
+    FumeLayout layout,
+  ) {
+    final lyrics = layout.lyrics;
+    final visuals = <int, FumeLineVisual>{};
+    for (final block in layout.article.blocks) {
+      if (block.index >= lyrics.lines.length) continue;
+      visuals[block.index] = resolveFumeLineVisual(
+        line: lyrics.lines[block.index],
+        index: block.index,
+        nowMs: nowMs,
+        isHero: block.isHero,
+        tuning: layout.tuning,
+        lyrics: lyrics,
+        words: layout.wordsByBlock[block.index],
+        glyphs: layout.glyphsByBlock[block.index],
+      );
+    }
+    return visuals;
+  }
+
+  void _advanceCamera(double dt) {
+    final layout = _layout;
+    if (layout == null || layout.article.blocks.isEmpty || _viewport == Size.zero) {
+      return;
+    }
     final nowMs = _effectiveNowMs();
-    final lyrics = widget.stage.lyrics;
+    final lyrics = layout.lyrics;
     final idx = lyrics.lines.isEmpty
         ? 0
         : lyrics.activeIndex(Duration(milliseconds: nowMs));
-    final focus = fumeFocusPoint(article, idx, nowMs, lyrics);
+    final visuals = _computeVisuals(nowMs, layout);
+    final visual = visuals[idx];
+    final mode = layout.tuning.cameraTrackingMode;
+    final focus = fumeFocusPoint(
+      layout.article,
+      idx,
+      nowMs,
+      lyrics,
+      visual: visual,
+      mode: mode,
+    );
     final targetScale = fumeCameraScale(
-      article,
+      layout.article,
       idx,
       viewportWidth: _viewport.width,
       viewportHeight: _viewport.height,
     );
-
-    if (!_cameraReady) {
-      _camX = article.paperWidth / 2;
-      _camY = article.paperHeight / 2;
-      _camScale = 1.18;
-      _cameraReady = true;
-      return;
-    }
-
-    // Critically-damped spring, scaled by cameraSpeed (fumeCameraStep.ts).
-    final speed = widget.stage.fumeTuning.safeCameraSpeed;
-    final k = 0.06 * speed;
-    final ks = 0.04 * speed;
-    _camX += (focus.dx - _camX) * k;
-    _camY += (focus.dy - _camY) * k;
-    _camScale += (targetScale - _camScale) * ks;
-    _camScale = _fumeClamp(_camScale, 0.22, 2.24);
+    stepFumeCamera(
+      _camera,
+      focusX: focus.dx,
+      focusY: focus.dy,
+      focusScale: targetScale,
+      dt: dt,
+      nowSec: DateTime.now().millisecondsSinceEpoch / 1000,
+      sourceLineIndex: idx,
+    );
   }
 
-  /// Lays out the whole article + word split ONCE per (viewport, lyrics,
-  /// tuning) and reuses it on every ticker frame. Only the cheap, time-
-  /// dependent resolve (opacity / glow / printed count) runs per frame.
-  FumeLayout _layoutFor(Size viewport, KaraokeLyrics lyrics, FumeTuning tuning) {
+  /// Lays out the whole article + word/glyph split ONCE per (viewport, lyrics,
+  /// tuning, font) and reuses it on every ticker frame. Only the cheap,
+  /// time-dependent resolve and the camera spring run per frame.
+  FumeLayout _layoutFor(
+    Size viewport,
+    KaraokeLyrics lyrics,
+    FumeTuning tuning,
+    FoliaLyricsFontSettings font,
+  ) {
     final cached = _layout;
-    if (cached != null && cached.matches(viewport, lyrics, tuning)) {
+    if (cached != null && cached.matches(viewport, lyrics, tuning, font)) {
       return cached;
     }
     final article = buildFumeArticle(
@@ -739,25 +1204,31 @@ class _FumeStageState extends State<FumeStageWidget>
       viewportWidth: viewport.width,
       viewportHeight: viewport.height,
       tuning: tuning,
+      font: font,
     );
     final wordsByBlock = <int, List<SonnetWord>>{};
+    final glyphsByBlock = <int, List<FumeGlyphTime>>{};
     for (final block in article.blocks) {
       if (block.index < lyrics.lines.length) {
-        wordsByBlock[block.index] = sonnetWordsForLine(
+        final words = sonnetWordsForLine(
           lyrics.lines[block.index],
           limitMs: lyrics.lines[block.index].endMs,
         );
+        wordsByBlock[block.index] = words;
+        glyphsByBlock[block.index] = _buildGlyphTimings(words);
       }
     }
     final layout = FumeLayout(
       viewport: viewport,
       lyrics: lyrics,
       tuning: tuning,
+      font: font,
       article: article,
       wordsByBlock: wordsByBlock,
+      glyphsByBlock: glyphsByBlock,
     );
     _layout = layout;
-    _article = article; // camera spring reads this each ticker frame
+    _paintCache = FumePaintCache();
     return layout;
   }
 
@@ -777,38 +1248,28 @@ class _FumeStageState extends State<FumeStageWidget>
         );
         _viewport = viewport;
         final tuning = widget.stage.fumeTuning;
-        final layout = _layoutFor(viewport, lyrics, tuning);
+        final font = widget.stage.lyricsFont;
+        final layout = _layoutFor(viewport, lyrics, tuning, font);
         final article = layout.article;
-
-        final visuals = <int, FumeLineVisual>{};
-        for (final block in article.blocks) {
-          if (block.index >= lyrics.lines.length) continue;
-          visuals[block.index] = resolveFumeLineVisual(
-            line: lyrics.lines[block.index],
-            index: block.index,
-            nowMs: nowMs,
-            isHero: block.isHero,
-            tuning: tuning,
-            lyrics: lyrics,
-            words: layout.wordsByBlock[block.index],
-          );
-        }
+        final visuals = _computeVisuals(nowMs, layout);
 
         return CustomPaint(
           painter: FumePainter(
             article: article,
             nowMs: nowMs,
             camera: FumeCameraSnapshot(
-              x: _camX,
-              y: _camY,
-              scale: _camScale,
+              x: _camera.x,
+              y: _camera.y,
+              scale: _camera.scale,
             ),
             visuals: visuals,
             theme: theme,
             tuning: tuning,
-            font: widget.stage.lyricsFont,
+            font: font,
             viewport: viewport,
             wordsByBlock: layout.wordsByBlock,
+            glyphsByBlock: layout.glyphsByBlock,
+            paintCache: _paintCache,
           ),
           child: const SizedBox.expand(),
         );

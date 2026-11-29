@@ -10,6 +10,8 @@ import '../player/widgets/player_control_color.dart';
 import '../player/widgets/transport_bar.dart';
 import 'audio_analysis.dart';
 import 'folia_chrome.dart';
+import 'folia_envelope_approximations.dart';
+import 'folia_semantic_colors.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
 import 'sonnet_params_drawer.dart';
@@ -89,7 +91,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
         ),
       ),
     );
-    final theme =
+    final baseTheme =
         (ref.watch(playerArtworkColorsProvider).valueOrNull?.foliaTheme ??
                 FoliaTheme.fallback)
             // The stage (background + lyrics) follows the app's
@@ -97,6 +99,16 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
             // base is daylight #f5f5f4 in light mode and #09090b in
             // dark mode (buildAppStyle.ts, baseThemes.ts).
             .resolveForBrightness(Theme.of(context).brightness);
+    // The blueprint's wordColors come from a per-song AI theme we don't
+    // ship; fall back to the local semantic lexicon so the colour-aware
+    // styles (classic/partita/fume/prompt/tilt) can tint keyword lyrics.
+    final theme = baseTheme.wordColors.isNotEmpty
+        ? baseTheme
+        : baseTheme.copyWith(
+            wordColors: semanticColorsForLyrics(
+              vm.lyrics.lines.map((line) => line.text).join(' '),
+            ),
+          );
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
     );
@@ -125,6 +137,10 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       tiltTuning: ref.watch(tiltTuningProvider),
       // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
       coverImage: ref.watch(playerArtworkProvider),
+      // 统一近似包络源：每帧读最新频段的近似轨；未来可换成真分轨源。
+      envelopeSource: FoliaApproxEnvelopeSource(
+        () => _analysis.latest?.bands ?? const AudioBands.zero(),
+      ),
     );
     final drawerVisible = ref.watch(foliaParamsDrawerVisibleProvider);
     // The folia background (Folia's built-in 'common'): an opaque

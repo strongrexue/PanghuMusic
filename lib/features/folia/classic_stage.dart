@@ -11,35 +11,159 @@ import 'folia_stage_registry.dart';
 import 'folia_word_colors.dart';
 import 'sonnet_motion.dart';
 
-/// Per-word geometry that never changes within a line: text, timing and
-/// the seeded pose. Computed once per (line, fontSize) and reused every
-/// frame so build() only evaluates cheap per-frame motion.
+/// Blueprint glowWordVariants.ts:8 — an active word reaches this times its
+/// pose scale; glowWordOverlap.ts reserves room for exactly this peak.
+const double _glowWordActiveScale = 1.4;
+/// Blueprint glowWordOverlap.ts:14 — the passed slow turn is sampled at this
+/// many steps, because its widest point can lie between its two end angles.
+const int _passedTurnSamples = 8;
+/// Blueprint glowWordOverlap.ts:11 — glyphs fill one em of the line box.
+const double _glyphHeightEm = 1.0;
+
+/// A word as the blueprint's glowWordOverlap.ts:79-84 sees it: measured box
+/// width, transform pose and x offset, all in the same px unit. Public so the
+/// overlap math can be unit-tested directly (test/folia_classic_test.dart).
+@immutable
+class ClassicGlowWordPlacement {
+  const ClassicGlowWordPlacement({
+    required this.width,
+    required this.scale,
+    required this.rotate,
+    required this.passedRotate,
+    required this.dx,
+  });
+
+  final double width;
+  final double scale;
+  final double rotate;
+  final double passedRotate;
+  final double dx;
+}
+
+/// Blueprint glowWordOverlap.ts:51-59 `reachAt`: half-extents of a rotated,
+/// scaled word box. Never negative (abs of sin/cos).
+({double halfWidth, double halfHeight}) classicGlowReachAt(
+  double width,
+  double glyphHeight,
+  double scale,
+  double rotateDeg,
+) {
+  final radians = rotateDeg * math.pi / 180;
+  final cos = math.cos(radians).abs();
+  final sin = math.sin(radians).abs();
+  return (
+    halfWidth: scale * (width * cos + glyphHeight * sin) / 2,
+    halfHeight: scale * (glyphHeight * cos + width * sin) / 2,
+  );
+}
+
+/// Blueprint glowWordOverlap.ts:66-77 `getGlowWordReach`: the widest a word is
+/// drawn while visible — active (pose.scale * 1.4 at its rotate) and passed
+/// (pose.scale, sampled across its slow turn). Width and fontSize are in the
+/// same unit; the result is in that unit too.
+({double halfWidth, double halfHeight}) classicGlowWordReach(
+  ClassicGlowWordPlacement placement,
+  double fontSize,
+) {
+  final glyphHeight = fontSize * _glyphHeightEm;
+  final active = classicGlowReachAt(
+    placement.width,
+    glyphHeight,
+    placement.scale * _glowWordActiveScale,
+    placement.rotate,
+  );
+  var halfWidth = active.halfWidth;
+  var halfHeight = active.halfHeight;
+  for (var step = 0; step <= _passedTurnSamples; step++) {
+    final passed = classicGlowReachAt(
+      placement.width,
+      glyphHeight,
+      placement.scale,
+      placement.rotate + placement.passedRotate * step / _passedTurnSamples,
+    );
+    if (passed.halfWidth > halfWidth) halfWidth = passed.halfWidth;
+    if (passed.halfHeight > halfHeight) halfHeight = passed.halfHeight;
+  }
+  return (halfWidth: halfWidth, halfHeight: halfHeight);
+}
+
+/// Blueprint glowWordOverlap.ts:96-109 `getGlowWordPairGap`: how much space two
+/// neighbouring layout boxes need so their drawings only just do not meet.
+/// LTR only (classic is an LTR `Row`); a positive x moves a drawing toward the
+/// next word, so `first.dx - second.dx` is the toward-each-other term.
+double classicGlowWordPairGap(
+  ClassicGlowWordPlacement first,
+  ClassicGlowWordPlacement second,
+  double fontSize,
+) {
+  final firstReach = classicGlowWordReach(first, fontSize);
+  final secondReach = classicGlowWordReach(second, fontSize);
+  final towardEachOther = first.dx - second.dx;
+  return (firstReach.halfWidth - first.width / 2) +
+      (secondReach.halfWidth - second.width / 2) +
+      towardEachOther;
+}
+
+/// Canvas.measureText replacement (blueprint glowWordOverlap.ts:21-34, same
+/// shape as partita_stage.dart:255-263): measure one word at the rendering
+/// style so the reserved gap matches the actually drawn advance.
+double measureClassicWordWidth(String text, TextStyle style) {
+  if (text.isEmpty) return 0;
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  )..layout();
+  return painter.width;
+}
+
+/// Per-word geometry that never changes within a line: text, timing, the
+/// seeded pose and the measured advance. Computed once per (line, fontSize)
+/// and reused every frame so build() only evaluates cheap per-frame motion.
 class _ClassicWordLayout {
   const _ClassicWordLayout({
     required this.text,
     required this.startMs,
     required this.endMs,
     required this.rotate,
+    required this.passedRotate,
+    required this.scale,
     required this.dx,
     required this.dy,
+    required this.width,
   });
 
   final String text;
   final int startMs;
   final int endMs;
   final double rotate;
+  final double passedRotate;
+  final double scale;
   final double dx;
   final double dy;
+  final double width;
+
+  ClassicGlowWordPlacement get placement => ClassicGlowWordPlacement(
+        width: width,
+        scale: scale,
+        rotate: rotate,
+        passedRotate: passedRotate,
+        dx: dx,
+      );
 }
 
 class _ClassicLayout {
   const _ClassicLayout({
     required this.words,
     required this.fontFamilies,
+    required this.glyphFont,
   });
 
   final List<_ClassicWordLayout> words;
   final List<String> fontFamilies;
+  /// The font size the words are actually painted at (after lyricsFont scale),
+  /// used as the single px unit for reach / gap math.
+  final double glyphFont;
 }
 
 /// Classic（流光）stage — the blueprint's default visualizer mode
@@ -158,9 +282,10 @@ class _ClassicStageState extends State<ClassicStageWidget>
     return _anchorMs + (wall - _anchorWallMs);
   }
 
-  // Blueprint seededRandom(seed, offset): sin(seed*1000 + offset)*10000, frac.
-  static double _seededRandom(int seed, double offset) {
-    final x = math.sin(seed * 1000 + offset) * 10000;
+  // Blueprint Visualizer.tsx:266 `random`: frac(sin(seed + offset)*10000).
+  // [seed] is the line start (ms), [offset] folds the word index and role.
+  static double _seededRandom(double seed, double offset) {
+    final x = math.sin(seed + offset) * 10000;
     return x - x.floor();
   }
 
@@ -223,38 +348,70 @@ class _ClassicStageState extends State<ClassicStageWidget>
       font.customFontFamily,
       font.fallbackFamilies,
     );
-    final seed = line.startMs;
+    // Seed and pose follow blueprint Visualizer.tsx:266-269: each word gets
+    // its own keyframe-ish offsets derived from sin(seed + i + offset)*1e4,
+    // not just line.startMs. `enableRotation` still honours ClassicTuning.
+    final seed = line.startMs.toDouble();
     final words = sonnetWordsForLine(line, limitMs: line.endMs);
     final enableRotation = widget.stage.classicTuning.enableWordRotation;
+    // Blueprint Visualizer.tsx:235-236 (default mode is neither calm nor
+    // chaotic): baseSpread 20px, baseRotate 5deg.
+    const baseSpread = 20.0;
+    const baseRotate = 5.0;
+    // Measured at the rendering style, so the reserved glow reach matches
+    // the actually drawn advance rather than a font-size guess.
+    final measureStyle = _applyLyricsFont(
+      TextStyle(fontSize: fontSize, fontWeight: FontWeight.w700),
+      families,
+    );
 
     final layouts = <_ClassicWordLayout>[];
     for (var i = 0; i < words.length; i++) {
       final word = words[i];
       final rotate = enableRotation
-          ? (_seededRandom(seed, i * 2.3 + 1) - 0.5) * 10
+          ? (_seededRandom(seed, i + 3) - 0.5) * 2 * baseRotate
           : 0.0;
-      final dx = (_seededRandom(seed, i * 3.1 + 2) - 0.5) * 40;
-      final dy = (_seededRandom(seed, i * 4.7 + 3) - 0.5) * 40;
+      // Blueprint Visualizer.tsx:268-269 passedRotate: ±22.5deg. The passed
+      // glow turn samples across this whole range (getGlowWordReach).
+      final passedRotate = enableRotation
+          ? (_seededRandom(seed, i + 8) - 0.5) * 45
+          : 0.0;
+      // Blueprint Visualizer.tsx:269 offset.x = (rand(1)-0.5)*baseSpread*2,
+      // offset.y uses rand(2).
+      final dx = (_seededRandom(seed, i + 1) - 0.5) * 2 * baseSpread;
+      final dy = (_seededRandom(seed, i + 2) - 0.5) * 2 * baseSpread;
+      // Blueprint Visualizer.tsx:267 default-mode scale: 1.1 + rand(4)*0.2.
+      final scale = 1.1 + _seededRandom(seed, i + 4) * 0.2;
       layouts.add(_ClassicWordLayout(
         text: word.text,
         startMs: word.startMs,
         endMs: word.endMs,
         rotate: rotate,
+        passedRotate: passedRotate,
+        scale: scale,
         dx: dx,
         dy: dy,
+        width: measureClassicWordWidth(word.text, measureStyle),
       ));
     }
-    final layout = _ClassicLayout(words: layouts, fontFamilies: families);
+    final layout = _ClassicLayout(
+      words: layouts,
+      fontFamilies: families,
+      glyphFont: fontSize,
+    );
     _layoutCache[key] = layout;
     return layout;
   }
 
   /// The word's three-state animation, mirroring GlowWord.tsx + wordGlow.ts.
-  /// Returns (opacity, scale, glowAlpha, isActive).
+  /// [poseScale] is the word's seeded resting scale (blueprint pose.scale,
+  /// 1.1..1.3); the active peak is poseScale * 1.4, which is exactly the
+  /// scale [classicGlowWordReach] reserves room for.
   ({double opacity, double scale, double glowAlpha, bool isActive}) _wordFrame(
     int nowMs,
     int startMs,
     int endMs,
+    double poseScale,
   ) {
     final activeStart = startMs - _wordLookaheadMs.toInt();
     if (nowMs >= activeStart && nowMs <= endMs) {
@@ -262,42 +419,53 @@ class _ClassicStageState extends State<ClassicStageWidget>
       final progress = ((nowMs - activeStart) / span).clamp(0.0, 1.0);
       // Glow ramps 0 -> 1 -> 0 across the active window.
       final glowAlpha = math.sin(progress * math.pi);
-      // Smoothly grow into (and shrink out of) the active scale so the
-      // 1.0 -> 1.4 jump can't overlap a neighbour and read as stacked text.
-      final scale = 1.0 + 0.4 * math.sin(progress * math.pi);
+      // Smoothly grow into (and shrink out of) the peak poseScale*1.4 so
+      // the jump can't overlap a neighbour and read as stacked text.
+      final scale = poseScale * (1.0 + 0.4 * math.sin(progress * math.pi));
       return (opacity: 1.0, scale: scale, glowAlpha: glowAlpha, isActive: true);
     }
     if (nowMs > endMs) {
-      return (opacity: 0.82, scale: 1.0, glowAlpha: 0.0, isActive: false);
+      // Passed words rest at their pose scale (blueprint glowWordVariants).
+      return (opacity: 0.82, scale: poseScale, glowAlpha: 0.0, isActive: false);
     }
     return (opacity: 0.0, scale: 0.5, glowAlpha: 0.0, isActive: false);
   }
 
-  /// Horizontal gap before [word], given the previously mounted word [prev].
-  /// Mirrors blueprint Visualizer.tsx:292-331:
-  ///  - legacy layout: fixed 0.8rem gap, no adaptive spacing;
-  ///  - adaptive layout: slider-driven base gap, and with avoidOverlap a
-  ///    lower bound so neighbours cannot touch once scaled (max 1.4x) and
-  ///    tilted. The blueprint's getGlowWordPairGap has no Dart equivalent
-  ///    here, so the reach is approximated from the font size and rotation
-  ///    (close bound, noted as a simplification).
+  /// Horizontal gap before [word], i.e. marginRight of [prev] (blueprint
+  /// Visualizer.tsx:292-331). Both words are already mounted layouts, so the
+  /// measured advance and seeded pose are cached — no TextPainter in build.
   double _wordGapPx(
-    _ClassicWordLayout? prev,
+    _ClassicWordLayout prev,
     _ClassicWordLayout word,
     double fontSize,
   ) {
     final tuning = widget.stage.classicTuning;
     if (tuning.useLegacyLayout) return _legacyGapPx;
-    final base = fontSize * 0.05 * tuning.wordSpacing;
-    if (!tuning.avoidOverlap || prev == null) return base;
-    final halfPrev = fontSize * 0.2 +
-        math.sin(prev.rotate * math.pi / 180).abs() * fontSize * 0.5;
-    final halfCur = fontSize * 0.2 +
-        math.sin(word.rotate * math.pi / 180).abs() * fontSize * 0.5;
-    final xDiff = (prev.dx - word.dx).abs();
-    final touch = (halfPrev + halfCur + xDiff + fontSize * 0.05) *
-        tuning.wordSpacing;
-    return math.max(base, touch);
+
+    final multiplier = tuning.wordSpacing;
+    final gap = 0.05 * fontSize;
+    // Visualizer.tsx:311-316: scale overflow of both words + relative x
+    // offset, widened by the spacing slider.
+    final overflowPrev = prev.width * (prev.scale * _glowWordActiveScale - 1) / 2;
+    final overflowWord = word.width * (word.scale * _glowWordActiveScale - 1) / 2;
+    final xOffsetDiff = prev.dx - word.dx;
+    final calculated =
+        (overflowPrev + overflowWord + xOffsetDiff + gap) * multiplier;
+    // Visualizer.tsx:317: default-mode floor (0.12rem) so a slider pulled
+    // left can never close the gap below a readable minimum.
+    final minMargin = 0.12 * fontSize * multiplier;
+    var margin = math.max(minMargin, calculated);
+
+    // Visualizer.tsx:320-324: with avoidOverlap, also reserve the true
+    // drawn reach (rotation + passed slow turn sampled across 8 steps).
+    if (tuning.avoidOverlap) {
+      margin = math.max(
+        margin,
+        classicGlowWordPairGap(prev.placement, word.placement, fontSize) +
+            gap,
+      );
+    }
+    return margin;
   }
 
   @override
@@ -332,6 +500,8 @@ class _ClassicStageState extends State<ClassicStageWidget>
         final words = layout.words;
         if (words.isEmpty) return const SizedBox.shrink();
         final fontFamilies = layout.fontFamilies;
+        // Reach / gap math uses the same px unit the glyphs are painted at.
+        final glyphFont = layout.glyphFont;
 
         // Whole-line breathing float: y [0, -d, 0, d*0.45, 0], 7s loop.
         // multiplier <= 0 disables breathing (blueprint Visualizer.tsx:360).
@@ -340,24 +510,37 @@ class _ClassicStageState extends State<ClassicStageWidget>
         final phase = ((nowMs % 7000) / 7000).toDouble();
         final floatY = breathMul <= 0 ? 0.0 : _breathingOffset(phase, d);
 
-        // Audio-driven glow: beat/vocal brighten the halo scale/opacity.
+        // Audio-driven glow: beat/vocal brighten the halo alpha only. The
+        // blur radius stays fixed so the glyph is never re-rasterized per
+        // frame (blueprint wordGlow.ts:68-95: the text-shadow string is set
+        // once and opacity carries the ramp).
         final audioEnergy = analysis == null
             ? 0.0
             : math.min(1.0, analysis.beatImpact * 1.25) * 0.24 +
                 math.min(1.0, analysis.bands.vocal * 1.6) * 0.2;
-        final glowScale = 1.0 + audioEnergy;
 
         final children = <Widget>[];
         _ClassicWordLayout? prevMounted;
         for (var i = 0; i < words.length; i++) {
           final word = words[i];
-          final frame = _wordFrame(nowMs, word.startMs, word.endMs);
+          final frame = _wordFrame(
+            nowMs,
+            word.startMs,
+            word.endMs,
+            word.scale,
+          );
           // A waiting word is fully transparent (opacity 0); do not
           // mount it so it can't be hit-tested or found.
           if (frame.opacity <= 0) continue;
+          // Blueprint glowWordVariants.ts:29/42: active sits at its base
+          // rotate; passed words settle into rotate + passedRotate (slow
+          // turn). classicGlowWordReach sampled this whole range already.
+          final drawRotate = frame.isActive
+              ? word.rotate
+              : word.rotate + word.passedRotate;
           if (prevMounted != null) {
             children.add(SizedBox(
-              width: _wordGapPx(prevMounted, word, fontSize),
+              width: _wordGapPx(prevMounted, word, glyphFont),
             ));
           }
           prevMounted = word;
@@ -377,7 +560,11 @@ class _ClassicStageState extends State<ClassicStageWidget>
                     color: activeColor.withValues(
                       alpha: math.min(1.0, frame.glowAlpha * (0.28 + audioEnergy)),
                     ),
-                    blurRadius: math.max(12, fontSize * 0.18) * glowScale,
+                    // Fixed radius (blueprint wordGlow.ts:61-64, 68-95):
+                    // only the alpha follows the pulse, never the blur, so
+                    // the shadow string is stable and the glyph is not
+                    // re-rasterized every frame.
+                    blurRadius: math.max(12, fontSize * 0.18),
                   ),
                 ]
               : null;
@@ -398,7 +585,7 @@ class _ClassicStageState extends State<ClassicStageWidget>
             child: Transform.translate(
               offset: Offset(word.dx, word.dy),
               child: Transform.rotate(
-                angle: word.rotate * math.pi / 180,
+                angle: drawRotate * math.pi / 180,
                 child: Transform.scale(
                   scale: frame.scale,
                   child: Text(word.text, style: styled),

@@ -62,6 +62,25 @@ class FoliaTheme {
     );
   }
 
+  /// Returns a copy with the given fields replaced. Used to attach the
+  /// local semantic word-colour lexicon when no per-song AI theme exists.
+  FoliaTheme copyWith({
+    Color? background,
+    Color? primary,
+    Color? accent,
+    String? name,
+    List<FoliaWordColor>? wordColors,
+    Color? secondaryColor,
+  }) =>
+      FoliaTheme(
+        background: background ?? this.background,
+        primary: primary ?? this.primary,
+        accent: accent ?? this.accent,
+        name: name ?? this.name,
+        wordColors: wordColors ?? this.wordColors,
+        secondaryColor: secondaryColor ?? this.secondaryColor,
+      );
+
   static const FoliaTheme fallback = FoliaTheme(
     background: Color(0xFF0D0D12),
     primary: Colors.white,

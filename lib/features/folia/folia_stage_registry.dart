@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../player/lyric_parser.dart';
 import 'audio_analysis.dart';
+import 'folia_envelope_approximations.dart';
 import 'folia_smart_settings.dart';
 import 'folia_theme.dart';
 import 'sonnet_tuning.dart';
@@ -50,6 +51,7 @@ class FoliaStageContext {
     this.partitaTuning = const PartitaTuning(),
     this.tiltTuning = const TiltTuning(),
     this.coverImage,
+    this.envelopeSource,
   });
 
   final KaraokeLyrics lyrics;
@@ -102,6 +104,12 @@ class FoliaStageContext {
   /// 当前歌曲的封面图（蓝本 common 的 FluidBackground 用它画
   /// 模糊封面层；无封面时流体层只画主题色渐变）。
   final ImageProvider<Object>? coverImage;
+
+  /// 统一包络采样源（蓝本 beatFxLive.ts:513-539 的 sampleAt 思路）。
+  /// 舞台页默认用 [FoliaApproxEnvelopeSource] 从实时频段派生近似轨；
+  /// 未来真分轨（预分析 JSON / SCNet 四轨）实现同一接口即可替换，
+  /// 样式消费方无需改动。可空以便测试/旧构造不传。
+  final FoliaEnvelopeSource? envelopeSource;
 }
 
 /// One registered stage style: an id, the display label shown in the

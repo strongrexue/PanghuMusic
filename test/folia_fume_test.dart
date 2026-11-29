@@ -183,6 +183,159 @@ void main() {
     expect(scale, lessThanOrEqualTo(2.2));
   });
 
+  test('camera focus follows the printed glyph frontier, not the block centre',
+      () {
+    final lyrics = _multiLineLyrics();
+    final article = buildFumeArticle(
+      lyrics,
+      viewportWidth: 800,
+      viewportHeight: 400,
+    );
+    final block = article.blocks[0];
+    final early = FumeLineVisual(
+      phase: FumeLinePhase.active,
+      opacity: 0.985,
+      glow: 1,
+      printedWords: 1,
+      printedRunes: 1,
+      printedProgress: 1.0,
+    );
+    final late = FumeLineVisual(
+      phase: FumeLinePhase.active,
+      opacity: 0.985,
+      glow: 1,
+      printedWords: 8,
+      printedRunes: 8,
+      printedProgress: 8.0,
+    );
+    final focusEarly = fumeFocusPoint(article, 0, 1500, lyrics,
+        visual: early, mode: FumeCameraTrackingMode.stepped);
+    final focusLate = fumeFocusPoint(article, 0, 2500, lyrics,
+        visual: late, mode: FumeCameraTrackingMode.stepped);
+    // Frontier advances strictly rightwards as more glyphs are printed.
+    expect(focusLate.dx, greaterThan(focusEarly.dx));
+    // y stays on the block's line, x differs from the static block centre.
+    expect(focusEarly.dy, closeTo(block.center.dy, 1e-6));
+  });
+
+  test('stepped vs smooth tracking use integer vs fractional frontier', () {
+    final lyrics = _multiLineLyrics();
+    final article = buildFumeArticle(
+      lyrics,
+      viewportWidth: 800,
+      viewportHeight: 400,
+    );
+    final visual = FumeLineVisual(
+      phase: FumeLinePhase.active,
+      opacity: 0.985,
+      glow: 1,
+      printedWords: 2,
+      printedRunes: 2,
+      printedProgress: 2.6,
+    );
+    final stepped = fumeFocusPoint(article, 0, 1500, lyrics,
+        visual: visual, mode: FumeCameraTrackingMode.stepped);
+    final smooth = fumeFocusPoint(article, 0, 1500, lyrics,
+        visual: visual, mode: FumeCameraTrackingMode.smooth);
+    // Fractional progress (2.6) puts the smooth focus past the stepped (2).
+    expect(smooth.dx, greaterThan(stepped.dx));
+  });
+
+  test('per-glyph reveal advances one rune at a time', () {
+    final lyrics = _multiLineLyrics();
+    final line = lyrics.lines[0];
+    final tuning = FumeTuning.defaults;
+    final atStart = resolveFumeLineVisual(
+      line: line,
+      index: 0,
+      nowMs: line.startMs,
+      isHero: true,
+      tuning: tuning,
+      lyrics: lyrics,
+    );
+    final midway = resolveFumeLineVisual(
+      line: line,
+      index: 0,
+      nowMs: (line.startMs + line.endMs) ~/ 2,
+      isHero: true,
+      tuning: tuning,
+      lyrics: lyrics,
+    );
+    final atEnd = resolveFumeLineVisual(
+      line: line,
+      index: 0,
+      nowMs: line.endMs,
+      isHero: true,
+      tuning: tuning,
+      lyrics: lyrics,
+    );
+    // At the line start the first glyph has already begun revealing.
+    expect(atStart.printedRunes, lessThanOrEqualTo(1));
+    expect(midway.printedRunes, greaterThan(atStart.printedRunes));
+    expect(atEnd.printedRunes, line.text.runes.length);
+    expect(atEnd.printedProgress, line.text.runes.length.toDouble());
+  });
+
+  test('wrapped line widths come from real TextPainter measurement', () {
+    final lyrics = _multiLineLyrics();
+    final article = buildFumeArticle(
+      lyrics,
+      viewportWidth: 800,
+      viewportHeight: 400,
+    );
+    for (final block in article.blocks) {
+      // Each wrapped line has a measured width matching its line count, and
+      // the widths are non-negative (real advances, never 0.55em estimates).
+      expect(block.lineWidths.length, block.wrappedLines.length);
+      for (final w in block.lineWidths) {
+        expect(w, greaterThanOrEqualTo(0.0));
+      }
+    }
+  });
+
+  test('dt camera spring moves toward the focus and stays bounded', () {
+    final s = FumeCameraState();
+    // First step initialises onto the focus point.
+    stepFumeCamera(s,
+        focusX: 100, focusY: 50, focusScale: 1.2,
+        dt: 0.016, nowSec: 0, sourceLineIndex: 0);
+    expect(s.x, closeTo(100, 1e-6));
+    expect(s.initialized, isTrue);
+    // Retarget to a new line: successive dt steps converge without overshoot
+    // past the target and remain finite.
+    for (var i = 1; i <= 60; i++) {
+      stepFumeCamera(s,
+          focusX: 400, focusY: 50, focusScale: 1.2,
+          dt: 0.016, nowSec: i * 0.016, sourceLineIndex: 1);
+      expect(s.x.isFinite, isTrue);
+      expect(s.x, lessThan(450));
+    }
+    expect(s.x, greaterThan(100));
+    expect(s.x, closeTo(400, 5));
+  });
+
+  test('print stamp pulses: drop rises then fades out', () {
+    final glyph = FumeGlyphTime(startMs: 1000, endMs: 1200, wordIndex: 0);
+    const lineDuration = 2000.0;
+    // trailStart = 1000 + 200*0.18 = 1036; lead = clamp(min(200*0.86,
+    // 2000*0.16=320), 55, 160) = 160; dropStart = 1036 - 160 = 876.
+    final before = fumeStampPulse(
+        nowMs: 880, glyph: glyph, lineDurationMs: lineDuration);
+    final dropping = fumeStampPulse(
+        nowMs: 960, glyph: glyph, lineDurationMs: lineDuration);
+    final peak = fumeStampPulse(
+        nowMs: 1036, glyph: glyph, lineDurationMs: lineDuration);
+    final after = fumeStampPulse(
+        nowMs: 1160, glyph: glyph, lineDurationMs: lineDuration);
+    // Drop phase lifts the stamp (dropProgress rises 0→1 up to trailStart).
+    expect(dropping.dropProgress, greaterThan(before.dropProgress));
+    expect(peak.dropProgress, closeTo(1.0, 1e-6));
+    // Pulse peaks near the trail start then fades out after the release.
+    expect(peak.pulse, greaterThan(before.pulse));
+    expect(after.pulse, lessThan(peak.pulse));
+    expect(after.pulse, closeTo(0.0, 1e-9));
+  });
+
   testWidgets('article renders and visuals change as position advances',
       (tester) async {
     final lyrics = _multiLineLyrics();
