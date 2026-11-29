@@ -329,8 +329,8 @@ void main() {
       // 11 tunables at identity, plus typographyMotion, mgDensity
       // and the lens-tear strength — all visible on the 动画 tab.
       expect(find.text('×1.00'), findsNWidgets(14));
-      // 通用背景组在「背景」tab，切过去再断言。
-      await tester.tap(find.widgetWithText(Tab, '背景'));
+      // 通用背景组在「背景」tab，切过去再断言（5 tab 已换成系统胶囊分段控件）。
+      await tester.tap(find.text('背景'));
       await tester.pumpAndSettle();
       for (final title in [
         '通用背景',
@@ -349,7 +349,17 @@ void main() {
         tester.element(find.byType(SonnetParamsDrawer)),
       );
       expect(container.read(sonnetTuningProvider).showGuide, isTrue);
-      await tester.tap(find.widgetWithText(SwitchListTile, '轨迹线'));
+      // 开关行已改成自绘 Row（label + Switch），不再用 SwitchListTile。
+      final guideSwitch = find.descendant(
+        of: find
+            .ancestor(
+              of: find.text('轨迹线'),
+              matching: find.byType(Row),
+            )
+            .first,
+        matching: find.byType(Switch),
+      );
+      await tester.tap(guideSwitch);
       await tester.pump();
       expect(container.read(sonnetTuningProvider).showGuide, isFalse);
     });
@@ -375,7 +385,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('舞台参数 · 商籁 · 动画'), findsOneWidget);
+      expect(find.text('商籁 · 动画'), findsOneWidget);
       expect(find.text('默认'), findsOneWidget);
     });
 

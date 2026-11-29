@@ -92,7 +92,7 @@ void main() {
       expect(find.text('Line two'), findsNothing);
     });
 
-    testWidgets('none 模式不显示任何副字幕轨', (tester) async {
+    testWidgets('none 模式显示当前行原文但不显示译文', (tester) async {
       await _pump(
         tester,
         _stage(
@@ -103,6 +103,9 @@ void main() {
           ),
         ),
       );
+      // 蓝本 none → current+next：显示当前行原文 + 下句预览，不显示翻译轨。
+      expect(find.text('第一行'), findsOneWidget);
+      expect(find.text('第二行'), findsOneWidget);
       expect(find.text('Line one'), findsNothing);
       expect(find.text('Line two'), findsNothing);
     });

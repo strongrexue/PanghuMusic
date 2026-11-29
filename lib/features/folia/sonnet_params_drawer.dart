@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
@@ -115,9 +116,9 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                 ),
               ),
             ),
-            // 透明 Material：SwitchListTile 的水波纹画在最近的
+            // 透明 Material：Switch 等 Material 控件的水波纹画在最近的
             // Material 祖先上，玻璃层本身是 DecoratedBox，没有它
-            //  ink 会被玻璃背景盖住（ListTile 会直接断言报错）。
+            //  ink 会被玻璃背景盖住。
             child: Material(
               color: Colors.transparent,
               child: Column(
@@ -125,7 +126,7 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                 children: [
                   _Header(
                     title:
-                        '舞台参数 · $styleLabel · '
+                        '$styleLabel · '
                         '${_foliaParamTabs[_tabController.index]}',
                     onReset: () async {
                       await ref
@@ -164,19 +165,19 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                       ref.read(settingsProvider.notifier).setFoliaStyleId(id),
                     ),
                   ),
-                  TabBar(
-                    controller: _tabController,
-                    labelColor: scheme.primary,
-                    indicatorColor: scheme.primary,
-                    indicatorWeight: 2,
-                    labelStyle: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                  // 5 个 tab 用系统胶囊分段控件（prism.SegmentedControl），
+                  // 选中态文字强调色、外壳跟随主题/玻璃；内容切换仍由
+                  // TabController + TabBarView 驱动，header 随 index 变化。
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: prism.SegmentedControl<int>(
+                      segments: [
+                        for (var i = 0; i < _foliaParamTabs.length; i++)
+                          (i, _foliaParamTabs[i]),
+                      ],
+                      value: _tabController.index,
+                      onChanged: (i) => _tabController.animateTo(i),
                     ),
-                    unselectedLabelStyle: const TextStyle(fontSize: 13),
-                    unselectedLabelColor: scheme.onSurfaceVariant,
-                    dividerColor: scheme.outlineVariant.withValues(alpha: 0.4),
-                    tabs: [for (final name in _foliaParamTabs) Tab(text: name)],
                   ),
                   Expanded(
                     child: TabBarView(
@@ -235,8 +236,8 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                             _Group(
                               title: '后处理',
                               children: [
-                                SwitchListTile(
-                                  title: const Text('整体后处理滤镜'),
+                                _SwitchRow(
+                                  label: '整体后处理滤镜',
                                   value: tuning.postProcessEnabled,
                                   onChanged: (value) => ref
                                       .read(sonnetTuningProvider.notifier)
@@ -245,8 +246,6 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                                           postProcessEnabled: value,
                                         ),
                                       ),
-                                  contentPadding: EdgeInsets.zero,
-                                  dense: true,
                                 ),
                                 // 总开关关掉时折叠其下 7 个后处理滑块
                                 // （与字体/字幕 tab 的 if 折叠风格一致）。
@@ -1170,9 +1169,12 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 对齐系统胶囊瓦片：圆角取 prism.AppCorner.full（1000 的胶囊半径），
+    // InkWell 水波纹同步裁成胶囊；选中态文字用强调色 primary。
+    final capsule = BorderRadius.circular(prism.AppCorner.full);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: capsule,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
@@ -1184,12 +1186,12 @@ class _Tile extends StatelessWidget {
                 ? scheme.secondary
                 : scheme.outlineVariant.withValues(alpha: 0.5),
           ),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: capsule,
         ),
         child: Text(
           label,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
+            color: selected ? scheme.primary : scheme.onSurface,
           ),
         ),
       ),
@@ -1216,12 +1218,13 @@ class _FontTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final capsule = BorderRadius.circular(prism.AppCorner.full);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: capsule,
       child: Container(
         width: 96,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: selected
               ? scheme.secondaryContainer
@@ -1231,7 +1234,7 @@ class _FontTile extends StatelessWidget {
                 ? scheme.secondary
                 : scheme.outlineVariant.withValues(alpha: 0.5),
           ),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: capsule,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1239,7 +1242,7 @@ class _FontTile extends StatelessWidget {
             Text(
               label,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
+                color: selected ? scheme.primary : scheme.onSurface,
               ),
             ),
             const SizedBox(height: 4),
@@ -1250,7 +1253,7 @@ class _FontTile extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 fontFamily: fontFamily,
                 fontSize: 11,
-                color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
+                color: selected ? scheme.primary : scheme.onSurface,
               ),
             ),
           ],
@@ -1424,12 +1427,23 @@ class _SwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SwitchListTile(
-      title: Text(label),
-      value: value,
-      onChanged: onChanged,
-      contentPadding: EdgeInsets.zero,
-      dense: true,
+    // 自绘行：label 用 Expanded 占满左侧并保持 textAlign.left，
+    // 与 _SliderRow 的 label 左边缘完全对齐；Switch 固定靠右。
+    // （SwitchListTile 的 title 受 ListTile 内部间距影响，视觉上会缩进。）
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              textAlign: TextAlign.left,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
     );
   }
 }
@@ -1456,15 +1470,11 @@ class _SegmentedRow<T> extends StatelessWidget {
         children: [
           Text(label, style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: 6),
-          SegmentedButton<T>(
-            segments: [
-              for (final (option, label) in options)
-                ButtonSegment<T>(value: option, label: Text(label)),
-            ],
-            selected: {value},
-            onSelectionChanged: (selected) {
-              if (selected.isNotEmpty) onChanged(selected.first);
-            },
+          // 系统胶囊分段控件：选中态文字强调色、外壳跟随主题/玻璃。
+          prism.SegmentedControl<T>(
+            segments: options,
+            value: value,
+            onChanged: onChanged,
           ),
         ],
       ),

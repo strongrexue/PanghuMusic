@@ -1787,15 +1787,18 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
   }
 
   /// 按当前行 + 配置模式构造字幕行。
-  /// mode=none 时不显示任何副字幕轨（蓝本 resolveLyricSubtitleTracks
-  /// 在 none 返回 []）；其余模式取 translation / roman / both；
+  /// mode 只控制副字幕轨内容：translation / romanization / both / none。
+  /// 蓝本 subtitleOverlayLayoutFromContentMode(none) = 'current+next'，
+  /// 故 none 时底部字幕层显示当前行原文 + 下一句预览（不显示翻译/罗马音轨）。
   /// 后续行取下一 (subtitleOverlayRows-1) 行的同类文本。
   List<_FoliaSubtitleRowSpec> _buildSubtitleRows(int nowMs) {
     final lyrics = widget.stage.lyrics;
     if (lyrics.lines.isEmpty) return const <_FoliaSubtitleRowSpec>[];
     final mode = widget.stage.subtitleSettings.subtitleContentMode;
-    // 蓝本 mode='none' 不渲染任何副字幕轨；底部字幕层整体留空。
-    if (mode == 'none') return const <_FoliaSubtitleRowSpec>[];
+    // 第一句尚未开始时（如 seek 到前奏）不显示字幕，跟大字节奏一致。
+    if (nowMs < lyrics.lines.first.startMs) {
+      return const <_FoliaSubtitleRowSpec>[];
+    }
     final idx = lyrics.activeIndex(Duration(milliseconds: nowMs));
     if (idx < 0 || idx >= lyrics.lines.length) {
       return const <_FoliaSubtitleRowSpec>[];
@@ -1816,7 +1819,8 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
           return roman.isNotEmpty ? roman : translation;
         case 'none':
         default:
-          return '';
+          // 蓝本 none → current+next：当前行（及下句预览）显示歌词原文。
+          return line.text.trim();
       }
     }
 
