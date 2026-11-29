@@ -54,6 +54,7 @@
 - 先看 `git log --oneline` / `--stat`
 - 先查提示词和历史，已定论的不重查
 - 交付物命名前缀一律 `PanghuMusic`（项目已更名，禁止再用 `MuyinMusic`）；按 commit 短 hash 标识，例：`PanghuMusic-folia-f4b7f79-arm64-v8a.apk`
+- 构建 APK 统一放固定目录 `build/android-artifact/`（build 产物目录 `build/app/outputs/flutter-apk/` 不是交付目录）；每次构建完直接把重命名后的包放到这里，不要临时放仓库根目录或其它位置
 
 
 ### 3.5 压缩触发（新增）
