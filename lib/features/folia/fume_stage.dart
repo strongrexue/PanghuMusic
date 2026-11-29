@@ -77,7 +77,10 @@ class FumeBlock {
     required this.text,
     required this.isHero,
     required this.fontPx,
-    required this.center,
+    required this.left,
+    required this.top,
+    required this.width,
+    required this.height,
     required this.lineHeight,
     required this.wrappedLines,
     required this.lineWidths,
@@ -89,7 +92,18 @@ class FumeBlock {
   final String text;
   final bool isHero;
   final double fontPx;
-  final Offset center;
+
+  /// Real article-space geometry of the block. [left]/[top] are the upper-left
+  /// edge, [width]/[height] its extent (height = wrappedLines * lineHeight, no
+  /// blockGap). [center] is derived for backward compatibility with readers
+  /// that still address blocks by their centre.
+  final double left;
+  final double top;
+  final double width;
+  final double height;
+
+  Offset get center => Offset(left + width / 2, top + height / 2);
+
   final double lineHeight;
   final List<String> wrappedLines;
 
@@ -750,9 +764,232 @@ TextStyle _textStyleFor(
   return (lines: lines, widths: widths);
 }
 
+/// One internal layout attempt: the ordered (shuffled) lines that get placed,
+/// the raw geometry of every block, and the resulting article height. No
+/// TextPainter work here — the measure passes call this 8x per column count.
+class _FumeLayoutAttempt {
+  _FumeLayoutAttempt({
+    required this.columns,
+    required this.gap,
+    required this.columnWidth,
+    required this.horizontalMargin,
+    required this.verticalMargin,
+    required this.paperWidth,
+    required this.ordered,
+    required this.placements,
+    required this.height,
+  });
+
+  final int columns;
+  final double gap;
+  final double columnWidth;
+  final double horizontalMargin;
+  final double verticalMargin;
+  final double paperWidth;
+
+  /// Non-empty lyric lines in seeded-shuffled placement order: (originalIndex, line).
+  final List<({int index, KaraokeLyricLine line})> ordered;
+
+  /// Raw geometry in placement order: (orderPos, variant, left, top, width, height, fontPx, lineHeight).
+  final List<({
+    int order,
+    bool isHero,
+    double left,
+    double top,
+    double width,
+    double height,
+    double fontPx,
+    double lineHeight,
+  })> placements;
+
+  final double height;
+}
+
+/// Font size for a single line. Mirrors fumeArticleLayout.ts chooseFontPx:
+/// the existing paperWidth-based formula is kept verbatim (so text size does
+/// not regress), then scaled by [densityScale] and clamped again.
+double _fumeFontPx(
+  KaraokeLyricLine line,
+  bool isHero,
+  double paperWidth,
+  double densityScale,
+  FumeTuning tuning,
+) {
+  final count = _graphemeCount(line.text);
+  final density = count + line.words.length * 1.4;
+  var fontPx = isHero
+      ? (paperWidth / math.max(math.sqrt(density) * 1.5, 4.5)).clamp(24.0, 54.0)
+      : (paperWidth / math.max(math.sqrt(density) * 2.25, 7)).clamp(14.0, 28.0);
+  if (isHero) fontPx *= tuning.safeHeroScale;
+  fontPx = (fontPx * densityScale).clamp(
+    isHero ? 24.0 : 14.0,
+    isHero ? 54.0 : 28.0,
+  );
+  return fontPx;
+}
+
+/// Lightweight measure-only attempt (no TextPainter): just fontPx + wrapped
+/// line count per block + column packing. Used by the binary search.
+_FumeLayoutAttempt _fumeMeasureAttempt(
+  KaraokeLyrics lyrics, {
+  required double viewportWidth,
+  required double viewportHeight,
+  required int columns,
+  required double gap,
+  required double densityScale,
+  required String seedKey,
+  required FumeTuning tuning,
+}) {
+  final paperWidth = math
+      .max(viewportWidth * 1.95, viewportWidth + 520)
+      .clamp(920.0, 2400.0)
+      .toDouble();
+  final horizontalMargin = math.max(viewportWidth * 0.86, 280.0);
+  final verticalMargin = math.max(viewportHeight * 0.82, 220.0);
+  final columnWidth = (paperWidth - gap * (columns - 1)) / columns;
+
+  final ordered = <({int index, KaraokeLyricLine line})>[];
+  for (var i = 0; i < lyrics.lines.length; i++) {
+    final line = lyrics.lines[i];
+    if (line.text.trim().isEmpty) continue;
+    ordered.add((index: i, line: line));
+  }
+  ordered.sort((a, b) => _fumeSeededString('$seedKey:${a.index}:${a.line.text}')
+      .compareTo(_fumeSeededString('$seedKey:${b.index}:${b.line.text}')));
+
+  final heights = List<double>.filled(columns, verticalMargin);
+  var bodyColumnTieCursor = 0;
+  var heroPlacementTieCursor = 0;
+  final placements = <({
+    int order,
+    bool isHero,
+    double left,
+    double top,
+    double width,
+    double height,
+    double fontPx,
+    double lineHeight,
+  })>[];
+  final total = ordered.length;
+
+  for (var order = 0; order < ordered.length; order++) {
+    final entry = ordered[order];
+    final line = entry.line;
+    final isHero = _isHeroLine(entry.index, total);
+    final heroSpanColumns = isHero ? math.min(columns, columns <= 1 ? 1 : 2) : 1;
+    final heroSpanWidth = heroSpanColumns > 1
+        ? columnWidth * heroSpanColumns + gap * (heroSpanColumns - 1)
+        : paperWidth;
+    final blockWidth = isHero
+        ? (heroSpanColumns == 1
+            ? paperWidth
+            : columns == 2
+                ? columnWidth * 1.5 + gap * 0.5
+                : heroSpanWidth)
+        : columnWidth;
+
+    final fontPx = _fumeFontPx(line, isHero, paperWidth, densityScale, tuning);
+    // Lightweight line-count estimate: ceil(graphemes / charsPerLine). The
+    // render pass replaces this with a real TextPainter measurement.
+    final charsPerLine = math.max(1.0, blockWidth / math.max(fontPx, 1.0));
+    final lineCount = math.max(
+      1,
+      (_graphemeCount(line.text) / charsPerLine).ceil(),
+    );
+    final lineHeight = isHero
+        ? (fontPx * 1.02).roundToDouble()
+        : (fontPx * 1.06).roundToDouble();
+    final blockGap = isHero
+        ? math.max((lineHeight * 0.2).round(), 6)
+        : math.max((lineHeight * 0.08).round(), 2);
+    final blockHeight = lineCount * lineHeight;
+
+    late final double left;
+    late final double top;
+
+    if (isHero) {
+      if (heroSpanColumns == 1) {
+        top = heights.reduce(math.max);
+        left = horizontalMargin;
+        heights[0] = top + blockHeight + blockGap;
+      } else {
+        var bestHeight = double.infinity;
+        var candidateStarts = <int>[];
+        for (var start = 0; start <= columns - heroSpanColumns; start++) {
+          var covered = 0.0;
+          for (var c = start; c < start + heroSpanColumns; c++) {
+            covered = math.max(covered, heights[c]);
+          }
+          if (covered < bestHeight) {
+            bestHeight = covered;
+            candidateStarts = [start];
+          } else if (covered == bestHeight) {
+            candidateStarts.add(start);
+          }
+        }
+        final targetStart = candidateStarts.isEmpty
+            ? 0
+            : candidateStarts[heroPlacementTieCursor % candidateStarts.length];
+        heroPlacementTieCursor++;
+        top = bestHeight;
+        left = horizontalMargin +
+            targetStart * (columnWidth + gap) +
+            math.max((heroSpanWidth - blockWidth) * 0.5, 0.0);
+        for (var c = targetStart; c < targetStart + heroSpanColumns; c++) {
+          heights[c] = top + blockHeight + blockGap;
+        }
+      }
+    } else {
+      var minHeight = heights[0];
+      var candidateColumns = <int>[0];
+      for (var c = 1; c < columns; c++) {
+        if (heights[c] < minHeight) {
+          minHeight = heights[c];
+          candidateColumns = [c];
+        } else if (heights[c] == minHeight) {
+          candidateColumns.add(c);
+        }
+      }
+      final targetColumn =
+          candidateColumns[bodyColumnTieCursor % candidateColumns.length];
+      bodyColumnTieCursor++;
+      left = horizontalMargin + targetColumn * (columnWidth + gap);
+      top = heights[targetColumn];
+      heights[targetColumn] = top + blockHeight + blockGap;
+    }
+
+    placements.add((
+      order: order,
+      isHero: isHero,
+      left: left,
+      top: top,
+      width: blockWidth,
+      height: blockHeight,
+      fontPx: fontPx,
+      lineHeight: lineHeight,
+    ));
+  }
+
+  final height = heights.isEmpty ? 0.0 : heights.reduce(math.max);
+  return _FumeLayoutAttempt(
+    columns: columns,
+    gap: gap,
+    columnWidth: columnWidth,
+    horizontalMargin: horizontalMargin,
+    verticalMargin: verticalMargin,
+    paperWidth: paperWidth,
+    ordered: ordered,
+    placements: placements,
+    height: height,
+  );
+}
+
 /// Builds the article layout (fumeArticleLayout.ts buildArticleLayout).
-/// paperWidth = clamp(max(vw*1.95, vw+520), 920, 2400); columns chosen by
-/// width; blocks land in the shortest column, heroes span two columns.
+/// Blocks are seeded-shuffled and scattered across the whole paper: heroes
+/// span 1-2 columns and sit in the calmest (lowest) starting column, bodies
+/// drop into the shortest column with tie rotation. Column count and density
+/// are chosen by an 8-step binary search that lands closest to the target
+/// article height. Paper width includes the horizontal margins on both sides.
 FumeArticle buildFumeArticle(
   KaraokeLyrics lyrics, {
   required double viewportWidth,
@@ -760,66 +997,116 @@ FumeArticle buildFumeArticle(
   FumeTuning tuning = FumeTuning.defaults,
   FoliaLyricsFontSettings font = FoliaLyricsFontSettings.defaults,
 }) {
-  final paperWidth =
-      math.max(viewportWidth * 1.95, viewportWidth + 520).clamp(920.0, 2400.0);
-  final maxColumns =
-      paperWidth >= 1120 ? 4 : paperWidth >= 760 ? 3 : paperWidth >= 500 ? 2 : 1;
-  final columns = math.max(1, math.min(maxColumns, math.max(1, lyrics.lines.length)));
-  final colWidth = paperWidth / columns * 0.92;
-  final lineGap = 18.0;
+  final innerWidth = math
+      .max(viewportWidth * 1.95, viewportWidth + 520)
+      .clamp(920.0, 2400.0)
+      .toDouble();
+  final safeViewportHeight = math.max(viewportHeight, 240.0);
+  final maxColumns = innerWidth >= 1120
+      ? 4
+      : innerWidth >= 760
+          ? 3
+          : innerWidth >= 500
+              ? 2
+              : 1;
+  final targetHeight = safeViewportHeight * 2.45;
+  final seedKey = 'fume-layout';
   final families = _familiesFor(font);
 
-  final heights = List<double>.filled(columns, 0.0);
-  final blocks = <FumeBlock>[];
-
-  for (var i = 0; i < lyrics.lines.length; i++) {
-    final line = lyrics.lines[i];
-    final count = _graphemeCount(line.text);
-    final isHero = _isHeroLine(i, lyrics.lines.length);
-    final density = count + line.words.length * 1.4;
-    var fontPx = isHero
-        ? (paperWidth / math.max(math.sqrt(density) * 1.5, 4.5)).clamp(24.0, 54.0)
-        : (paperWidth / math.max(math.sqrt(density) * 2.25, 7)).clamp(14.0, 28.0);
-    if (isHero) fontPx *= tuning.safeHeroScale;
-
-    final wrapped =
-        _wrapTextMeasured(line.text, fontPx, colWidth, font, families);
-    final lines = wrapped.lines;
-    final lineWidths = wrapped.widths;
-    final lineHeight = fontPx * 1.35;
-    final blockHeight = lines.length * lineHeight + lineGap;
-
-    // Shortest column (blueprint: body lands in the shortest column).
-    var col = 0;
-    for (var c = 1; c < columns; c++) {
-      if (heights[c] < heights[col]) col = c;
+  _FumeLayoutAttempt? best;
+  var bestScore = double.infinity;
+  for (var columns = maxColumns; columns >= 1; columns--) {
+    final gap = (innerWidth * (columns >= 4
+            ? 0.0065
+            : columns == 3
+                ? 0.0085
+                : 0.0115))
+        .round()
+        .clamp(6, 14)
+        .toDouble();
+    var low = 0.82;
+    var high = 1.42;
+    for (var iteration = 0; iteration < 8; iteration++) {
+      final densityScale = (low + high) / 2;
+      final attempt = _fumeMeasureAttempt(
+        lyrics,
+        viewportWidth: viewportWidth,
+        viewportHeight: viewportHeight,
+        columns: columns,
+        gap: gap,
+        densityScale: densityScale,
+        seedKey: '$seedKey:$columns:${innerWidth.round()}',
+        tuning: tuning,
+      );
+      final articleHeight = attempt.height + attempt.verticalMargin;
+      final coveragePenalty = (articleHeight - targetHeight).abs();
+      final overflowPenalty = articleHeight < targetHeight
+          ? 0.0
+          : (articleHeight - targetHeight) * 0.14;
+      final score = coveragePenalty + overflowPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        best = attempt;
+      }
+      if (articleHeight < targetHeight) {
+        low = densityScale;
+      } else {
+        high = densityScale;
+      }
     }
-    final cx = (col + 0.5) * (paperWidth / columns);
-    final cy = heights[col] + blockHeight / 2;
-    heights[col] += blockHeight;
+  }
 
+  final attempt = best ??
+      _fumeMeasureAttempt(
+        lyrics,
+        viewportWidth: viewportWidth,
+        viewportHeight: viewportHeight,
+        columns: 1,
+        gap: 6.0,
+        densityScale: 1.0,
+        seedKey: seedKey,
+        tuning: tuning,
+      );
+
+  final blocks = <FumeBlock>[];
+  for (final placement in attempt.placements) {
+    final order = placement.order;
+    if (order >= attempt.ordered.length) continue;
+    final entry = attempt.ordered[order];
+    final line = entry.line;
+    final fontPx = placement.fontPx;
+    final wrapped = _wrapTextMeasured(
+      line.text,
+      fontPx,
+      placement.width,
+      font,
+      families,
+    );
+    final lineHeight = placement.lineHeight;
+    final blockHeight = wrapped.lines.length * lineHeight;
     blocks.add(FumeBlock(
-      index: i,
+      index: entry.index,
       text: line.text,
-      isHero: isHero,
+      isHero: placement.isHero,
       fontPx: fontPx,
-      center: Offset(cx, cy),
+      left: placement.left,
+      top: placement.top,
+      width: placement.width,
+      height: blockHeight,
       lineHeight: lineHeight,
-      wrappedLines: lines,
-      lineWidths: lineWidths,
+      wrappedLines: wrapped.lines,
+      lineWidths: wrapped.widths,
       startMs: line.startMs,
       endMs: line.endMs,
     ));
   }
 
-  final paperHeight = math.max(
-    heights.isEmpty ? 0.0 : heights.reduce(math.max),
-    viewportHeight * 2.45,
-  );
+  final paperWidth = innerWidth + attempt.horizontalMargin * 2;
+  final paperHeight = math.max(attempt.height + attempt.verticalMargin, targetHeight);
   return FumeArticle(
     paperWidth: paperWidth,
     paperHeight: paperHeight,
-    columnCount: columns,
+    columnCount: attempt.columns,
     blocks: blocks,
   );
 }
@@ -974,10 +1261,10 @@ double _printedFrontierX(FumeBlock block, double frontier) {
 /// across wrapped lines instead of only sliding horizontally.
 double _focusYForFrontier(FumeBlock block, double frontier) {
   final lines = block.wrappedLines;
-  if (lines.isEmpty) return block.center.dy;
+  if (lines.isEmpty) return block.top;
   final lh = block.lineHeight;
   final count = lines.length;
-  double lineCenterY(int i) => block.center.dy + (i + 0.5 - count / 2) * lh;
+  double lineCenterY(int i) => block.top + (i + 0.5) * lh;
 
   // Cumulative visible-rune end offset of each render line.
   final ends = <double>[];
@@ -1021,19 +1308,29 @@ Offset fumeFocusPoint(
   if (article.blocks.isEmpty) {
     return Offset(article.paperWidth / 2, article.paperHeight / 2);
   }
-  var idx = activeIndex.clamp(0, article.blocks.length - 1);
-  var block = article.blocks[idx];
+  // Blocks are stored in seeded-shuffled placement order, so resolve the
+  // active playback index by the block's preserved original line index.
+  FumeBlock blockForIndex(int index) {
+    for (final b in article.blocks) {
+      if (b.index == index) return b;
+    }
+    return article.blocks.first;
+  }
+
+  var block = blockForIndex(activeIndex);
   // Before the first line starts, focus the article centre.
   if (lyrics.lines.isEmpty || nowMs < lyrics.lines.first.startMs) {
     return Offset(article.paperWidth / 2, article.paperHeight / 2);
   }
-  // If the active index has already passed, use the last printed block.
+  // If the active index has already passed, use the last printed block in
+  // original line order (not placement order).
   if (nowMs > block.endMs) {
     for (var i = article.blocks.length - 1; i >= 0; i--) {
-      if (nowMs >= article.blocks[i].startMs) {
-        idx = i;
-        block = article.blocks[i];
-        break;
+      final candidate = article.blocks[i];
+      if (candidate.index <= activeIndex && nowMs >= candidate.startMs) {
+        if (block.index < candidate.index || nowMs > block.endMs) {
+          block = candidate;
+        }
       }
     }
   }
@@ -1042,9 +1339,7 @@ Offset fumeFocusPoint(
   final frontier = mode == FumeCameraTrackingMode.stepped
       ? visual.printedRunes.toDouble()
       : visual.printedProgress;
-  final baseX = block.center.dx - article.paperWidth / article.columnCount * 0.46;
-  final lineX = _printedFrontierX(block, frontier);
-  final x = baseX + lineX;
+  final x = block.left + _printedFrontierX(block, frontier);
   final y = _focusYForFrontier(block, frontier);
   return Offset(x, y);
 }
@@ -1070,22 +1365,16 @@ FumeCameraSnapshot fumeOverviewCamera(
     );
   }
   // Blueprint frames the union of all block bounds (fumeCamera.ts:280-299),
-  // not the paper rectangle. Derive each block's box from its center, widest
-  // wrapped line and line count.
+  // not the paper rectangle. Use the blocks' real article-space geometry.
   var minX = double.infinity;
   var minY = double.infinity;
   var maxX = -double.infinity;
   var maxY = -double.infinity;
   for (final block in article.blocks) {
-    final widest = block.lineWidths.isEmpty
-        ? 0.0
-        : block.lineWidths.reduce(math.max);
-    final halfW = widest / 2;
-    final halfH = block.lineHeight * block.wrappedLines.length / 2;
-    minX = math.min(minX, block.center.dx - halfW);
-    maxX = math.max(maxX, block.center.dx + halfW);
-    minY = math.min(minY, block.center.dy - halfH);
-    maxY = math.max(maxY, block.center.dy + halfH);
+    minX = math.min(minX, block.left);
+    maxX = math.max(maxX, block.left + block.width);
+    minY = math.min(minY, block.top);
+    maxY = math.max(maxY, block.top + block.height);
   }
   final padX = _fumeClamp(viewportWidth * 0.2, 120, 280);
   final padY = _fumeClamp(viewportHeight * 0.2, 96, 220);
@@ -1198,7 +1487,13 @@ double fumeCameraScale(
   required double viewportHeight,
 }) {
   if (article.blocks.isEmpty) return 1.18;
-  final block = article.blocks[activeIndex.clamp(0, article.blocks.length - 1)];
+  FumeBlock block = article.blocks.first;
+  for (final b in article.blocks) {
+    if (b.index == activeIndex) {
+      block = b;
+      break;
+    }
+  }
   final target = _fumeClamp(
     math.min(viewportWidth, viewportHeight) * 0.115,
     64,
@@ -1868,12 +2163,9 @@ class FumePainter extends CustomPainter {
       final words = wordsByBlock[block.index] ?? const <SonnetWord>[];
       final glyphs = glyphsByBlock[block.index] ?? const <FumeGlyphTime>[];
 
-      final topLeft = Offset(
-        block.center.dx - article.paperWidth / article.columnCount * 0.46,
-        block.center.dy - block.lineHeight * block.wrappedLines.length / 2,
-      );
-      final blockWidth = article.paperWidth / article.columnCount * 0.92;
-      final blockBottom = topLeft.dy + block.lineHeight * block.wrappedLines.length;
+      final topLeft = Offset(block.left, block.top);
+      final blockWidth = block.width;
+      final blockBottom = block.top + block.height;
       // View culling: skip blocks wholly outside the visible paper rect.
       if (topLeft.dx > viewRight ||
           topLeft.dx + blockWidth < viewLeft ||
@@ -1897,7 +2189,7 @@ class FumePainter extends CustomPainter {
       for (var lineNo = 0;
           lineNo < block.wrappedLines.length && lineNo < linePaints.length;
           lineNo++) {
-        final y = topLeft.dy + lineNo * block.lineHeight;
+        final y = block.top + lineNo * block.lineHeight;
         final linePaint = linePaints[lineNo];
 
         // Per-glyph print stamp: each visible glyph is positioned from the

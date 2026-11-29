@@ -86,8 +86,9 @@ void main() {
       viewportHeight: 400,
     );
     expect(article.blocks.length, lyrics.lines.length);
+    // paperWidth now includes the horizontal margins on both sides.
     expect(article.paperWidth, greaterThanOrEqualTo(920.0));
-    expect(article.paperWidth, lessThanOrEqualTo(2400.0));
+    expect(article.paperWidth, lessThanOrEqualTo(3200.0));
     expect(article.columnCount, greaterThanOrEqualTo(1));
     expect(article.paperHeight, greaterThanOrEqualTo(400 * 2.45));
     // Every block keeps its line text and has a centre inside the paper.
@@ -193,7 +194,8 @@ void main() {
       viewportWidth: 800,
       viewportHeight: 400,
     );
-    final block = article.blocks[0];
+    // Blocks are stored in seeded-shuffled order; resolve by line index.
+    final block = article.blocks.firstWhere((b) => b.index == 0);
     final early = FumeLineVisual(
       phase: FumeLinePhase.active,
       opacity: 0.985,
@@ -786,6 +788,113 @@ void main() {
       );
       expect(s.x, greaterThan(0));
       expect(s.y, greaterThan(0));
+    });
+  });
+
+  group('fume article 打散布局（蓝本对齐）', () {
+    // A full-length lyric gives the binary search enough content to choose
+    // multiple columns; a 6-line snippet legitimately collapses to 1 column.
+    KaraokeLyrics longLyrics() => KaraokeLyrics([
+          for (var i = 0; i < 24; i++)
+            _line(
+              i * 2000,
+              (i + 1) * 2000,
+              '第${i + 1}句${'浮名随风' * 6}',
+              _words('第${i + 1}句${'浮名随风' * 6}', i * 2000, 60),
+            ),
+        ]);
+
+    FumeArticle layout() => buildFumeArticle(
+          longLyrics(),
+          viewportWidth: 800,
+          viewportHeight: 400,
+        );
+
+    test('块 center.dx 的不同取值数 ≥ 4（打破左中右三列）', () {
+      final article = layout();
+      final distinctX = article.blocks
+          .map((b) => b.center.dx.toStringAsFixed(2))
+          .toSet()
+          .length;
+      expect(distinctX, greaterThanOrEqualTo(4),
+          reason: '块应散布到整张纸的多个 x 位置，而非三列固定值');
+    });
+
+    test('存在 hero 块宽度大于 body 块宽度（hero 跨列）', () {
+      final article = layout();
+      final heroWidths = article.blocks.where((b) => b.isHero).map((b) => b.width);
+      final bodyWidths = article.blocks.where((b) => !b.isHero).map((b) => b.width);
+      expect(heroWidths, isNotEmpty);
+      expect(bodyWidths, isNotEmpty);
+      expect(heroWidths.reduce(math.max), greaterThan(bodyWidths.reduce(math.min)));
+    });
+
+    test('块的 top 差异 > 400（纵向散布，而非单行走廊）', () {
+      final article = layout();
+      final tops = article.blocks.map((b) => b.top).toList();
+      final spread = tops.reduce(math.max) - tops.reduce(math.min);
+      expect(spread, greaterThan(400.0),
+          reason: '块应纵向散布在整张纸，而非同一水平带');
+    });
+
+    test('放置顺序被 seeded 打乱：按行序相邻块 x 不再固定递增', () {
+      final article = layout();
+      final byIndex = [...article.blocks]..sort((a, b) => a.index.compareTo(b.index));
+      // 若仍是三列瀑布流，相邻 index 的 x 会以 3 为周期机械重复；打乱后应打破。
+      final adjacentX = <double>[];
+      for (var i = 1; i < byIndex.length; i++) {
+        adjacentX.add((byIndex[i].center.dx - byIndex[i - 1].center.dx).abs());
+      }
+      final distinctDelta = adjacentX.map((d) => d.toStringAsFixed(2)).toSet().length;
+      expect(distinctDelta, greaterThanOrEqualTo(3),
+          reason: '相邻行 x 间距应多样，说明放置顺序已打乱');
+    });
+
+    test('所有块几何合法且落在文章范围内', () {
+      final article = layout();
+      for (final block in article.blocks) {
+        expect(block.left, greaterThanOrEqualTo(0.0));
+        expect(block.top, greaterThanOrEqualTo(0.0));
+        expect(block.width, greaterThan(0.0));
+        expect(block.height, greaterThan(0.0));
+        expect(block.center.dx, lessThanOrEqualTo(article.paperWidth + 1));
+        expect(block.center.dy, lessThanOrEqualTo(article.paperHeight + 1));
+        expect(block.center.dx, closeTo(block.left + block.width / 2, 1e-9));
+        expect(block.center.dy, closeTo(block.top + block.height / 2, 1e-9));
+        expect(block.height, closeTo(block.lineHeight * block.wrappedLines.length, 1e-9));
+      }
+    });
+
+    test('overviewCamera 仍框住所有打散后的块', () {
+      final article = layout();
+      final cam = fumeOverviewCamera(
+        article,
+        viewportWidth: 800,
+        viewportHeight: 400,
+      );
+      var minX = double.infinity, maxX = -double.infinity;
+      var minY = double.infinity, maxY = -double.infinity;
+      for (final b in article.blocks) {
+        minX = math.min(minX, b.left);
+        maxX = math.max(maxX, b.left + b.width);
+        minY = math.min(minY, b.top);
+        maxY = math.max(maxY, b.top + b.height);
+      }
+      // Camera centre is the midpoint of the block union.
+      expect(cam.x, closeTo((minX + maxX) / 2, 1e-6));
+      expect(cam.y, closeTo((minY + maxY) / 2, 1e-6));
+      expect(cam.scale, inInclusiveRange(0.22, 0.72));
+    });
+
+    test('布局确定性：同一歌词两次构建得到相同块位置', () {
+      final a = layout();
+      final b = layout();
+      expect(a.blocks.length, b.blocks.length);
+      for (var i = 0; i < a.blocks.length; i++) {
+        expect(a.blocks[i].index, b.blocks[i].index);
+        expect(a.blocks[i].left, closeTo(b.blocks[i].left, 1e-9));
+        expect(a.blocks[i].top, closeTo(b.blocks[i].top, 1e-9));
+      }
     });
   });
 }
