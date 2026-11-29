@@ -640,6 +640,154 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('fume 2D flight (overview + continuous float)', () {
+    test('idle float is Y-dominant and never zero while a line is printing', () {
+      // Blueprint fumeCameraStep.ts:211-233 applies the float unconditionally:
+      // Y travels ~±22px, X only ~±6px. Sample a full 7s cycle and compare.
+      var maxAbsX = 0.0;
+      var maxAbsY = 0.0;
+      for (var t = 0.0; t <= 7.0; t += 0.05) {
+        final f = fumeIdleFloat(nowSec: t, targetScale: 1.0);
+        maxAbsX = math.max(maxAbsX, f.dx.abs());
+        maxAbsY = math.max(maxAbsY, f.dy.abs());
+      }
+      expect(maxAbsY, greaterThan(maxAbsX * 2.5),
+          reason: 'Y drift must dominate X to read as up/down motion');
+      expect(maxAbsY, greaterThan(15));
+      expect(maxAbsX, lessThan(10));
+
+      // No weight gate: the float is applied every frame even while printing.
+      final printing = fumeIdleFloat(nowSec: 2.0, targetScale: 1.0, weight: 1);
+      expect(printing.dx, isNot(0));
+      expect(printing.dy, isNot(0));
+    });
+
+    test('overview attenuation shrinks the float to 0.36x', () {
+      const t = 2.0;
+      final normal = fumeIdleFloat(nowSec: t, targetScale: 1.0);
+      final overview = fumeIdleFloat(
+          nowSec: t, targetScale: 1.0, attenuation: 0.36);
+      expect(overview.dx, closeTo(normal.dx * 0.36, 1e-9));
+      expect(overview.dy, closeTo(normal.dy * 0.36, 1e-9));
+    });
+
+    test('fumeOverviewStartMs fires at the last line midpoint', () {
+      final lyrics = _multiLineLyrics();
+      // Last line is 11000..13000 -> midpoint 12000.
+      expect(fumeOverviewStartMs(lyrics), 12000);
+      expect(fumeOverviewStartMs(KaraokeLyrics([])), 0x3fffffff);
+    });
+
+    test('fumeOverviewCamera frames all blocks and fits inside the viewport', () {
+      final article = buildFumeArticle(
+        _multiLineLyrics(),
+        viewportWidth: 800,
+        viewportHeight: 400,
+        tuning: const FumeTuning(),
+      );
+      final cam = fumeOverviewCamera(
+        article,
+        viewportWidth: 800,
+        viewportHeight: 400,
+      );
+      expect(cam.scale, greaterThanOrEqualTo(0.22));
+      expect(cam.scale, lessThanOrEqualTo(0.72));
+      expect(cam.x, greaterThan(0));
+      expect(cam.y, greaterThan(0));
+      expect(cam.x, lessThanOrEqualTo(article.paperWidth));
+      expect(cam.y, lessThanOrEqualTo(article.paperHeight));
+    });
+
+    test('flight bridge is suppressed for short moves and arcs for long ones', () {
+      final overview = FumeCameraSnapshot(x: 500, y: 500, scale: 0.4);
+      // Short hop: no bridge.
+      expect(
+        fumeOverviewFlightBridge(
+          fromX: 0,
+          fromY: 0,
+          fromScale: 1,
+          targetX: 100,
+          targetY: 0,
+          targetScale: 1,
+          overview: overview,
+          viewportWidth: 800,
+          viewportHeight: 400,
+        ),
+        isNull,
+      );
+      // Many-screen jump: bridge with an overview waypoint pulled toward the
+      // overview center and a duration in [0.3, 0.68].
+      final flight = fumeOverviewFlightBridge(
+        fromX: 0,
+        fromY: 0,
+        fromScale: 1.2,
+        targetX: 3000,
+        targetY: 2000,
+        targetScale: 1.2,
+        overview: overview,
+        viewportWidth: 800,
+        viewportHeight: 400,
+      );
+      expect(flight, isNotNull);
+      // Waypoint is pulled from the segment midpoint (1500) toward the
+      // overview center (500) by centerBias in [0.18, 0.42] -> [1080, 1320].
+      expect(flight!.waypointX, lessThan(1500));
+      expect(flight.waypointX, greaterThan(500));
+      expect(flight.waypointY, lessThan(2000));
+      expect(flight.duration, inInclusiveRange(0.3, 0.68));
+      expect(flight.waypointPhase, inInclusiveRange(0.26, 0.44));
+    });
+
+    test('quadratic Bezier passes through endpoints at t=0 and t=1', () {
+      expect(fumeQuadraticBezier(10, 50, 90, 0), closeTo(10, 1e-9));
+      expect(fumeQuadraticBezier(10, 50, 90, 1), closeTo(90, 1e-9));
+      expect(fumeQuadraticBezier(10, 50, 90, 0.5), closeTo(50, 1e-9));
+    });
+
+    test('stepFumeCamera flies along the overview bridge arc', () {
+      final s = FumeCameraState()
+        ..x = 0
+        ..y = 0
+        ..scale = 1.2
+        ..initialized = true
+        ..retargetSource = 0
+        ..retargetStartedAt = 0
+        ..retargetDuration = 0.5;
+      // Trigger a retarget to a far target with an overview target supplied.
+      stepFumeCamera(
+        s,
+        focusX: 3000,
+        focusY: 2000,
+        focusScale: 0.4,
+        dt: 0.016,
+        nowSec: 0.01,
+        sourceLineIndex: 1,
+        overviewTarget: FumeCameraSnapshot(x: 500, y: 500, scale: 0.4),
+        viewportWidth: 800,
+        viewportHeight: 400,
+        showOverview: true,
+      );
+      expect(s.bridgeMode, 2, reason: 'far line -> overview must take the arc');
+      // At phase 0 the Bezier sits exactly on the start point; advance the
+      // clock partway into the retarget so the camera moves along the arc.
+      stepFumeCamera(
+        s,
+        focusX: 3000,
+        focusY: 2000,
+        focusScale: 0.4,
+        dt: 0.016,
+        nowSec: 0.26,
+        sourceLineIndex: 1,
+        overviewTarget: FumeCameraSnapshot(x: 500, y: 500, scale: 0.4),
+        viewportWidth: 800,
+        viewportHeight: 400,
+        showOverview: true,
+      );
+      expect(s.x, greaterThan(0));
+      expect(s.y, greaterThan(0));
+    });
+  });
 }
 
 double _mix(double a, double b, double t) => a + (b - a) * t;

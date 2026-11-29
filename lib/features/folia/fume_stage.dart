@@ -199,10 +199,22 @@ class FumeCameraState {
   double retargetDuration = 0.18;
   bool initialized = false;
 
-  /// 0..1 blend of the idle-float drift. Ramps in when there is no active
-  /// lyric and eases back to 0 when a line starts printing, so the breathing
-  /// offset never snaps on/off (fumeCameraStep.ts:211-233 idle float gate).
-  double floatWeight = 0;
+  /// 0..1 blend of the idle-float drift. Kept at 1 so the wall-clock breathing
+  /// runs on EVERY frame (blueprint fumeCameraStep.ts:211-233), including while
+  /// a line is printing — this Y-dominant drift is the "up/down" motion.
+  double floatWeight = 1;
+
+  // --- overview flight bridge (fumeCameraStep.ts retarget.bridge*) ---------
+  /// 0 = none, 1 = direct (easeInOutCubic mix), 2 = overview (quadratic Bezier
+  /// arc through an overview waypoint).
+  int bridgeMode = 0;
+  double bridgeFromX = 0;
+  double bridgeFromY = 0;
+  double bridgeFromScale = 1;
+  double bridgeWaypointX = 0;
+  double bridgeWaypointY = 0;
+  double bridgeWaypointScale = 1;
+  double bridgeWaypointPhase = 0.36;
 }
 
 // ---------------------------------------------------------------------------
@@ -1037,6 +1049,146 @@ Offset fumeFocusPoint(
   return Offset(x, y);
 }
 
+/// Blueprint resolveArticleOverviewCamera (fumeCamera.ts:263-306): frame the
+/// whole article into view with viewport-proportional padding. The camera
+/// retargets here near the end of the song — this large 2D move is the main
+/// source of the "up/down + left/right" motion an x-only lyric follow lacks.
+FumeCameraSnapshot fumeOverviewCamera(
+  FumeArticle article, {
+  required double viewportWidth,
+  required double viewportHeight,
+}) {
+  if (article.blocks.isEmpty) {
+    final fit = math.min(
+      viewportWidth / math.max(article.paperWidth, 1),
+      viewportHeight / math.max(article.paperHeight, 1),
+    );
+    return FumeCameraSnapshot(
+      x: article.paperWidth / 2,
+      y: article.paperHeight / 2,
+      scale: _fumeClamp(fit * 0.92, 0.22, 0.72),
+    );
+  }
+  // Blueprint frames the union of all block bounds (fumeCamera.ts:280-299),
+  // not the paper rectangle. Derive each block's box from its center, widest
+  // wrapped line and line count.
+  var minX = double.infinity;
+  var minY = double.infinity;
+  var maxX = -double.infinity;
+  var maxY = -double.infinity;
+  for (final block in article.blocks) {
+    final widest = block.lineWidths.isEmpty
+        ? 0.0
+        : block.lineWidths.reduce(math.max);
+    final halfW = widest / 2;
+    final halfH = block.lineHeight * block.wrappedLines.length / 2;
+    minX = math.min(minX, block.center.dx - halfW);
+    maxX = math.max(maxX, block.center.dx + halfW);
+    minY = math.min(minY, block.center.dy - halfH);
+    maxY = math.max(maxY, block.center.dy + halfH);
+  }
+  final padX = _fumeClamp(viewportWidth * 0.2, 120, 280);
+  final padY = _fumeClamp(viewportHeight * 0.2, 96, 220);
+  final framedW = math.max(maxX - minX + padX * 2, 1);
+  final framedH = math.max(maxY - minY + padY * 2, 1);
+  final fit = math.min(viewportWidth / framedW, viewportHeight / framedH);
+  return FumeCameraSnapshot(
+    x: (minX + maxX) / 2,
+    y: (minY + maxY) / 2,
+    scale: _fumeClamp(fit, 0.22, 0.72),
+  );
+}
+
+/// Time (ms) at which the blueprint flies out to the overview shot: the last
+/// renderable line's start + half its render duration
+/// (VisualizerFume.tsx:236-244). With no renderable line the shot never fires.
+int fumeOverviewStartMs(KaraokeLyrics lyrics) {
+  for (var i = lyrics.lines.length - 1; i >= 0; i--) {
+    final line = lyrics.lines[i];
+    if (line.text.trim().isNotEmpty) {
+      final dur = math.max(line.endMs - line.startMs, 0);
+      return line.startMs + (dur * 0.5).round();
+    }
+  }
+  return 0x3fffffff;
+}
+
+/// Quadratic Bezier interpolation (blueprint quadraticBezier helper used by
+/// the overview flight bridge, fumeCameraStep.ts:287-304).
+double fumeQuadraticBezier(double a, double b, double c, double t) {
+  final u = 1 - t;
+  return u * u * a + 2 * u * t * b + t * t * c;
+}
+
+/// Blueprint resolveOverviewFlightBridge (fumeCamera.ts:188-261). Returns a
+/// waypoint + duration for the arcing camera fly-out when the distance from
+/// the current camera to the overview target spans several screens; returns
+/// null when the move is too short to bridge. `FUME_CAMERA_TELEPORT_TRIGGER_SCREENS=2.75`.
+({double waypointX, double waypointY, double waypointScale, double waypointPhase, double duration})?
+    fumeOverviewFlightBridge({
+  required double fromX,
+  required double fromY,
+  required double fromScale,
+  required double targetX,
+  required double targetY,
+  required double targetScale,
+  required FumeCameraSnapshot overview,
+  required double viewportWidth,
+  required double viewportHeight,
+}) {
+  const teleportTriggerScreens = 2.75;
+  final safeScale = math.max(fromScale, math.max(targetScale, math.max(overview.scale, 0.001)));
+  final minSide = math.max(math.min(viewportWidth, viewportHeight), 1);
+  final deltaX = fromX - targetX;
+  final deltaY = fromY - targetY;
+  final worldDistance = math.sqrt(deltaX * deltaX + deltaY * deltaY);
+  final screenDistance = worldDistance * safeScale;
+  if (worldDistance <= 0 ||
+      screenDistance < minSide * teleportTriggerScreens) {
+    return null;
+  }
+  final loftStrength = _fumeClamp(
+    (screenDistance / minSide - teleportTriggerScreens) / 3.4,
+    0,
+    1,
+  );
+  final midpointX = _fumeLerp(fromX, targetX, 0.5);
+  final midpointY = _fumeLerp(fromY, targetY, 0.5);
+  final centerBias = _fumeLerp(0.18, 0.42, loftStrength);
+  final waypointX = _fumeLerp(midpointX, overview.x, centerBias);
+  final waypointY = _fumeLerp(midpointY, overview.y, centerBias);
+  final endpointScale = math.max(fromScale, math.max(targetScale, 0.001));
+  final loftedScale = endpointScale * _fumeLerp(0.62, 0.4, loftStrength);
+  final overviewLimitedScale = overview.scale * _fumeLerp(1.85, 1.55, loftStrength);
+  final waypointScale = _fumeClamp(
+    math.max(loftedScale, overviewLimitedScale),
+    0.22,
+    math.max(endpointScale * 0.92, 0.22),
+  );
+  final distFromStart = math.sqrt(
+          math.pow(waypointX - fromX, 2) + math.pow(waypointY - fromY, 2)) *
+      math.max(fromScale, math.max(waypointScale, 0.001));
+  final distToTarget = math.sqrt(
+          math.pow(targetX - waypointX, 2) + math.pow(targetY - waypointY, 2)) *
+      math.max(targetScale, math.max(waypointScale, 0.001));
+  final totalLeg = distFromStart + distToTarget;
+  final waypointPhase = totalLeg <= 0
+      ? 0.36
+      : _fumeClamp(distFromStart / totalLeg, 0.26, 0.44);
+  final duration = _fumeClamp(
+    0.26 + (screenDistance / (minSide * 5.5)) * 0.28,
+    0.3,
+    0.68,
+  );
+  return (
+    waypointX: waypointX,
+    waypointY: waypointY,
+    waypointScale: waypointScale,
+    waypointPhase: waypointPhase,
+    duration: duration,
+  );
+}
+
 /// Camera scale for a block: clamp(targetLineHeight / block.lineHeight,
 /// 0.88, 2.2), targetLineHeight = clamp(min(vw,vh)*0.115, 64, 124).
 double fumeCameraScale(
@@ -1056,7 +1208,9 @@ double fumeCameraScale(
 }
 
 /// One dt step of the second-order camera spring with retarget + entry-focus
-/// bias (fumeCameraStep.ts stepFumeCamera, else/bridge-free branch).
+/// bias. When [overviewTarget] is supplied and the move is large enough, the
+/// camera flies through an overview waypoint on a quadratic Bezier arc
+/// (fumeCameraStep.ts stepFumeCamera, both the bridge and spring branches).
 void stepFumeCamera(
   FumeCameraState s, {
   required double focusX,
@@ -1070,6 +1224,10 @@ void stepFumeCamera(
   // Blueprint divides retarget duration by cameraSpeed (fumeCameraStep.ts:161,
   // :120, :177). 1.0 keeps the port's original fixed 0.18 duration.
   double cameraSpeed = 1,
+  FumeCameraSnapshot? overviewTarget,
+  double viewportWidth = 0,
+  double viewportHeight = 0,
+  bool showOverview = false,
 }) {
   if (!s.initialized) {
     s.x = focusX;
@@ -1084,18 +1242,29 @@ void stepFumeCamera(
   final step = dt.clamp(0.0, 0.05);
   if (step <= 0) return;
 
+  bool didRetarget = false;
   if (sourceLineIndex != s.retargetSource) {
     s.retargetSource = sourceLineIndex;
     s.retargetStartedAt = nowSec;
     // speed>1 -> shorter retarget -> camera catches the line faster.
     // 蓝本每次换句都从固定基准重新除（fumeCameraStep.ts:161），不能在
     // 上次结果上累积再除——否则 speed≠1 时连续换句会反复衰减撞下限。
-    const baseRetargetDuration = 0.18;
+    final baseDuration = showOverview
+        ? _fumeClamp(
+            math.min(viewportWidth, viewportHeight) / 1500, 0.38, 0.58)
+        : 0.18;
     s.retargetDuration = _fumeClamp(
-      baseRetargetDuration / (cameraSpeed == 0 ? 1 : cameraSpeed),
-      0.03,
-      0.3,
+      baseDuration / (cameraSpeed == 0 ? 1 : cameraSpeed),
+      showOverview ? 0.12 : 0.03,
+      showOverview ? 1.2 : 0.3,
     );
+    // Snapshot the camera position the retarget started from (blueprint
+    // retarget.fromX/Y/Scale, used by the flight bridge).
+    s.bridgeFromX = s.x;
+    s.bridgeFromY = s.y;
+    s.bridgeFromScale = s.scale;
+    s.bridgeMode = 0;
+    didRetarget = true;
   }
   final d = s.retargetDuration <= 0 ? 0.09 : s.retargetDuration;
   final phase = _fumeClamp((nowSec - s.retargetStartedAt) / d, 0, 1);
@@ -1103,11 +1272,89 @@ void stepFumeCamera(
   final bias = math.pow(boost, 0.58).toDouble();
 
   // Entry-focus bias blends the target toward the current position at the
-  // start of a re-target so the camera eases into a new line.
-  s.focusX = focusX + (s.x - focusX) * bias * 0.35;
-  s.focusY = focusY + (s.y - focusY) * bias * 0.35;
-  s.focusScale = focusScale + (s.scale - focusScale) * bias * 0.2;
+  // start of a re-target so the camera eases into a new line. Not applied to
+  // the overview shot (blueprint has no entryFocusPoint there).
+  if (!showOverview) {
+    s.focusX = focusX + (s.x - focusX) * bias * 0.35;
+    s.focusY = focusY + (s.y - focusY) * bias * 0.35;
+    s.focusScale = focusScale + (s.scale - focusScale) * bias * 0.2;
+  } else {
+    s.focusX = focusX;
+    s.focusY = focusY;
+    s.focusScale = focusScale;
+  }
 
+  // Did a retarget this frame: decide whether a bridge arc is warranted.
+  if (didRetarget) {
+    final bridgeScale = math.max(s.scale, math.max(focusScale, 0.001));
+    final screenDeltaX = (focusX - s.bridgeFromX).abs() * bridgeScale;
+    final screenDeltaY = (focusY - s.bridgeFromY).abs() * bridgeScale;
+    final screenDist = math.sqrt(screenDeltaX * screenDeltaX +
+        screenDeltaY * screenDeltaY);
+    final minSide = math.max(math.min(viewportWidth, viewportHeight), 1);
+    s.bridgeMode = screenDist >= minSide * 0.42 ? 1 : 0;
+    s.bridgeWaypointX = focusX;
+    s.bridgeWaypointY = focusY;
+    s.bridgeWaypointScale = focusScale;
+    s.bridgeWaypointPhase = 0.5;
+    // Blueprint resolves the overview flight arc only for line->overview
+    // retargets (sourceLineIndex >= 0), never for overview->line.
+    if (sourceLineIndex >= 0 && overviewTarget != null) {
+      final flight = fumeOverviewFlightBridge(
+        fromX: s.bridgeFromX,
+        fromY: s.bridgeFromY,
+        fromScale: s.bridgeFromScale,
+        targetX: focusX,
+        targetY: focusY,
+        targetScale: focusScale,
+        overview: overviewTarget,
+        viewportWidth: viewportWidth,
+        viewportHeight: viewportHeight,
+      );
+      if (flight != null) {
+        s.bridgeMode = 2;
+        s.bridgeWaypointX = flight.waypointX;
+        s.bridgeWaypointY = flight.waypointY;
+        s.bridgeWaypointScale = flight.waypointScale;
+        s.bridgeWaypointPhase = flight.waypointPhase;
+        s.retargetDuration = math.max(
+          s.retargetDuration,
+          _fumeClamp(
+            flight.duration / (cameraSpeed == 0 ? 1 : cameraSpeed),
+            0.16,
+            0.9,
+          ),
+        );
+      }
+    }
+  }
+
+  // Bridge branch: move along the arc (blueprint fumeCameraStep.ts:278-327).
+  if (s.bridgeMode != 0 && phase < 1) {
+    final isOverview = s.bridgeMode == 2;
+    final bridgePhase = isOverview ? _easeOutCubic(phase) : _easeInOutCubic(phase);
+    final bx = fumeQuadraticBezier(
+        s.bridgeFromX, s.bridgeWaypointX, focusX, bridgePhase);
+    final by = fumeQuadraticBezier(
+        s.bridgeFromY, s.bridgeWaypointY, focusY, bridgePhase);
+    final bs = fumeQuadraticBezier(
+        s.bridgeFromScale, s.bridgeWaypointScale, focusScale, bridgePhase);
+    final catchUp = 1 - math.exp(-step *
+        (isOverview ? _fumeLerp(12.5, 22, 1 - phase) : _fumeLerp(10.5, 17.5, 1 - phase)));
+    s.focusX = bx;
+    s.focusY = by;
+    s.focusScale = bs;
+    s.x += (bx - s.x) * catchUp;
+    s.y += (by - s.y) * catchUp;
+    s.scale += (bs - s.scale) * catchUp;
+    s.scale = _fumeClamp(s.scale, minScale, maxScale);
+    s.velocityX *= 0.72;
+    s.velocityY *= 0.72;
+    s.velocityScale *= 0.68;
+    return;
+  }
+
+  // Spring branch (blueprint fumeCameraStep.ts:328-372).
   final scaleCatch = 1 - math.exp(-step * _fumeLerp(5.4, 12.8, boost));
   s.focusScale += (focusScale - s.focusScale) * scaleCatch;
 
@@ -1132,17 +1379,19 @@ void stepFumeCamera(
   s.scale = _fumeClamp(s.scale + s.velocityScale * step, minScale, maxScale);
 }
 
-/// Wall-clock breathing drift applied to the camera focus when there is no
-/// active lyric (blueprint fumeCameraStep.ts:211-233, `normal` intensity:
-/// distance 18 / duration 7s / scaleAmplitude 0.011). Pure and public so the
-/// drift is unit-testable without a widget tree.
+/// Wall-clock breathing drift applied to the camera focus on EVERY frame
+/// (blueprint fumeCameraStep.ts:211-233 applies idle float unconditionally;
+/// `normal` intensity: distance 18 / duration 7s / scaleAmplitude 0.011).
+/// The blueprint's Y drift is ~3.6x the X drift (±22px vs ±6px), which is the
+/// dominant source of the "up/down" motion an x-only lyric follow lacks.
+/// Pure and public so the drift is unit-testable without a widget tree.
 ///
 /// [nowSec] is the song clock in seconds: it advances only while playing and
 /// jumps on seek, so a paused clock freezes the drift and a seek follows it.
 /// The returned [dx]/[dy] are the world-space amounts to SUBTRACT from the
 /// focus; [scaleMul] multiplies the target scale. All three are already
-/// blended by [weight] (0..1) so ramping the weight eases the float in/out
-/// without a snap.
+/// blended by [weight] (0..1) and scaled by [attenuation] (blueprint
+/// overviewAttenuation = 0.36 during the overview shot, 1 otherwise).
 ({double dx, double dy, double scaleMul}) fumeIdleFloat({
   required double nowSec,
   required double targetScale,
@@ -1150,11 +1399,11 @@ void stepFumeCamera(
   double distance = 18,
   double duration = 7,
   double scaleAmplitude = 0.011,
+  double attenuation = 1,
 }) {
   if (weight <= 0) return (dx: 0, dy: 0, scaleMul: 1);
   final phase = (nowSec / duration) * 2 * math.pi;
-  const attenuation = 1.0; // no overview mode in this port
-  final screenX = math.sin(phase * 0.74 + 0.8) * distance * 0.34;
+  final screenX = math.sin(phase * 0.74 + 0.8) * distance * 0.34 * attenuation;
   final screenY = (math.sin(phase) * distance +
           math.sin(phase * 0.5 + 1.1) * distance * 0.22) *
       attenuation;
@@ -1848,33 +2097,53 @@ class _FumeStageState extends State<FumeStageWidget>
     final visuals = _computeVisuals(nowMs, layout);
     final visual = visuals[idx];
     final mode = layout.tuning.cameraTrackingMode;
-    final focus = fumeFocusPoint(
-      layout.article,
-      idx,
-      nowMs,
-      lyrics,
-      visual: visual,
-      mode: mode,
-    );
-    final targetScale = fumeCameraScale(
-      layout.article,
-      idx,
-      viewportWidth: _viewport.width,
-      viewportHeight: _viewport.height,
-    );
+    final article = layout.article;
+    final overviewAt = fumeOverviewStartMs(lyrics);
+    final showOverview = nowMs >= overviewAt;
+    // The blueprint always computes the overview framing — it doubles as the
+    // waypoint for long-distance line->line flight bridges, not just the
+    // end-of-song shot (VisualizerFume.tsx:257-260, fumeCameraStep.ts:249).
+    final overviewCam = article.blocks.isEmpty
+        ? null
+        : fumeOverviewCamera(
+            article,
+            viewportWidth: _viewport.width,
+            viewportHeight: _viewport.height,
+          );
 
-    // Idle float: breathe the focus while no line is printing, ease back to
-    // zero when a line starts. The weight is only advanced while playing so a
-    // paused clock (and therefore the drift phase) stays completely frozen.
-    if (widget.stage.playingNow()) {
-      final targetWeight = (visual == null || !visual.isPrinting) ? 1.0 : 0.0;
-      _camera.floatWeight +=
-          (targetWeight - _camera.floatWeight) * (1 - math.exp(-dt * 3.5));
+    // Focus target: the overview shot frames the whole article; otherwise the
+    // per-line follow (which already tracks wrapped lines on both x and y).
+    final Offset focus;
+    final double targetScale;
+    if (showOverview && overviewCam != null) {
+      focus = Offset(overviewCam.x, overviewCam.y);
+      targetScale = overviewCam.scale;
+    } else {
+      focus = fumeFocusPoint(
+        article,
+        idx,
+        nowMs,
+        lyrics,
+        visual: visual,
+        mode: mode,
+      );
+      targetScale = fumeCameraScale(
+        article,
+        idx,
+        viewportWidth: _viewport.width,
+        viewportHeight: _viewport.height,
+      );
     }
+
+    // Idle float: the blueprint applies wall-clock breathing on EVERY frame —
+    // including while a line is printing — and its Y drift (~±22px) dominates
+    // X (~±6px). This is the up/down motion the old printing gate killed.
+    // Only the overview shot attenuates it to 0.36.
     final float = fumeIdleFloat(
       nowSec: nowMs / 1000,
       targetScale: targetScale,
       weight: _camera.floatWeight,
+      attenuation: showOverview ? 0.36 : 1.0,
     );
     stepFumeCamera(
       _camera,
@@ -1883,8 +2152,12 @@ class _FumeStageState extends State<FumeStageWidget>
       focusScale: targetScale * float.scaleMul,
       dt: dt,
       nowSec: DateTime.now().millisecondsSinceEpoch / 1000,
-      sourceLineIndex: idx,
+      sourceLineIndex: showOverview ? -2 : idx,
       cameraSpeed: layout.tuning.safeCameraSpeed,
+      overviewTarget: overviewCam,
+      viewportWidth: _viewport.width,
+      viewportHeight: _viewport.height,
+      showOverview: showOverview,
     );
   }
 
