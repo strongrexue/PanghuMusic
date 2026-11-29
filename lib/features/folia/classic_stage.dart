@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import '../player/lyric_parser.dart';
 import '../player/widgets/player_palette.dart';
 import 'audio_analysis.dart';
+import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
 import 'folia_word_colors.dart';
 import 'sonnet_motion.dart';
@@ -116,6 +117,304 @@ double measureClassicWordWidth(String text, TextStyle style) {
   )..layout();
   return painter.width;
 }
+
+/// Blueprint Visualizer.tsx:112-151 — the audio-driven whole-line glow breath.
+/// Pure so it can be unit-tested without pumping a widget tree.
+@immutable
+class ClassicGlowDrive {
+  const ClassicGlowDrive({
+    required this.glowScale,
+    required this.glowOpacity,
+    required this.body,
+    required this.vocal,
+    required this.pulseStrength,
+    required this.vocalStrength,
+  });
+
+  final double glowScale;
+  final double glowOpacity;
+  final double body;
+  final double vocal;
+  final double pulseStrength;
+  final double vocalStrength;
+}
+
+/// [body] = classicPulseGlow LYRICS track (effectTracks.ts:50),
+/// [vocal] = classicVocalShine track ({vocalAir:1}, effectTracks.ts:51).
+/// When the stage supplies an [envelopeSource] its vocalBody/vocalAir tracks
+/// are used; otherwise the five [AudioBands] approximate them:
+///   body  <- lowMid*0.3 + mid*0.3 + vocal*0.4  (≈ vocalBody)
+///   vocal <- vocal*0.7 + treble*0.3            (≈ vocalAir)
+/// The VOICE_GATED gate 0.35 + 0.65*voicing (effectTracks.ts:95) is applied
+/// to body in both paths. [nowMs] feeds the existing 7s breathing phase clock
+/// (Visualizer.tsx:360 / _breathingOffset) as the target's stand-in for the
+/// blueprint's per-effect `getBeatEffectStrength`.
+ClassicGlowDrive classicGlowDrive({
+  AudioAnalysisFrame? analysis,
+  FoliaEnvelopeSnapshot? envelope,
+  required int nowMs,
+}) {
+  final bands = analysis?.bands ?? AudioBands.zero();
+  final rawBody = envelope != null
+      ? envelope.vocalBody
+      : (bands.lowMid * 0.3 + bands.mid * 0.3 + bands.vocal * 0.4)
+          .clamp(0.0, 1.0);
+  final rawVocal = envelope != null
+      ? envelope.vocalAir
+      : (bands.vocal * 0.7 + bands.treble * 0.3).clamp(0.0, 1.0);
+  final voicing = bands.vocal.clamp(0.0, 1.0);
+  final body = (rawBody * (0.35 + 0.65 * voicing)).clamp(0.0, 1.0);
+  final vocal = rawVocal.clamp(0.0, 1.0);
+
+  final phase = (nowMs % 7000) / 7000 * math.pi * 2;
+  final pulseStrength = 0.5 + 0.5 * math.sin(phase);
+  final vocalStrength = 0.5 + 0.5 * math.sin(phase + math.pi / 2);
+
+  final bodyTerm = (body * 1.25).clamp(0.0, 1.0);
+  final vocalTerm = (vocal * 1.6).clamp(0.0, 1.0);
+  return ClassicGlowDrive(
+    body: body,
+    vocal: vocal,
+    pulseStrength: pulseStrength,
+    vocalStrength: vocalStrength,
+    // Visualizer.tsx:132-137.
+    glowScale: 1.0 +
+        bodyTerm * 0.24 * pulseStrength +
+        vocalTerm * 0.2 * vocalStrength,
+    // Visualizer.tsx:145-151 — 0.28 quiet floor, 1.0 peak.
+    glowOpacity: (0.28 +
+            bodyTerm * 0.62 * pulseStrength +
+            vocalTerm * 0.52 * vocalStrength)
+        .clamp(0.0, 1.0),
+  );
+}
+
+/// Blueprint wordGlow.ts:61-64 `glowRadii`, [inner, outer] text-shadow radii
+/// per reveal tier: 0=instant [14,24], 1=fast [18,32], 2=normal [20,40].
+const List<List<double>> classicGlowRadii = <List<double>>[
+  <double>[14, 24],
+  <double>[18, 32],
+  <double>[20, 40],
+];
+
+/// The target has no explicit render profile; the tier follows the glow
+/// breath instead — a louder whole-line glow uses the wider normal ring.
+int classicGlowTier(double glowScale) {
+  if (glowScale >= 1.15) return 2;
+  if (glowScale >= 1.07) return 1;
+  return 0;
+}
+
+/// Blueprint wordGlow.ts:50-59 `textShadowAt`: two rings sharing the glyph
+/// colour. blurRadius is a fixed, quantized value — it is NEVER multiplied
+/// by audioEnergy, so the shadow string stays stable and the glyph is not
+/// re-rasterized every frame (wordGlow.ts:68-95). The max(12, fontSize*.18)
+/// small-font floor (previous anti-smear fix) is retained.
+List<Shadow> classicGlowShadows({
+  required Color color,
+  required double fontSize,
+  required int tier,
+}) {
+  final pair = classicGlowRadii[tier.clamp(0, 2)];
+  final floor = math.max(12.0, fontSize * 0.18);
+  final scale = fontSize / 72.0; // 4.5rem = 72px is the blueprint max font.
+  double blur(double radius) =>
+      math.max(floor, radius * scale).roundToDouble();
+  return <Shadow>[
+    Shadow(color: color, blurRadius: blur(pair[0])),
+    Shadow(color: color.withValues(alpha: 0.7), blurRadius: blur(pair[1])),
+  ];
+}
+
+/// Blueprint wordGlow.ts:133-153 letter-level sweep timing.
+/// delay = max(0, charStart - wordStart); duration = charDuration*6.
+/// With no grapheme timing, the word window is split evenly by glyph index.
+({double delayMs, double durationMs}) classicGraphemeSweep({
+  required int index,
+  required int total,
+  required int wordStartMs,
+  required int wordEndMs,
+  int? charStartMs,
+  int? charEndMs,
+}) {
+  final single = math.max(1, wordEndMs - wordStartMs) / math.max(1, total);
+  final start = charStartMs;
+  final end = charEndMs;
+  final hasTiming = start != null && end != null;
+  final charDuration = hasTiming
+      ? math.max((end - start).toDouble(), 1.0)
+      : single;
+  final delay = hasTiming
+      ? math.max(0.0, (start - wordStartMs).toDouble())
+      : single * index;
+  // A single CJK glyph gets a sustained glow over its word window
+  // (wordGlow.ts:156-164), not a 6x stretched fade.
+  final duration = total > 1 ? charDuration * 6 : single;
+  return (delayMs: delay, durationMs: duration);
+}
+
+/// Piecewise-linear envelope of the blueprint keyframes [0,1,0] at
+/// times [0, 0.3, 1] (wordGlow.ts:146-151). [sustained] uses [0,1,1]
+/// for the single-glyph case (wordGlow.ts:156-164).
+double classicSweepEnvelope(double progress, {bool sustained = false}) {
+  if (progress < 0 || progress > 1) return 0;
+  if (progress <= 0.3) return progress / 0.3;
+  return sustained ? 1.0 : (1.0 - progress) / 0.7;
+}
+
+/// Stable ring tier for the live stage. The blueprint picks a reveal profile
+/// statically; deriving the tier from the per-frame [glowScale] would flip
+/// blurRadius mid-breath and re-rasterize the glyph (wordGlow.ts:68-95), so
+/// the stage keys it off the static font size instead. [classicGlowTier]
+/// remains the pure glowScale mapping, used by callers and tests.
+int classicGlowTierForFont(double fontSize) {
+  if (fontSize >= 64) return 2; // normal [20,40]
+  if (fontSize >= 44) return 1; // fast [18,32]
+  return 0; // instant [14,24]
+}
+
+/// One mounted word, shared by the body layer and the glow layer so both use
+/// identical geometry (gaps, pose, rotation) and stay pixel-aligned.
+@immutable
+class ClassicGlowWordData {
+  const ClassicGlowWordData({
+    required this.startMs,
+    required this.text,
+    required this.dx,
+    required this.dy,
+    required this.rotate,
+    required this.scale,
+    required this.gapBefore,
+    required this.activeColor,
+    required this.isActive,
+    required this.bodyOpacity,
+    required this.glowAlpha,
+  });
+
+  final int startMs;
+  final String text;
+  final double dx;
+  final double dy;
+  final double rotate;
+  final double scale;
+  final double gapBefore;
+  final Color activeColor;
+  final bool isActive;
+  final double bodyOpacity;
+  final double glowAlpha;
+}
+
+/// Independent glow text layer (blueprint GlowWord.tsx:103-138).
+///
+/// Rendered beneath the body text in a Stack so a whole-line Transform.scale
+/// can breathe the halo without moving a single glyph's layout box. Every
+/// glyph carries the SAME fixed double-ring shadow; only compositor Opacity
+/// widgets animate, so blurRadius is constant and the glyph is never
+/// re-rasterized (wordGlow.ts:68-95).
+class ClassicGlowLayer extends StatelessWidget {
+  const ClassicGlowLayer({
+    super.key,
+    required this.words,
+    required this.glowScale,
+    required this.glowOpacity,
+    required this.style,
+    required this.tier,
+    required this.nowMs,
+  });
+
+  final List<ClassicGlowWordData> words;
+  final double glowScale;
+  final double glowOpacity;
+  /// Base text style for a glyph — fontSize/fontFamily/weight/colour, with
+  /// NO audio-dependent shadow (shadows are applied per tier below).
+  final TextStyle style;
+  final int tier;
+  final int nowMs;
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.scale(
+      scale: glowScale,
+      child: Opacity(
+        opacity: glowOpacity.clamp(0.0, 1.0),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            for (final word in words) ...[
+              if (word.gapBefore > 0)
+                SizedBox(width: word.gapBefore),
+              _glowWord(word),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _glowWord(ClassicGlowWordData word) {
+    if (word.glowAlpha <= 0) return const SizedBox.shrink();
+    // The two shadows are built from a static per-word colour + fixed tier;
+    // no value here depends on the audio frame, so blurRadius is stable.
+    final shadows = classicGlowShadows(
+      color: word.activeColor,
+      fontSize: style.fontSize ?? 0,
+      tier: tier,
+    );
+    final glowStyle = style.copyWith(
+      color: word.activeColor,
+      shadows: shadows,
+    );
+    final runes = word.text.runes.toList();
+    final total = math.max(1, runes.length);
+    final glyphs = <Widget>[];
+    for (var i = 0; i < runes.length; i++) {
+      final sweep = classicGraphemeSweep(
+        index: i,
+        total: total,
+        wordStartMs: word.startMs,
+        wordEndMs: word.startMs + math.max(1, _kGlowWordWindowMs),
+      );
+      final progress = ((nowMs - word.startMs - sweep.delayMs.toInt()) /
+              math.max(1, sweep.durationMs.toInt()))
+          .clamp(0.0, 1.0);
+      // A floor keeps every glyph faintly lit between peaks so the sweep
+      // reads as a shimmer, not a flicker (wordGlow.ts keyframes [0,1,0]).
+      final alpha =
+          (word.glowAlpha * (0.35 + 0.65 * classicSweepEnvelope(progress)))
+              .clamp(0.0, 1.0);
+      glyphs.add(Opacity(
+        opacity: alpha,
+        // RichText, not Text: keeps the glow glyphs out of find.text so the
+        // body layer stays the single hit-testable/semantic text source.
+        child: RichText(
+          text: TextSpan(
+            text: String.fromCharCode(runes[i]),
+            style: glowStyle,
+          ),
+        ),
+      ));
+    }
+    return Opacity(
+      key: ValueKey(word.startMs),
+      opacity: word.bodyOpacity,
+      child: Transform.translate(
+        offset: Offset(word.dx, word.dy),
+        child: Transform.rotate(
+          angle: word.rotate * math.pi / 180,
+          child: Transform.scale(
+            scale: word.scale,
+            child: Row(mainAxisSize: MainAxisSize.min, children: glyphs),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Word window used only for the sweep timing when no per-grapheme timing is
+/// available; mirrors the active lookahead + typical glyph duration.
+const int _kGlowWordWindowMs = 600;
 
 /// Per-word geometry that never changes within a line: text, timing, the
 /// seeded pose and the measured advance. Computed once per (line, fontSize)
@@ -510,16 +809,24 @@ class _ClassicStageState extends State<ClassicStageWidget>
         final phase = ((nowMs % 7000) / 7000).toDouble();
         final floatY = breathMul <= 0 ? 0.0 : _breathingOffset(phase, d);
 
-        // Audio-driven glow: beat/vocal brighten the halo alpha only. The
-        // blur radius stays fixed so the glyph is never re-rasterized per
-        // frame (blueprint wordGlow.ts:68-95: the text-shadow string is set
-        // once and opacity carries the ramp).
-        final audioEnergy = analysis == null
-            ? 0.0
-            : math.min(1.0, analysis.beatImpact * 1.25) * 0.24 +
-                math.min(1.0, analysis.bands.vocal * 1.6) * 0.2;
+        // Audio-driven whole-line glow breath (blueprint Visualizer.tsx:112-151).
+        // pulse/shine strengths are the target's existing 7s breathing phase
+        // clock; body/vocal come from envelopeSource when present, else the
+        // five AudioBands approximate the blueprint's vocalBody/vocalAir.
+        // The blur radius is computed from a STATIC font size and is never
+        // multiplied by audio energy, so the glyph is not re-rasterized
+        // every frame (wordGlow.ts:68-95).
+        final drive = classicGlowDrive(
+          analysis: analysis,
+          envelope: widget.stage.envelopeSource?.sampleAt(
+            Duration(milliseconds: nowMs),
+          ),
+          nowMs: nowMs,
+        );
+        final glowTier = classicGlowTierForFont(fontSize);
 
-        final children = <Widget>[];
+        final bodyChildren = <Widget>[];
+        final glowWords = <ClassicGlowWordData>[];
         _ClassicWordLayout? prevMounted;
         for (var i = 0; i < words.length; i++) {
           final word = words[i];
@@ -538,11 +845,9 @@ class _ClassicStageState extends State<ClassicStageWidget>
           final drawRotate = frame.isActive
               ? word.rotate
               : word.rotate + word.passedRotate;
-          if (prevMounted != null) {
-            children.add(SizedBox(
-              width: _wordGapPx(prevMounted, word, glyphFont),
-            ));
-          }
+          final gapBefore = prevMounted != null
+              ? _wordGapPx(prevMounted, word, glyphFont)
+              : 0.0;
           prevMounted = word;
           final activeColor = resolveFoliaWordColor(
             word.text,
@@ -551,35 +856,20 @@ class _ClassicStageState extends State<ClassicStageWidget>
           );
           final color = frame.isActive ? activeColor : baseColor;
 
-          // Single, tightly-scoped glow — two large blur shadows used to
-          // smear neighbouring words into a stacked blob (sonnet_stage.dart:1987
-          // uses one sonnetGlowBlur shadow). blur scales with the font size.
-          final List<Shadow>? shadows = frame.glowAlpha > 0
-              ? [
-                  Shadow(
-                    color: activeColor.withValues(
-                      alpha: math.min(1.0, frame.glowAlpha * (0.28 + audioEnergy)),
-                    ),
-                    // Fixed radius (blueprint wordGlow.ts:61-64, 68-95):
-                    // only the alpha follows the pulse, never the blur, so
-                    // the shadow string is stable and the glyph is not
-                    // re-rasterized every frame.
-                    blurRadius: math.max(12, fontSize * 0.18),
-                  ),
-                ]
-              : null;
-
+          // Body text carries NO shadow any more; the halo lives in the
+          // independent glow layer below, so Transform.scale there cannot
+          // perturb glyph layout here (GlowWord.tsx:140-147).
           final styled = _applyLyricsFont(
             TextStyle(
               fontSize: fontSize,
               fontWeight: FontWeight.w700,
               color: color,
-              shadows: shadows,
             ),
             fontFamilies,
           );
 
-          children.add(Opacity(
+          if (gapBefore > 0) bodyChildren.add(SizedBox(width: gapBefore));
+          bodyChildren.add(Opacity(
             key: ValueKey(word.startMs),
             opacity: frame.opacity,
             child: Transform.translate(
@@ -593,15 +883,50 @@ class _ClassicStageState extends State<ClassicStageWidget>
               ),
             ),
           ));
+          glowWords.add(ClassicGlowWordData(
+            startMs: word.startMs,
+            text: word.text,
+            dx: word.dx,
+            dy: word.dy,
+            rotate: drawRotate,
+            scale: frame.scale,
+            gapBefore: gapBefore,
+            activeColor: activeColor,
+            isActive: frame.isActive,
+            bodyOpacity: frame.opacity,
+            glowAlpha: frame.glowAlpha,
+          ));
         }
+
+        final bodyLayer = Row(
+          key: const ValueKey('classic-body-layer'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: bodyChildren,
+        );
+        final glowLayer = ClassicGlowLayer(
+          key: const ValueKey('classic-glow-layer'),
+          words: glowWords,
+          glowScale: drive.glowScale,
+          glowOpacity: drive.glowOpacity,
+          style: _applyLyricsFont(
+            TextStyle(
+              fontSize: fontSize,
+              fontWeight: FontWeight.w700,
+              color: baseColor,
+            ),
+            fontFamilies,
+          ),
+          tier: glowTier,
+          nowMs: nowMs,
+        );
 
         return Center(
           child: Transform.translate(
             offset: Offset(0, floatY),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: children,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [glowLayer, bodyLayer],
             ),
           ),
         );

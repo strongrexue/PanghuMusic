@@ -198,6 +198,11 @@ class FumeCameraState {
   double retargetStartedAt = 0;
   double retargetDuration = 0.18;
   bool initialized = false;
+
+  /// 0..1 blend of the idle-float drift. Ramps in when there is no active
+  /// lyric and eases back to 0 when a line starts printing, so the breathing
+  /// offset never snaps on/off (fumeCameraStep.ts:211-233 idle float gate).
+  double floatWeight = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -650,6 +655,9 @@ void stepFumeCamera(
   required int sourceLineIndex,
   double minScale = 0.22,
   double maxScale = 2.24,
+  // Blueprint divides retarget duration by cameraSpeed (fumeCameraStep.ts:161,
+  // :120, :177). 1.0 keeps the port's original fixed 0.18 duration.
+  double cameraSpeed = 1,
 }) {
   if (!s.initialized) {
     s.x = focusX;
@@ -667,7 +675,15 @@ void stepFumeCamera(
   if (sourceLineIndex != s.retargetSource) {
     s.retargetSource = sourceLineIndex;
     s.retargetStartedAt = nowSec;
-    s.retargetDuration = _fumeClamp(s.retargetDuration / 1.0, 0.03, 0.3);
+    // speed>1 -> shorter retarget -> camera catches the line faster.
+    // 蓝本每次换句都从固定基准重新除（fumeCameraStep.ts:161），不能在
+    // 上次结果上累积再除——否则 speed≠1 时连续换句会反复衰减撞下限。
+    const baseRetargetDuration = 0.18;
+    s.retargetDuration = _fumeClamp(
+      baseRetargetDuration / (cameraSpeed == 0 ? 1 : cameraSpeed),
+      0.03,
+      0.3,
+    );
   }
   final d = s.retargetDuration <= 0 ? 0.09 : s.retargetDuration;
   final phase = _fumeClamp((nowSec - s.retargetStartedAt) / d, 0, 1);
@@ -702,6 +718,41 @@ void stepFumeCamera(
   final as = (s.focusScale - s.scale) * ks - s.velocityScale * ds;
   s.velocityScale = _fumeClamp(s.velocityScale + as * step, -1.6, 1.6);
   s.scale = _fumeClamp(s.scale + s.velocityScale * step, minScale, maxScale);
+}
+
+/// Wall-clock breathing drift applied to the camera focus when there is no
+/// active lyric (blueprint fumeCameraStep.ts:211-233, `normal` intensity:
+/// distance 18 / duration 7s / scaleAmplitude 0.011). Pure and public so the
+/// drift is unit-testable without a widget tree.
+///
+/// [nowSec] is the song clock in seconds: it advances only while playing and
+/// jumps on seek, so a paused clock freezes the drift and a seek follows it.
+/// The returned [dx]/[dy] are the world-space amounts to SUBTRACT from the
+/// focus; [scaleMul] multiplies the target scale. All three are already
+/// blended by [weight] (0..1) so ramping the weight eases the float in/out
+/// without a snap.
+({double dx, double dy, double scaleMul}) fumeIdleFloat({
+  required double nowSec,
+  required double targetScale,
+  double weight = 1,
+  double distance = 18,
+  double duration = 7,
+  double scaleAmplitude = 0.011,
+}) {
+  if (weight <= 0) return (dx: 0, dy: 0, scaleMul: 1);
+  final phase = (nowSec / duration) * 2 * math.pi;
+  const attenuation = 1.0; // no overview mode in this port
+  final screenX = math.sin(phase * 0.74 + 0.8) * distance * 0.34;
+  final screenY = (math.sin(phase) * distance +
+          math.sin(phase * 0.5 + 1.1) * distance * 0.22) *
+      attenuation;
+  final divisor = math.max(targetScale, 0.001);
+  final rawScaleMul = 1 + math.sin(phase + 0.9) * scaleAmplitude * attenuation;
+  return (
+    dx: (screenX / divisor) * weight,
+    dy: (screenY / divisor) * weight,
+    scaleMul: 1 + (rawScaleMul - 1) * weight,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,14 +1226,29 @@ class _FumeStageState extends State<FumeStageWidget>
       viewportWidth: _viewport.width,
       viewportHeight: _viewport.height,
     );
+
+    // Idle float: breathe the focus while no line is printing, ease back to
+    // zero when a line starts. The weight is only advanced while playing so a
+    // paused clock (and therefore the drift phase) stays completely frozen.
+    if (widget.stage.playingNow()) {
+      final targetWeight = (visual == null || !visual.isPrinting) ? 1.0 : 0.0;
+      _camera.floatWeight +=
+          (targetWeight - _camera.floatWeight) * (1 - math.exp(-dt * 3.5));
+    }
+    final float = fumeIdleFloat(
+      nowSec: nowMs / 1000,
+      targetScale: targetScale,
+      weight: _camera.floatWeight,
+    );
     stepFumeCamera(
       _camera,
-      focusX: focus.dx,
-      focusY: focus.dy,
-      focusScale: targetScale,
+      focusX: focus.dx - float.dx,
+      focusY: focus.dy - float.dy,
+      focusScale: targetScale * float.scaleMul,
       dt: dt,
       nowSec: DateTime.now().millisecondsSinceEpoch / 1000,
       sourceLineIndex: idx,
+      cameraSpeed: layout.tuning.safeCameraSpeed,
     );
   }
 

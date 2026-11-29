@@ -314,6 +314,81 @@ void main() {
     expect(s.x, closeTo(400, 5));
   });
 
+  test('cameraSpeed shortens retarget and advances the camera faster', () {
+    const target = 400.0;
+
+    FumeCameraState runAtSpeed(double speed) {
+      final s = FumeCameraState();
+      stepFumeCamera(s,
+          focusX: 100, focusY: 50, focusScale: 1.2,
+          dt: 0.016, nowSec: 0, sourceLineIndex: 0, cameraSpeed: speed);
+      for (var i = 1; i <= 8; i++) {
+        stepFumeCamera(s,
+            focusX: target, focusY: 50, focusScale: 1.2,
+            dt: 0.016, nowSec: i * 0.016, sourceLineIndex: 1,
+            cameraSpeed: speed);
+      }
+      return s;
+    }
+
+    final slow = runAtSpeed(0.55);
+    final fast = runAtSpeed(1.85);
+
+    // Blueprint divides retarget duration by cameraSpeed (fumeCameraStep.ts:161).
+    expect(fast.retargetDuration, lessThan(slow.retargetDuration));
+    expect(slow.retargetDuration, closeTo(0.3, 1e-6)); // clamp(0.18/0.55)
+    expect(fast.retargetDuration, closeTo(0.18 / 1.85, 1e-6));
+    // Higher speed -> shorter retarget -> camera travels further in the same
+    // number of frames, and neither overshoots the focus.
+    expect(fast.x, greaterThan(slow.x + 5));
+    expect(fast.x, lessThan(target + 1));
+    expect(slow.x, greaterThan(100));
+  });
+
+  test('cameraSpeed does not compound across successive line changes', () {
+    // 蓝本每次换句都从固定基准重新除 speed（fumeCameraStep.ts:161）；
+    // 连续换句时 retargetDuration 必须稳定，不能被反复除到下限。
+    final s = FumeCameraState();
+    const speed = 1.85;
+    final expected = 0.18 / speed;
+    // 先初始化一次（首帧走 initialized 分支，不设 retargetDuration）。
+    stepFumeCamera(s,
+        focusX: 300, focusY: 50, focusScale: 1.2,
+        dt: 0.016, nowSec: 0, sourceLineIndex: -1, cameraSpeed: speed);
+    for (var line = 0; line < 8; line++) {
+      stepFumeCamera(s,
+          focusX: 300, focusY: 50, focusScale: 1.2,
+          dt: 0.016, nowSec: line * 0.4,
+          sourceLineIndex: line, cameraSpeed: speed);
+      expect(s.retargetDuration, closeTo(expected, 1e-6));
+    }
+  });
+
+  test('idle float breathes with the wall clock and freezes when paused', () {
+    // No active lyric -> weight 1 -> focus drifts over time.
+    final t0 = fumeIdleFloat(nowSec: 0, targetScale: 1.2);
+    final t2 = fumeIdleFloat(nowSec: 2.0, targetScale: 1.2);
+    expect(t0.dx, isNot(closeTo(t2.dx, 1e-3)));
+    expect(t0.dy, isNot(closeTo(t2.dy, 1e-3)));
+
+    // Paused: the song clock is frozen, so re-reading at the same clock value
+    // reproduces the exact same offset — no breathing while paused.
+    final paused = fumeIdleFloat(nowSec: 2.0, targetScale: 1.2);
+    expect(paused.dx, closeTo(t2.dx, 1e-9));
+    expect(paused.dy, closeTo(t2.dy, 1e-9));
+
+    // An active lyric (weight 0) suppresses the drift entirely.
+    final withLyric = fumeIdleFloat(nowSec: 2.0, targetScale: 1.2, weight: 0);
+    expect(withLyric.dx, 0);
+    expect(withLyric.dy, 0);
+    expect(withLyric.scaleMul, closeTo(1.0, 1e-9));
+
+    // Partial weight scales the drift, so the fade in/out has no snap.
+    final half = fumeIdleFloat(nowSec: 2.0, targetScale: 1.2, weight: 0.5);
+    expect(half.dx, closeTo(t2.dx * 0.5, 1e-9));
+    expect(half.dy, closeTo(t2.dy * 0.5, 1e-9));
+  });
+
   test('print stamp pulses: drop rises then fades out', () {
     final glyph = FumeGlyphTime(startMs: 1000, endMs: 1200, wordIndex: 0);
     const lineDuration = 2000.0;

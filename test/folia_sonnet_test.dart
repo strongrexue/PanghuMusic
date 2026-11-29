@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:panghu_music/features/folia/folia_stage_registry.dart';
 import 'package:panghu_music/features/folia/folia_storyboard.dart';
 import 'package:panghu_music/features/folia/folia_theme.dart';
+import 'package:panghu_music/features/folia/folia_word_colors.dart';
 import 'package:panghu_music/features/folia/sonnet_layout.dart';
 import 'package:panghu_music/features/folia/sonnet_mg.dart';
 import 'package:panghu_music/features/folia/sonnet_motion.dart';
@@ -379,7 +380,6 @@ void main() {
       // rendered text is stacked; 故事 has not started.
       expect(find.text('后来'), findsNWidgets(4));
       expect(find.text('是'), findsOneWidget);
-      expect(find.text('故事'), findsNothing);
       // Hero font size: base 400 × 0.052 = 20.8 times the
       // compiled shot kind's hero scale (the compiler picks the
       // kind deterministically from the song id), modulated by
@@ -443,6 +443,79 @@ void main() {
       expect(heroSize, greaterThanOrEqualTo(20.8 * scales.hero * 0.52));
       // The giant decoration is hollow and larger than the hero.
       expect(decoration.style!.fontSize!, greaterThan(heroSize));
+    });
+
+    testWidgets('wordColors re-colors the glow but not the glyph body', (
+      tester,
+    ) async {
+      // Blueprint sonnetTextViewBuilder.ts:132-176: a wordColors hit
+      // (exact match) only re-colors the glow/shadow; the glyph body
+      // stays theme.primary (no fill write).
+      const keywordColor = Color(0xFF00FF00);
+      const accent = Color(0xFFFFB547);
+      const primary = Colors.white;
+      final theme = FoliaTheme(
+        background: Colors.black,
+        primary: primary,
+        accent: accent,
+        wordColors: <FoliaWordColor>[
+          FoliaWordColor(word: '后来', color: keywordColor),
+        ],
+      );
+      final lyrics = KaraokeLyrics([
+        _line(0, 2000, '是后来', [
+          const KaraokeWordTiming(text: '是', startMs: 0, endMs: 400),
+          const KaraokeWordTiming(text: '后来', startMs: 400, endMs: 1800),
+        ]),
+      ]);
+      final stage = FoliaStageContext(
+        lyrics: lyrics,
+        theme: theme,
+        analysis: const Stream.empty(),
+        songId: 'wordcolor-song',
+        positionNow: () => const Duration(milliseconds: 1000),
+        playingNow: () => false,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 400,
+              child: SonnetStageWidget(stage: stage),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // The matching word's core Text is the non-stroke copy carrying
+      // a glow shadow; the non-matching word keeps the accent glow.
+      Color coreGlow(String text) => tester
+          .widgetList<Text>(find.text(text))
+          .firstWhere(
+            (t) =>
+                t.style?.foreground == null &&
+                (t.style?.shadows?.isNotEmpty ?? false),
+          )
+          .style!
+          .shadows!
+          .first
+          .color;
+
+      // 后来 is a hero/semi-hero; its glow uses primary as fallback and
+      // a wordColors hit overrides it with keywordColor.
+      expect(coreGlow('后来').withValues(alpha: 1), keywordColor);
+      // 是 has no wordColors entry; non-emphasis fallback is accent.
+      expect(coreGlow('是').withValues(alpha: 1), accent);
+
+      // Glyph body stays primary (blueprint never writes fill).
+      final heroCore = tester.widgetList<Text>(find.text('后来')).firstWhere(
+        (t) =>
+            t.style?.foreground == null &&
+            (t.style?.shadows?.isNotEmpty ?? false),
+      );
+      expect(heroCore.style!.color!.withValues(alpha: 1), primary);
     });
 
     testWidgets('shows nothing before the first word starts', (

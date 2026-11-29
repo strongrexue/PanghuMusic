@@ -11,7 +11,6 @@ KaraokeLyrics _lyrics() => KaraokeLyrics([
     startMs: 0,
     endMs: 2000,
     text: '第一行',
-    translation: 'Line one',
     words: const [
       KaraokeWordTiming(text: '第', startMs: 0, endMs: 1000),
       KaraokeWordTiming(text: '一行', startMs: 1000, endMs: 2000),
@@ -21,7 +20,6 @@ KaraokeLyrics _lyrics() => KaraokeLyrics([
     startMs: 2000,
     endMs: 4000,
     text: '第二行',
-    translation: 'Line two',
     words: const [
       KaraokeWordTiming(text: '第', startMs: 2000, endMs: 3000),
       KaraokeWordTiming(text: '二行', startMs: 3000, endMs: 4000),
@@ -32,7 +30,6 @@ KaraokeLyrics _lyrics() => KaraokeLyrics([
 FoliaStageContext _stage({
   required KaraokeLyrics lyrics,
   FoliaLyricsFontSettings lyricsFont = const FoliaLyricsFontSettings(),
-  FoliaSubtitleSettings subtitleSettings = const FoliaSubtitleSettings(),
 }) => FoliaStageContext(
   lyrics: lyrics,
   theme: FoliaTheme.fallback,
@@ -41,7 +38,6 @@ FoliaStageContext _stage({
   positionNow: () => const Duration(milliseconds: 1000),
   playingNow: () => false,
   lyricsFont: lyricsFont,
-  subtitleSettings: subtitleSettings,
 );
 
 Future<void> _pump(WidgetTester tester, FoliaStageContext stage) async {
@@ -60,81 +56,8 @@ Future<void> _pump(WidgetTester tester, FoliaStageContext stage) async {
 }
 
 void main() {
-  group('Folia 字幕层渲染', () {
-    testWidgets('translation 模式渲染当前行+后续行译文', (tester) async {
-      await _pump(
-        tester,
-        _stage(
-          lyrics: _lyrics(),
-          subtitleSettings: const FoliaSubtitleSettings(
-            subtitleOverlayRows: 2,
-            subtitleContentMode: 'translation',
-          ),
-        ),
-      );
-      expect(find.text('Line one'), findsOneWidget);
-      expect(find.text('Line two'), findsOneWidget);
-    });
-
-    testWidgets('隐藏底部字幕层后译文消失', (tester) async {
-      await _pump(
-        tester,
-        _stage(
-          lyrics: _lyrics(),
-          subtitleSettings: const FoliaSubtitleSettings(
-            hidePlayerTranslationSubtitle: true,
-            subtitleOverlayRows: 2,
-            subtitleContentMode: 'translation',
-          ),
-        ),
-      );
-      expect(find.text('Line one'), findsNothing);
-      expect(find.text('Line two'), findsNothing);
-    });
-
-    testWidgets('none 模式显示当前行原文但不显示译文', (tester) async {
-      await _pump(
-        tester,
-        _stage(
-          lyrics: _lyrics(),
-          subtitleSettings: const FoliaSubtitleSettings(
-            subtitleOverlayRows: 2,
-            subtitleContentMode: 'none',
-          ),
-        ),
-      );
-      // 蓝本 none → current+next：显示当前行原文 + 下句预览，不显示翻译轨。
-      expect(find.text('第一行'), findsOneWidget);
-      expect(find.text('第二行'), findsOneWidget);
-      expect(find.text('Line one'), findsNothing);
-      expect(find.text('Line two'), findsNothing);
-    });
-
-    testWidgets('roman 模式取罗马音行', (tester) async {
-      final lyrics = KaraokeLyrics([
-        KaraokeLyricLine(
-          startMs: 0,
-          endMs: 2000,
-          text: '第一行',
-          roman: 'Di Yi Hang',
-          words: const [
-            KaraokeWordTiming(text: '第一行', startMs: 0, endMs: 2000),
-          ],
-        ),
-      ]);
-      await _pump(
-        tester,
-        _stage(
-          lyrics: lyrics,
-          subtitleSettings: const FoliaSubtitleSettings(
-            subtitleContentMode: 'romanization',
-          ),
-        ),
-      );
-      expect(find.text('Di Yi Hang'), findsOneWidget);
-    });
-  });
-
+  // 底部字幕层的渲染行为已迁移到 FoliaSubtitleOverlay（见
+  // test/folia_subtitle_overlay_test.dart），sonnet 不再持有本地字幕层。
   group('Folia 歌词字体注入', () {
     testWidgets('自定义字体族与不透明度应用到歌词', (tester) async {
       await _pump(
@@ -160,7 +83,7 @@ void main() {
       final withColor = texts.where((t) => t.style?.color != null).toList();
       expect(withColor, isNotEmpty);
       expect(
-        withColor.any((t) => t.style!.color!.a < 255),
+        withColor.any((t) => t.style!.color!.a < 1.0),
         isTrue,
       );
     });

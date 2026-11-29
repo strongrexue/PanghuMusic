@@ -13,10 +13,22 @@ import 'folia_chrome.dart';
 import 'folia_envelope_approximations.dart';
 import 'folia_semantic_colors.dart';
 import 'folia_stage_registry.dart';
+import 'folia_subtitle_overlay.dart';
 import 'folia_theme.dart';
 import 'sonnet_params_drawer.dart';
 import 'folia_smart_settings.dart';
 import 'sonnet_tuning.dart';
+
+/// 只有这些样式挂全局底部字幕层。blank 无歌词、still 自己内联了翻译行，
+/// 两者都不能再叠一层字幕（否则双重显示）。其余内置样式目前未移植。
+const Set<String> _kSubtitleStyleIds = <String>{
+  'classic',
+  'tilt',
+  'partita',
+  'fume',
+  'prompt',
+  'sonnet',
+};
 
 /// The folia mode's full-screen landscape stage shell. It draws its
 /// own background (Folia's built-in 'common': a dark cover-derived
@@ -197,6 +209,21 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
                 : const _FoliaStatus(text: 'Folia 模式 · 舞台效果即将到来'),
           ),
         ),
+        // 底部字幕层挂在 stage 之上、chrome 之下；对 5 个已移植样式 +
+        // sonnet 生效，blank/still 不挂（见 _kSubtitleStyleIds）。
+        // IgnorePointer 让点击穿透到底下的 stage（切换 chrome）。
+        // 字幕层直接读 playerController.position：pause 冻结、seek 跟随。
+        if (style != null && _kSubtitleStyleIds.contains(style.id))
+          IgnorePointer(
+            child: FoliaSubtitleOverlay(
+              lyrics: vm.lyrics,
+              theme: theme,
+              settings: ref.watch(foliaSubtitleSettingsProvider),
+              lyricsFont: ref.watch(foliaLyricsFontSettingsProvider),
+              positionNow: () =>
+                  ref.read(playerControllerProvider).position,
+            ),
+          ),
         Positioned(
           left: 0,
           right: 0,

@@ -9,12 +9,12 @@ import 'package:flutter/scheduler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../../core/services/app_logger.dart';
-import '../player/lyric_parser.dart';
 import '../player/widgets/player_palette.dart';
 import 'audio_analysis.dart';
 import 'folia_stage_registry.dart';
 import 'folia_storyboard.dart';
 import 'folia_theme.dart';
+import 'folia_word_colors.dart';
 import 'sonnet_layout.dart';
 import 'sonnet_mg.dart';
 import 'sonnet_motion.dart';
@@ -139,48 +139,6 @@ FontWeight? _foliaFontWeight(int? weight) =>
 Color _foliaApplyAlpha(Color color, double opacity) {
   if (opacity >= 1) return color;
   return color.withValues(alpha: color.a * opacity);
-}
-
-/// 字幕行入场淡入：挂载后下一帧从 0 渐变到 1，0.24s easeOut（蓝本 0.24s）。
-class _FoliaSubtitleFadeIn extends StatefulWidget {
-  const _FoliaSubtitleFadeIn({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_FoliaSubtitleFadeIn> createState() => _FoliaSubtitleFadeInState();
-}
-
-class _FoliaSubtitleFadeInState extends State<_FoliaSubtitleFadeIn> {
-  bool _visible = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _visible = true);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedOpacity(
-    opacity: _visible ? 1 : 0,
-    duration: const Duration(milliseconds: 240),
-    curve: Curves.easeOut,
-    child: widget.child,
-  );
-}
-
-class _FoliaSubtitleRowSpec {
-  const _FoliaSubtitleRowSpec({
-    required this.text,
-    required this.startMs,
-    required this.upcoming,
-  });
-
-  final String text;
-  final int startMs;
-  final bool upcoming;
 }
 
 class SonnetStageWidget extends StatefulWidget {
@@ -1016,17 +974,9 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
             ],
           );
         }
-        // 底部字幕层是 canvas 的兄弟节点，不进相机 transform、也不受
-        // 转场模糊/后处理影响（蓝本 VisualizerSonnet.tsx:246-279 把
-        // VisualizerSubtitleOverlay 与 hostRef canvas 平级挂在
-        // VisualizerShell 下）。叠在最上层。
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            _applyPostProcess(scene),
-            _buildSubtitleOverlay(size, theme, nowMs),
-          ],
-        );
+        // 字幕层由全局 FoliaSubtitleOverlay 统一挂载（对所有非 blank
+        // 样式生效）；这里只返回经过后处理的场景本体，避免双重显示。
+        return _applyPostProcess(scene);
       },
     );
   }
@@ -1757,7 +1707,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         ..color = theme.primary.withValues(alpha: 0.2 * glyph.alpha),
       shadows: [
         Shadow(
-          color: theme.accent.withValues(alpha: 0.5 * glyph.alpha),
+          color: resolveFoliaWordColor(
+            decoration.word.text,
+            theme.wordColors,
+            theme.accent,
+            mode: FoliaCjkMatchMode.exact,
+          ).withValues(alpha: 0.5 * glyph.alpha),
           blurRadius: decoration.zDepthBlur,
         ),
       ],
@@ -1782,156 +1737,6 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
           ..rotateZ(decoration.rotation)
           ..scaleByDouble(glyph.scale, glyph.scale, 1, 1),
         child: Text(decoration.word.text, style: style),
-      ),
-    );
-  }
-
-  /// 按当前行 + 配置模式构造字幕行。
-  /// mode 只控制副字幕轨内容：translation / romanization / both / none。
-  /// 蓝本 subtitleOverlayLayoutFromContentMode(none) = 'current+next'，
-  /// 故 none 时底部字幕层显示当前行原文 + 下一句预览（不显示翻译/罗马音轨）。
-  /// 后续行取下一 (subtitleOverlayRows-1) 行的同类文本。
-  List<_FoliaSubtitleRowSpec> _buildSubtitleRows(int nowMs) {
-    final lyrics = widget.stage.lyrics;
-    if (lyrics.lines.isEmpty) return const <_FoliaSubtitleRowSpec>[];
-    final mode = widget.stage.subtitleSettings.subtitleContentMode;
-    // 第一句尚未开始时（如 seek 到前奏）不显示字幕，跟大字节奏一致。
-    if (nowMs < lyrics.lines.first.startMs) {
-      return const <_FoliaSubtitleRowSpec>[];
-    }
-    final idx = lyrics.activeIndex(Duration(milliseconds: nowMs));
-    if (idx < 0 || idx >= lyrics.lines.length) {
-      return const <_FoliaSubtitleRowSpec>[];
-    }
-
-    String textFor(KaraokeLyricLine line) {
-      final translation = line.translation?.trim() ?? '';
-      final roman = line.roman?.trim() ?? '';
-      switch (mode) {
-        case 'translation':
-          return translation;
-        case 'romanization':
-          return roman;
-        case 'both':
-          if (roman.isNotEmpty && translation.isNotEmpty) {
-            return '$roman\n$translation';
-          }
-          return roman.isNotEmpty ? roman : translation;
-        case 'none':
-        default:
-          // 蓝本 none → current+next：当前行（及下句预览）显示歌词原文。
-          return line.text.trim();
-      }
-    }
-
-    final rows = <_FoliaSubtitleRowSpec>[];
-    final current = lyrics.lines[idx];
-    final currentText = textFor(current);
-    if (currentText.isNotEmpty) {
-      rows.add(
-        _FoliaSubtitleRowSpec(
-          text: currentText,
-          startMs: current.startMs,
-          upcoming: false,
-        ),
-      );
-    }
-    final extra = (widget.stage.subtitleSettings.subtitleOverlayRows - 1)
-        .clamp(0, 2);
-    for (var i = 1; i <= extra; i++) {
-      final nextIdx = idx + i;
-      if (nextIdx >= lyrics.lines.length) break;
-      final next = lyrics.lines[nextIdx];
-      final nextText = textFor(next);
-      if (nextText.isEmpty) continue;
-      rows.add(
-        _FoliaSubtitleRowSpec(
-          text: nextText,
-          startMs: next.startMs,
-          upcoming: true,
-        ),
-      );
-    }
-    return rows;
-  }
-
-  /// 底部字幕层：当前行副字幕 + 后续行，淡入淡出 0.24s，后续行降级 +
-  /// 可选 1px 模糊，常驻文字阴影，无背景块（用户明确要求）。
-  Widget _buildSubtitleOverlay(Size size, FoliaTheme theme, int nowMs) {
-    final settings = widget.stage.subtitleSettings;
-    if (settings.hidePlayerTranslationSubtitle) {
-      return const SizedBox.shrink();
-    }
-    final rows = _buildSubtitleRows(nowMs);
-    if (rows.isEmpty) return const SizedBox.shrink();
-
-    final inherits = settings.subtitleFontInheritsLyrics;
-    final lyricsFont = widget.stage.lyricsFont;
-    final families = inherits
-        ? _foliaFontFamilies(
-          lyricsFont.fontStyle,
-          lyricsFont.customFontFamily,
-          lyricsFont.fallbackFamilies,
-        )
-        : _foliaFontFamilies(
-          settings.subtitleFontStyle,
-          settings.subtitleFontFamily,
-          settings.subtitleFontFallbackFamilies,
-        );
-    final scale = inherits ? lyricsFont.fontScale : settings.subtitleFontScale;
-    final baseWeight = inherits
-        ? lyricsFont.fontWeight
-        : settings.subtitleFontWeight;
-    final baseFontSize = (size.shortestSide * 0.034).clamp(14.0, 44.0);
-    final shadow = <Shadow>[
-      Shadow(
-        offset: const Offset(0, 1),
-        blurRadius: 2,
-        color: theme.background.withValues(alpha: 0.24),
-      ),
-    ];
-
-    final children = <Widget>[];
-    for (final row in rows) {
-      final rowOpacity =
-          settings.subtitleOverlayOpacity * (row.upcoming ? 0.82 : 1.0);
-      final style = TextStyle(
-        fontSize: baseFontSize * scale * (row.upcoming ? 0.88 : 1.0),
-        fontWeight:
-            row.upcoming
-                ? FontWeight.w400
-                : (baseWeight == null
-                    ? FontWeight.w400
-                    : _foliaFontWeight(baseWeight)),
-        color: theme.primary.withValues(alpha: rowOpacity),
-        fontFamily: families.first,
-        fontFamilyFallback: families.length > 1 ? families.sublist(1) : null,
-        shadows: shadow,
-        height: 1.2,
-      );
-      Widget text = Text(
-        row.text,
-        key: ValueKey('${row.startMs}_${row.text}'),
-        textAlign: TextAlign.center,
-        style: style,
-      );
-      if (row.upcoming && settings.subtitleUpcomingLyricsBlur) {
-        text = ImageFiltered(
-          imageFilter: ui.ImageFilter.blur(sigmaX: 1, sigmaY: 1),
-          child: text,
-        );
-      }
-      children.add(_FoliaSubtitleFadeIn(child: text));
-    }
-
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: math.max(12.0, size.height * 0.06),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: children,
       ),
     );
   }
@@ -1985,7 +1790,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     // (1 − base) × flare, capped at 1.
     final haloBase = 0.8 * glyph.haloAlpha;
     final glow = Shadow(
-      color: theme.accent.withValues(
+      color: resolveFoliaWordColor(
+        word.text,
+        theme.wordColors,
+        isEmphasis ? theme.primary : theme.accent,
+        mode: FoliaCjkMatchMode.exact,
+      ).withValues(
         alpha: math.min(1, haloBase + (1 - haloBase) * flare),
       ),
       blurRadius: sonnetGlowBlur(fontSize),
@@ -2025,7 +1835,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
           foreground: Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = math.max(1, math.min(8, fontSize * 0.006))
-            ..color = theme.accent.withValues(
+            ..color = resolveFoliaWordColor(
+              word.text,
+              theme.wordColors,
+              isEmphasis ? theme.primary : theme.accent,
+              mode: FoliaCjkMatchMode.exact,
+            ).withValues(
               alpha: kSonnetGhostAlphas[layer] *
                   glyph.alpha *
                   widget.stage.lyricsFont.lyricsOpacity,
