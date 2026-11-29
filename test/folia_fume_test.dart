@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -216,6 +218,41 @@ void main() {
     expect(focusLate.dx, greaterThan(focusEarly.dx));
     // y stays on the block's line, x differs from the static block centre.
     expect(focusEarly.dy, closeTo(block.center.dy, 1e-6));
+  });
+
+  test('camera focus y walks wrapped lines vertically, not just horizontally',
+      () {
+    // A long single line forces the article into multiple wrapped render lines.
+    final longText = '风' * 90;
+    final lyrics = KaraokeLyrics([
+      _line(1000, 30000, longText, _words(longText, 1000, 300)),
+    ]);
+    final article = buildFumeArticle(
+      lyrics,
+      viewportWidth: 800,
+      viewportHeight: 400,
+    );
+    final block = article.blocks[0];
+    expect(block.wrappedLines.length, greaterThan(1));
+
+    FumeLineVisual visualAt(double progress) => FumeLineVisual(
+          phase: FumeLinePhase.active,
+          opacity: 1,
+          glow: 1,
+          printedWords: 1,
+          printedRunes: progress.round(),
+          printedProgress: progress,
+        );
+
+    final focusTop = fumeFocusPoint(article, 0, 1500, lyrics,
+        visual: visualAt(2.0), mode: FumeCameraTrackingMode.smooth);
+    final focusBottom = fumeFocusPoint(article, 0, 1500, lyrics,
+        visual: visualAt(longText.runes.length.toDouble()),
+        mode: FumeCameraTrackingMode.smooth);
+
+    // The frontier starts on the first wrapped line and ends on the last, so
+    // the camera must travel downward — the missing "extra dimension".
+    expect(focusBottom.dy, greaterThan(focusTop.dy + block.lineHeight * 0.5));
   });
 
   test('stepped vs smooth tracking use integer vs fractional frontier', () {
@@ -466,5 +503,143 @@ void main() {
     expect(find.byType(FumeStageWidget), findsOneWidget);
     final painter = _fumePainter(tester);
     expect(painter.article.blocks, isEmpty);
+    // Background layer still exists even with empty lyrics.
+    expect(painter.background, isNotNull);
+    expect(painter.background!.shapes, isNotEmpty);
+  });
+
+  // -------------------------------------------------------------------------
+  // Decorative background layer
+  // -------------------------------------------------------------------------
+
+  group('fume decorative background', () {
+    test('landscape scene has 8 base + 12 spark = 20 depth-sorted shapes', () {
+      final scene = buildFumeBackgroundScene(
+        viewport: const Size(1200, 600),
+        world: const Size(2000, 1000),
+        seed: 'fume-test',
+      );
+      expect(scene.shapes.length, 20);
+      expect(
+        scene.shapes.where((s) => s.kind == FumeBackgroundShapeKind.spark).length,
+        12,
+      );
+      expect(
+        scene.shapes.where((s) => s.kind != FumeBackgroundShapeKind.spark).length,
+        8,
+      );
+      for (var i = 1; i < scene.shapes.length; i++) {
+        expect(scene.shapes[i].depth,
+            greaterThanOrEqualTo(scene.shapes[i - 1].depth));
+      }
+    });
+
+    test('portrait scene has 7 base + 9 spark = 16 shapes with all 4 kinds', () {
+      final scene = buildFumeBackgroundScene(
+        viewport: const Size(600, 1200),
+        world: const Size(1000, 2000),
+        seed: 'fume-test',
+      );
+      expect(scene.shapes.length, 16);
+      final kinds = scene.shapes.map((s) => s.kind).toSet();
+      expect(kinds, containsAll(<FumeBackgroundShapeKind>[
+        FumeBackgroundShapeKind.ring,
+        FumeBackgroundShapeKind.square,
+        FumeBackgroundShapeKind.cross,
+        FumeBackgroundShapeKind.spark,
+      ]));
+    });
+
+    test('base rotation/speed and spark rotation/speed stay within spec ranges',
+        () {
+      final scene = buildFumeBackgroundScene(
+        viewport: const Size(1200, 600),
+        world: const Size(2000, 1000),
+        seed: 'fume-test',
+      );
+      for (final s in scene.shapes) {
+        if (s.kind == FumeBackgroundShapeKind.spark) {
+          expect(s.rotation, inInclusiveRange(-math.pi, math.pi));
+          expect(s.rotationSpeed, inInclusiveRange(-0.18, 0.18));
+        } else {
+          expect(s.rotation, inInclusiveRange(-math.pi * 0.2, math.pi * 0.2));
+          expect(s.rotationSpeed, inInclusiveRange(-0.045, 0.045));
+        }
+        expect(s.depth, inInclusiveRange(0, 1));
+        expect(s.color,
+            anyOf(equals(FumeBackgroundShapeColor.secondary),
+                equals(FumeBackgroundShapeColor.accent)));
+      }
+    });
+
+    test('resolveFumeBackgroundView mixes camera and clamps scale', () {
+      final scene = FumeBackgroundScene(
+        width: 2000,
+        height: 1000,
+        shapes: const <FumeBackgroundShape>[],
+      );
+      final view = resolveFumeBackgroundView(
+        scene: scene,
+        camera: const FumeCameraSnapshot(x: 1000, y: 500, scale: 1.5),
+        viewport: const Size(800, 600),
+      );
+      expect(view.x, closeTo(_mix(1000, 1000, 0.9), 1e-9));
+      // y = mix(500, 500, 0.74) - clamp(600*0.22/1.5, 48, 180)
+      final offset = (600 * 0.22 / 1.5).clamp(48.0, 180.0);
+      expect(view.y, closeTo(500 - offset, 1e-9));
+      expect(view.scale, closeTo(1.5 * 0.94, 1e-9));
+    });
+
+    test('parallax offset sign flips at depth ~0.724', () {
+      final scene = FumeBackgroundScene(
+        width: 2000,
+        height: 1000,
+        shapes: const <FumeBackgroundShape>[],
+      );
+      // Camera ahead of centre ⇒ positive (view.x - centre).
+      final view = FumeBackgroundView(x: 1200, y: 500, scale: 1);
+      final low = fumeBackgroundParallaxOffset(
+          view: view, scene: scene, depth: 0.0);
+      final high = fumeBackgroundParallaxOffset(
+          view: view, scene: scene, depth: 1.0);
+      expect(low.dx, greaterThan(0));
+      expect(high.dx, lessThan(0));
+      // layerResponse(0.724)=0.58+0.58*0.724≈0.999 ⇒ factor≈0.
+      final mid = fumeBackgroundParallaxOffset(
+          view: view, scene: scene, depth: 0.724);
+      expect(mid.dx.abs(), lessThan(2));
+    });
+
+    test('rotation converts milliseconds to seconds', () {
+      final shape = FumeBackgroundShape(
+        id: 's',
+        kind: FumeBackgroundShapeKind.ring,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+        rotation: 0.5,
+        rotationSpeed: 0.2,
+        strokeWidth: 1,
+        opacity: 0.1,
+        color: FumeBackgroundShapeColor.accent,
+        depth: 0.5,
+      );
+      expect(fumeBackgroundRotationAt(shape, 2000), closeTo(0.5 + 2 * 0.2, 1e-9));
+      expect(fumeBackgroundRotationAt(shape, 500), closeTo(0.5 + 0.5 * 0.2, 1e-9));
+    });
+
+    testWidgets('painter paints background without throwing', (tester) async {
+      await tester.pumpWidget(_wrap(_stage(_multiLineLyrics(), () => 2000)));
+      await tester.pump(const Duration(milliseconds: 16));
+      final painter = _fumePainter(tester);
+      expect(painter.background, isNotNull);
+      expect(painter.backgroundView, isNotNull);
+      // Force a repaint (which exercises _paintFumeBackground on a real canvas).
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
+
+double _mix(double a, double b, double t) => a + (b - a) * t;

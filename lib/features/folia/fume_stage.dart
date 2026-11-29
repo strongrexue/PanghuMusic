@@ -254,15 +254,384 @@ double _easeInOutCubic(double t) => t < 0.5
 double _easeInCubic(double t) => t * t * t;
 
 /// FNV-1a hash + seeded value (fumeMath.ts hashString / seeded).
-double _fumeSeeded(int seed) {
+double _fumeSeeded(int seed) => _fumeSeededString(seed.toString());
+
+/// String-key overload of [_fumeSeeded] with the identical 32-bit FNV-1a loop
+/// (FumeBackground.ts hashString/seeded). Background shape keys carry a full
+/// `seed:worldWidth:worldHeight:index:suffix` string, so the hash must accept
+/// text rather than an int actor index.
+double _fumeSeededString(String input) {
   var hash = 0x811c9dc5;
-  final s = seed.toString();
-  for (var i = 0; i < s.length; i++) {
-    hash ^= s.codeUnitAt(i);
+  for (var i = 0; i < input.length; i++) {
+    hash ^= input.codeUnitAt(i);
     hash = (hash * 0x01000193) & 0xffffffff;
   }
   return (hash.abs() % 10000) / 10000;
 }
+
+// ---------------------------------------------------------------------------
+// Decorative background layer (FumeBackground.ts / fumeCameraStep.ts).
+// Immutable data + pure builders/pure geometry so the layer is testable
+// without a widget tree.
+// ---------------------------------------------------------------------------
+
+enum FumeBackgroundShapeKind { ring, square, cross, spark }
+
+enum FumeBackgroundShapeColor { secondary, accent }
+
+@immutable
+class FumeBackgroundShape {
+  const FumeBackgroundShape({
+    required this.id,
+    required this.kind,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.rotation,
+    required this.rotationSpeed,
+    required this.strokeWidth,
+    required this.opacity,
+    required this.color,
+    required this.depth,
+    this.ringGapStart,
+    this.ringGapSize,
+  });
+
+  final String id;
+  final FumeBackgroundShapeKind kind;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final double rotation;
+  final double rotationSpeed;
+  final double strokeWidth;
+  final double opacity;
+  final FumeBackgroundShapeColor color;
+  final double depth;
+  final double? ringGapStart;
+  final double? ringGapSize;
+}
+
+@immutable
+class FumeBackgroundScene {
+  const FumeBackgroundScene({
+    required this.width,
+    required this.height,
+    required this.shapes,
+  });
+
+  final double width;
+  final double height;
+  final List<FumeBackgroundShape> shapes;
+}
+
+@immutable
+class FumeBackgroundView {
+  const FumeBackgroundView({required this.x, required this.y, required this.scale});
+
+  final double x;
+  final double y;
+  final double scale;
+}
+
+typedef FumeBackgroundBounds = ({
+  double left,
+  double top,
+  double right,
+  double bottom
+});
+
+/// Paper-halo anchor for a base shape (choosePaperHaloAnchor :175-261):
+/// 22% land inside the paper band, the rest hug one of its four edges.
+Offset _backgroundAnchor({
+  required double left,
+  required double top,
+  required double right,
+  required double bottom,
+  required double worldWidth,
+  required double worldHeight,
+  required double width,
+  required double height,
+  required String seedKey,
+}) {
+  if (_fumeSeededString('$seedKey:inside-chance') < 0.22) {
+    return Offset(
+      _fumeClamp(
+          _fumeLerp(left + width * 0.12, right - width * 0.12,
+              _fumeSeededString('$seedKey:inside-x')),
+          0,
+          worldWidth),
+      _fumeClamp(
+          _fumeLerp(top + height * 0.12, bottom - height * 0.12,
+              _fumeSeededString('$seedKey:inside-y')),
+          0,
+          worldHeight),
+    );
+  }
+  final side = (_fumeSeededString('$seedKey:side') * 4).floor() % 4;
+  final overflowX =
+      width * _fumeLerp(0.16, 0.24, _fumeSeededString('$seedKey:overflow-x'));
+  final overflowY =
+      height * _fumeLerp(0.16, 0.24, _fumeSeededString('$seedKey:overflow-y'));
+  final jitterX =
+      width * _fumeLerp(-0.18, 0.18, _fumeSeededString('$seedKey:span-jitter-x'));
+  final jitterY = height *
+      _fumeLerp(-0.18, 0.18, _fumeSeededString('$seedKey:span-jitter-y'));
+  if (side == 0) {
+    return Offset(
+      _fumeClamp(left - overflowX, 0, worldWidth),
+      _fumeClamp(
+          _fumeLerp(top - height * 0.12, bottom + height * 0.12,
+                  _fumeSeededString('$seedKey:y')) +
+              jitterY,
+          0,
+          worldHeight),
+    );
+  }
+  if (side == 1) {
+    return Offset(
+      _fumeClamp(right + overflowX, 0, worldWidth),
+      _fumeClamp(
+          _fumeLerp(top - height * 0.12, bottom + height * 0.12,
+                  _fumeSeededString('$seedKey:y')) +
+              jitterY,
+          0,
+          worldHeight),
+    );
+  }
+  if (side == 2) {
+    return Offset(
+      _fumeClamp(
+          _fumeLerp(left - width * 0.12, right + width * 0.12,
+                  _fumeSeededString('$seedKey:x')) +
+              jitterX,
+          0,
+          worldWidth),
+      _fumeClamp(top - overflowY, 0, worldHeight),
+    );
+  }
+  return Offset(
+    _fumeClamp(
+        _fumeLerp(left - width * 0.12, right + width * 0.12,
+                _fumeSeededString('$seedKey:x')) +
+            jitterX,
+        0,
+        worldWidth),
+    _fumeClamp(bottom + overflowY, 0, worldHeight),
+  );
+}
+
+/// Builds the depth-sorted decorative shape scene
+/// (buildFumeBackgroundScene FumeBackground.ts:263-381): 8 base + 12 spark in
+/// landscape, 7 + 9 in portrait. Invalid sizes yield an empty scene.
+FumeBackgroundScene buildFumeBackgroundScene({
+  required Size viewport,
+  required Size world,
+  FumeBackgroundBounds? paperBounds,
+  required String seed,
+}) {
+  if (viewport.width <= 0 ||
+      viewport.height <= 0 ||
+      world.width <= 0 ||
+      world.height <= 0) {
+    return FumeBackgroundScene(
+      width: math.max(world.width, math.max(viewport.width, 1)),
+      height: math.max(world.height, math.max(viewport.height, 1)),
+      shapes: const <FumeBackgroundShape>[],
+    );
+  }
+
+  final worldWidth = math.max(world.width, viewport.width * 1.2);
+  final worldHeight = math.max(world.height, viewport.height * 1.2);
+  final baseUnit =
+      _fumeClamp(math.min(viewport.width, viewport.height) * 0.72, 320, 760);
+
+  final bounds = paperBounds ??
+      (
+        left: worldWidth * 0.24,
+        top: worldHeight * 0.18,
+        right: worldWidth * 0.76,
+        bottom: worldHeight * 0.82,
+      );
+  final left = _fumeClamp(math.min(bounds.left, bounds.right), 0, worldWidth);
+  final top = _fumeClamp(math.min(bounds.top, bounds.bottom), 0, worldHeight);
+  final right = _fumeClamp(math.max(bounds.left, bounds.right), 0, worldWidth);
+  final bottom = _fumeClamp(math.max(bounds.top, bounds.bottom), 0, worldHeight);
+
+  final landscape = worldWidth > worldHeight;
+  final shapeCount = landscape ? 8 : 7;
+  final sparkCount = landscape ? 12 : 9;
+  const kinds = <FumeBackgroundShapeKind>[
+    FumeBackgroundShapeKind.ring,
+    FumeBackgroundShapeKind.square,
+    FumeBackgroundShapeKind.cross,
+    FumeBackgroundShapeKind.ring,
+    FumeBackgroundShapeKind.square,
+    FumeBackgroundShapeKind.cross,
+  ];
+
+  final sparkLeft = worldWidth * 0.2;
+  final sparkRight = worldWidth * 0.8;
+  final sparkTop = worldHeight * 0.18;
+  final sparkBottom = worldHeight * 0.82;
+  final sparkAreaWidth = sparkRight - sparkLeft;
+  final sparkAreaHeight = sparkBottom - sparkTop;
+  final sparkColumns = math.max(
+      1,
+      math.sqrt(sparkCount * (worldWidth / math.max(worldHeight, 1))).ceil());
+  final sparkRows = (sparkCount / sparkColumns).ceil();
+  final cellWidth = sparkAreaWidth / sparkColumns;
+  final cellHeight = sparkAreaHeight / sparkRows;
+
+  final shapes = <FumeBackgroundShape>[];
+
+  for (var index = 0; index < shapeCount; index++) {
+    final localSeed = '$seed:$worldWidth:$worldHeight:$index';
+    final kind = kinds[index % kinds.length];
+    final width = baseUnit *
+        _fumeLerp(0.82, 1.36, _fumeSeededString('$localSeed:size'));
+    final height = width;
+    final anchor = _backgroundAnchor(
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
+      worldWidth: worldWidth,
+      worldHeight: worldHeight,
+      width: width,
+      height: height,
+      seedKey: localSeed,
+    );
+    final ring = kind == FumeBackgroundShapeKind.ring;
+    shapes.add(FumeBackgroundShape(
+      id: 'fume-bg-$index',
+      kind: kind,
+      x: anchor.dx,
+      y: anchor.dy,
+      width: width,
+      height: height,
+      rotation: _fumeLerp(-math.pi * 0.2, math.pi * 0.2,
+          _fumeSeededString('$localSeed:rotation')),
+      rotationSpeed: _fumeLerp(
+          -0.045, 0.045, _fumeSeededString('$localSeed:rotation-speed')),
+      strokeWidth: _fumeLerp(
+          0.25, 2.1, _fumeSeededString('$localSeed:stroke-width')),
+      opacity:
+          _fumeLerp(0.01, 0.16, _fumeSeededString('$localSeed:opacity')),
+      color: _fumeSeededString('$localSeed:color') > 0.5
+          ? FumeBackgroundShapeColor.accent
+          : FumeBackgroundShapeColor.secondary,
+      depth: _fumeSeededString('$localSeed:depth'),
+      ringGapStart: ring
+          ? _fumeLerp(-math.pi, math.pi,
+              _fumeSeededString('$localSeed:gap-start'))
+          : null,
+      ringGapSize: ring
+          ? _fumeLerp(math.pi * 0.12, math.pi * 0.24,
+              _fumeSeededString('$localSeed:gap-size'))
+          : null,
+    ));
+  }
+
+  for (var index = 0; index < sparkCount; index++) {
+    final localSeed = '$seed:$worldWidth:$worldHeight:spark:$index';
+    final width = baseUnit *
+        _fumeLerp(0.1, 0.24, _fumeSeededString('$localSeed:size'));
+    final column = index % sparkColumns;
+    final row = index ~/ sparkColumns;
+    final jitterX = _fumeLerp(
+            -0.32, 0.32, _fumeSeededString('$localSeed:jitter-x')) *
+        cellWidth;
+    final jitterY = _fumeLerp(
+            -0.32, 0.32, _fumeSeededString('$localSeed:jitter-y')) *
+        cellHeight;
+    shapes.add(FumeBackgroundShape(
+      id: 'fume-spark-$index',
+      kind: FumeBackgroundShapeKind.spark,
+      x: _fumeClamp(
+          sparkLeft + (column + 0.5) * cellWidth + jitterX,
+          sparkLeft,
+          sparkRight),
+      y: _fumeClamp(
+          sparkTop + (row + 0.5) * cellHeight + jitterY,
+          sparkTop,
+          sparkBottom),
+      width: width,
+      height: width,
+      rotation: _fumeLerp(
+          -math.pi, math.pi, _fumeSeededString('$localSeed:rotation')),
+      rotationSpeed: _fumeLerp(
+          -0.18, 0.18, _fumeSeededString('$localSeed:rotation-speed')),
+      strokeWidth: _fumeLerp(
+          0.75, 1.7, _fumeSeededString('$localSeed:stroke-width')),
+      opacity:
+          _fumeLerp(0.08, 0.22, _fumeSeededString('$localSeed:opacity')),
+      color: _fumeSeededString('$localSeed:color') > 0.5
+          ? FumeBackgroundShapeColor.accent
+          : FumeBackgroundShapeColor.secondary,
+      depth: _fumeSeededString('$localSeed:depth'),
+    ));
+  }
+
+  shapes.sort((a, b) => a.depth.compareTo(b.depth));
+  return FumeBackgroundScene(
+    width: worldWidth,
+    height: worldHeight,
+    shapes: shapes,
+  );
+}
+
+/// Camera-derived background view (fumeCameraStep.ts:377-412): trails the
+/// camera on x/y, sits a little lower and zooms less than the foreground.
+FumeBackgroundView resolveFumeBackgroundView({
+  required FumeBackgroundScene scene,
+  required FumeCameraSnapshot camera,
+  required Size viewport,
+}) {
+  const parallaxX = 0.9;
+  const parallaxY = 0.74;
+  const scaleFactor = 0.94;
+  const verticalRatio = 0.22;
+  const scaleMin = 0.22;
+  const scaleMax = 2.24;
+  final centerX = scene.width * 0.5;
+  final centerY = scene.height * 0.5;
+  final verticalOffset = _fumeClamp(
+    viewport.height * verticalRatio / math.max(camera.scale, 0.001),
+    48,
+    180,
+  );
+  return FumeBackgroundView(
+    x: _fumeLerp(centerX, camera.x, parallaxX),
+    y: _fumeLerp(centerY, camera.y, parallaxY) - verticalOffset,
+    scale: _fumeClamp(camera.scale * scaleFactor, scaleMin, scaleMax),
+  );
+}
+
+/// Per-depth parallax offset (FumeBackground.ts:495-502). layerResponse =
+/// mix(0.58, 1.16, depth), so (1-layerResponse) = 0.42 - 0.58*depth is zero at
+/// depth≈0.724 and negative above it: deeper shapes follow the foreground in
+/// reverse. Origin is the scene centre (backgroundCenterX/Y from the view).
+Offset fumeBackgroundParallaxOffset({
+  required FumeBackgroundView view,
+  required FumeBackgroundScene scene,
+  required double depth,
+  double strength = 0.72,
+}) {
+  final layerResponse = _fumeLerp(0.58, 1.16, depth);
+  final factor = (1 - layerResponse) * strength;
+  return Offset(
+    (view.x - scene.width * 0.5) * factor,
+    (view.y - scene.height * 0.5) * factor,
+  );
+}
+
+/// Blueprint rotation is radians/second on a seconds clock; the target runs
+/// on a millisecond clock, so divide by 1000 (FumeBackground.ts:510).
+double fumeBackgroundRotationAt(FumeBackgroundShape shape, int nowMs) =>
+    shape.rotation + (nowMs / 1000) * shape.rotationSpeed;
 
 int _graphemeCount(String text) => text.runes.length;
 
@@ -584,6 +953,48 @@ double _printedFrontierX(FumeBlock block, double frontier) {
   return block.lineWidths.isEmpty ? 0.0 : block.lineWidths.last;
 }
 
+/// Vertical focus inside a block: the centre of the render line holding the
+/// printed frontier, cross-faded to the neighbouring line near a line boundary
+/// (blueprint resolveSteppedBlockFocusPoint / resolveSmoothBlockFocusPoint y,
+/// fumeCamera.ts:43/84 and the crossLineBlendWindow=0.7 blend at :91-117).
+/// Uses the same visible-rune boundaries as the x frontier, so x and y always
+/// describe the same glyph. This is what makes the camera travel vertically
+/// across wrapped lines instead of only sliding horizontally.
+double _focusYForFrontier(FumeBlock block, double frontier) {
+  final lines = block.wrappedLines;
+  if (lines.isEmpty) return block.center.dy;
+  final lh = block.lineHeight;
+  final count = lines.length;
+  double lineCenterY(int i) => block.center.dy + (i + 0.5 - count / 2) * lh;
+
+  // Cumulative visible-rune end offset of each render line.
+  final ends = <double>[];
+  var seen = 0.0;
+  for (final line in lines) {
+    seen += line.runes.where((r) => !_isWhitespaceRune(r)).length;
+    ends.add(seen);
+  }
+  var idx = 0;
+  for (; idx < ends.length - 1; idx++) {
+    if (frontier <= ends[idx]) break;
+  }
+
+  var y = lineCenterY(idx);
+  const window = 0.7;
+  final lineStart = idx == 0 ? 0.0 : ends[idx - 1];
+  final lineEnd = ends[idx];
+  if (idx > 0 && frontier < lineStart + window) {
+    final blend = _easeInOutCubic(
+        _fumeClamp(1 - (frontier - lineStart) / window, 0, 1));
+    y = _fumeLerp(y, lineCenterY(idx - 1), blend);
+  } else if (idx < count - 1 && frontier > lineEnd - window) {
+    final blend = _easeInOutCubic(
+        _fumeClamp((frontier - (lineEnd - window)) / window, 0, 1));
+    y = _fumeLerp(y, lineCenterY(idx + 1), blend);
+  }
+  return y;
+}
+
 /// Camera focus point for the active line. Follows the printed glyph frontier
 /// (fumeCamera.ts resolveSteppedBlockFocusPoint / resolveSmoothBlockFocusPoint)
 /// instead of the block centre, so the camera keeps up with the reveal.
@@ -622,7 +1033,8 @@ Offset fumeFocusPoint(
   final baseX = block.center.dx - article.paperWidth / article.columnCount * 0.46;
   final lineX = _printedFrontierX(block, frontier);
   final x = baseX + lineX;
-  return Offset(x, block.center.dy);
+  final y = _focusYForFrontier(block, frontier);
+  return Offset(x, y);
 }
 
 /// Camera scale for a block: clamp(targetLineHeight / block.lineHeight,
@@ -786,6 +1198,194 @@ class FumePaintCache {
       _lines.removeWhere((k, _) => !keys.contains(k));
 }
 
+// ---------------------------------------------------------------------------
+// Background geometry + painting (FumeBackground.ts:79-131, 389-536)
+// ---------------------------------------------------------------------------
+
+/// Outlined geometry only — every shape is stroked, never filled.
+/// ring is an open ellipse with a gap, square a rect, cross a 12-point
+/// polygon, spark a 4-point star (FumeBackground.ts buildShapePath).
+Path _buildShapePath(FumeBackgroundShape shape) {
+  final path = Path();
+  switch (shape.kind) {
+    case FumeBackgroundShapeKind.ring:
+      final gapStart = shape.ringGapStart ?? -math.pi * 0.18;
+      final gapSize =
+          _fumeClamp(shape.ringGapSize ?? math.pi * 0.2, 0.18, math.pi * 0.6);
+      path.addArc(
+        Rect.fromCircle(center: Offset.zero, radius: shape.width * 0.5),
+        gapStart + gapSize,
+        math.pi * 2 - gapSize,
+      );
+      break;
+    case FumeBackgroundShapeKind.square:
+      final s = shape.width;
+      path.addRect(Rect.fromLTWH(-s * 0.5, -s * 0.5, s, s));
+      break;
+    case FumeBackgroundShapeKind.cross:
+      final s = shape.width;
+      final arm = s * 0.3;
+      path
+        ..moveTo(-arm, -s * 0.5)
+        ..lineTo(arm, -s * 0.5)
+        ..lineTo(arm, -arm)
+        ..lineTo(s * 0.5, -arm)
+        ..lineTo(s * 0.5, arm)
+        ..lineTo(arm, arm)
+        ..lineTo(arm, s * 0.5)
+        ..lineTo(-arm, s * 0.5)
+        ..lineTo(-arm, arm)
+        ..lineTo(-s * 0.5, arm)
+        ..lineTo(-s * 0.5, -arm)
+        ..lineTo(-arm, -arm)
+        ..close();
+      break;
+    case FumeBackgroundShapeKind.spark:
+      final outer = shape.width * 0.5;
+      final inner = shape.width * 0.13;
+      path
+        ..moveTo(0, -outer)
+        ..lineTo(inner, -inner)
+        ..lineTo(outer, 0)
+        ..lineTo(inner, inner)
+        ..lineTo(0, outer)
+        ..lineTo(-inner, inner)
+        ..lineTo(-outer, 0)
+        ..lineTo(-inner, -inner)
+        ..close();
+      break;
+  }
+  return path;
+}
+
+Color _fumeBgColor(Color color, double alpha) =>
+    color.withValues(alpha: _fumeClamp(alpha, 0, 1));
+
+  Shader _fumeBgGradient(
+  FumeBackgroundShape shape,
+  FoliaTheme theme,
+  double opacity,
+) {
+  final secondary = theme.secondaryColor;
+  final accent = theme.accent;
+  return ui.Gradient.linear(
+    Offset(-shape.width * 0.55, -shape.height * 0.28),
+    Offset(shape.width * 0.55, shape.height * 0.28),
+    <Color>[
+      _fumeBgColor(secondary, opacity * 0.18),
+      _fumeBgColor(Color.lerp(secondary, accent, 0.24)!, opacity * 0.58),
+      _fumeBgColor(Color.lerp(secondary, accent, 0.62)!, opacity * 0.92),
+      _fumeBgColor(accent, opacity * 0.7),
+    ],
+    const <double>[0, 0.28, 0.54, 1],
+  );
+}
+
+/// Strokes every background shape in depth order over the caller's already
+/// translated/scaled background camera transform. audioScale/boost stay at 1
+/// because the target has no audio-band data stream (blueprint's undefined
+/// band branch). [objectOpacityMultiplier] is tuning.backgroundObjectOpacity*2.
+void _paintFumeBackground({
+  required Canvas canvas,
+  required FumeBackgroundScene scene,
+  required FoliaTheme theme,
+  required int nowMs,
+  required FumeBackgroundView view,
+  required double objectOpacityMultiplier,
+  double parallaxStrength = 0.72,
+}) {
+  final resolvedMultiplier = _fumeClamp(objectOpacityMultiplier, 0, 2);
+  for (final shape in scene.shapes) {
+    // No audio band data in the target port → audioScale/boost are 1.
+    const audioScale = 1.0;
+    const audioOpacityBoost = 1.0;
+    final shapeColor = shape.color == FumeBackgroundShapeColor.accent
+        ? theme.accent
+        : theme.secondaryColor;
+
+    final parallax = fumeBackgroundParallaxOffset(
+      view: view,
+      scene: scene,
+      depth: shape.depth,
+      strength: parallaxStrength,
+    );
+    final renderedX = shape.x + parallax.dx;
+    final renderedY = shape.y + parallax.dy;
+    final renderedWidth = shape.width * audioScale;
+    final renderedHeight = shape.height * audioScale;
+    final rotation = fumeBackgroundRotationAt(shape, nowMs);
+
+    canvas.save();
+    canvas.translate(renderedX, renderedY);
+    canvas.rotate(rotation);
+
+    if (shape.kind == FumeBackgroundShapeKind.spark) {
+      final path = _buildShapePath(shape);
+      final opacity = _fumeClamp(
+          shape.opacity * audioOpacityBoost * resolvedMultiplier, 0, 0.42);
+      // shadowBlur = 10 * audioScale (audioScale = 1).
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = shape.strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..color = _fumeBgColor(
+              shapeColor, shape.opacity * 0.75 * resolvedMultiplier)
+          ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 10),
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = shape.strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..color = _fumeBgColor(shapeColor, opacity),
+      );
+    } else {
+      final drawn = FumeBackgroundShape(
+        id: shape.id,
+        kind: shape.kind,
+        x: renderedX,
+        y: renderedY,
+        width: renderedWidth,
+        height: renderedHeight,
+        rotation: rotation,
+        rotationSpeed: shape.rotationSpeed,
+        strokeWidth: shape.strokeWidth,
+        opacity: shape.opacity,
+        color: shape.color,
+        depth: shape.depth,
+        ringGapStart: shape.ringGapStart,
+        ringGapSize: shape.ringGapSize,
+      );
+      final opacity = _fumeClamp(
+          shape.opacity * audioOpacityBoost * resolvedMultiplier, 0, 0.42);
+      final baseWidth = math.max(shape.strokeWidth * 0.28, 0.14);
+      final topWidth = math.max(shape.strokeWidth * 0.92, 0.78);
+      final path = _buildShapePath(drawn);
+      // One path, stroked twice with bottom/top gradients.
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = baseWidth
+          ..strokeCap = StrokeCap.round
+          ..shader = _fumeBgGradient(drawn, theme, opacity * 0.56),
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = topWidth
+          ..strokeCap = StrokeCap.round
+          ..shader = _fumeBgGradient(drawn, theme, opacity),
+      );
+    }
+    canvas.restore();
+  }
+}
+
 class FumePainter extends CustomPainter {
   FumePainter({
     required this.article,
@@ -799,6 +1399,8 @@ class FumePainter extends CustomPainter {
     required this.wordsByBlock,
     required this.glyphsByBlock,
     required this.paintCache,
+    this.background,
+    this.backgroundView,
   });
 
   final FumeArticle article;
@@ -809,6 +1411,11 @@ class FumePainter extends CustomPainter {
   final FumeTuning tuning;
   final FoliaLyricsFontSettings font;
   final Size viewport;
+
+  /// Decorative background layer scene + resolved camera view. Null when the
+  /// stage has no background to paint; optional so existing painters stay valid.
+  final FumeBackgroundScene? background;
+  final FumeBackgroundView? backgroundView;
 
   /// Cached per-block per-word / per-glyph split (same object as the layout cache).
   final Map<int, List<SonnetWord>> wordsByBlock;
@@ -961,9 +1568,30 @@ class FumePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (article.blocks.isEmpty) return;
+    final scene = background;
+    final bgView = backgroundView;
+    if (article.blocks.isEmpty && scene == null) return;
     final cx = viewport.width / 2;
     final cy = viewport.height / 2;
+
+    // Decorative background sits behind the foreground camera transform.
+    if (scene != null && bgView != null) {
+      canvas.save();
+      canvas.translate(cx, cy);
+      canvas.scale(bgView.scale);
+      canvas.translate(-bgView.x, -bgView.y);
+      _paintFumeBackground(
+        canvas: canvas,
+        scene: scene,
+        theme: theme,
+        nowMs: nowMs,
+        view: bgView,
+        objectOpacityMultiplier: tuning.backgroundObjectOpacity * 2,
+      );
+      canvas.restore();
+    }
+
+    if (article.blocks.isEmpty) return;
 
     // Paper-space rectangle currently visible. Margin tightened to one line
     // height so a long article does not repaint in full every frame.
@@ -1078,7 +1706,10 @@ class FumePainter extends CustomPainter {
       old.camera.scale != camera.scale ||
       old.article.blocks.length != article.blocks.length ||
       old.tuning != tuning ||
-      old.theme != theme;
+      old.theme != theme ||
+      old.viewport != viewport ||
+      old.background != background ||
+      old.backgroundView != backgroundView;
 }
 
 // ---------------------------------------------------------------------------
@@ -1107,6 +1738,11 @@ class _FumeStageState extends State<FumeStageWidget>
   FumeLayout? _layout;
   FumePaintCache _paintCache = FumePaintCache();
   Size _viewport = Size.zero;
+
+  /// Cached decorative-background scene, rebuilt only when its inputs change
+  /// (viewport / article paper size / theme seed).
+  FumeBackgroundScene? _backgroundScene;
+  String? _backgroundSceneKey;
 
   final FumeCameraState _camera = FumeCameraState();
   Duration _lastTick = Duration.zero;
@@ -1319,6 +1955,35 @@ class _FumeStageState extends State<FumeStageWidget>
         final article = layout.article;
         final visuals = _computeVisuals(nowMs, layout);
 
+        // Decorative background scene is stable across frames; rebuild only
+        // when viewport, paper size or theme seed change.
+        final bgKey = '${viewport.width.toInt()}x${viewport.height.toInt()}|'
+            '${article.paperWidth.toInt()}x${article.paperHeight.toInt()}|'
+            '${theme.name}';
+        if (_backgroundSceneKey != bgKey || _backgroundScene == null) {
+          _backgroundScene = buildFumeBackgroundScene(
+            viewport: viewport,
+            world: Size(
+              math.max(article.paperWidth, viewport.width * 1.8),
+              math.max(article.paperHeight, viewport.height * 1.8),
+            ),
+            seed: theme.name,
+          );
+          _backgroundSceneKey = bgKey;
+        }
+        final backgroundScene = _backgroundScene;
+        final backgroundView = backgroundScene == null
+            ? null
+            : resolveFumeBackgroundView(
+                scene: backgroundScene,
+                camera: FumeCameraSnapshot(
+                  x: _camera.x,
+                  y: _camera.y,
+                  scale: _camera.scale,
+                ),
+                viewport: viewport,
+              );
+
         return CustomPaint(
           painter: FumePainter(
             article: article,
@@ -1336,6 +2001,8 @@ class _FumeStageState extends State<FumeStageWidget>
             wordsByBlock: layout.wordsByBlock,
             glyphsByBlock: layout.glyphsByBlock,
             paintCache: _paintCache,
+            background: backgroundScene,
+            backgroundView: backgroundView,
           ),
           child: const SizedBox.expand(),
         );
