@@ -53,6 +53,7 @@
 
 - 先看 `git log --oneline` / `--stat`
 - 先查提示词和历史，已定论的不重查
+- 交付物命名前缀一律 `PanghuMusic`（项目已更名，禁止再用 `MuyinMusic`）；按 commit 短 hash 标识，例：`PanghuMusic-folia-f4b7f79-arm64-v8a.apk`
 
 
 ### 3.5 压缩触发（新增）
