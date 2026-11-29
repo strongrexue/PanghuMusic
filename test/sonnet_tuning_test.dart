@@ -300,15 +300,18 @@ void main() {
     testWidgets('shows all SonnetTuning groups + common background',
         (tester) async {
       await pumpDrawer(tester);
+      // 默认停在「动画」tab：动态与构图 / 后处理 / 显示内容 /
+      // 倍率乘子 / 推镜裂光。
       for (final title in [
         '动态与构图',
         '后处理',
         '显示内容',
         '倍率乘子',
-        '通用背景',
       ]) {
         expect(find.text(title), findsOneWidget);
       }
+      // 「推镜裂光」既是 _Group 标题，也是组内开关 label。
+      expect(find.text('推镜裂光'), findsNWidgets(2));
       // Blueprint labels, not the tunable names.
       expect(find.text('镜头运动强度'), findsOneWidget);
       // '文字动势' appears twice: the tuning slider and the
@@ -318,16 +321,26 @@ void main() {
       expect(find.text('整体后处理滤镜'), findsOneWidget);
       expect(find.text('外层边框'), findsOneWidget);
       expect(find.text('仅显示文字'), findsOneWidget);
-      expect(find.text('禁用暗角'), findsOneWidget);
-      expect(find.text('添加封面色彩'), findsOneWidget);
-      expect(find.text('恢复默认'), findsOneWidget);
+      expect(find.text('默认'), findsOneWidget);
       // Folium tunables (multipliers, identity x1).
       expect(find.text('镜头幅度'), findsOneWidget);
       expect(find.text('呼吸浮动'), findsOneWidget);
       expect(find.text('转场故障'), findsOneWidget);
       // 11 tunables at identity, plus typographyMotion, mgDensity
-      // and the lens-tear strength.
+      // and the lens-tear strength — all visible on the 动画 tab.
       expect(find.text('×1.00'), findsNWidgets(14));
+      // 通用背景组在「背景」tab，切过去再断言。
+      await tester.tap(find.widgetWithText(Tab, '背景'));
+      await tester.pumpAndSettle();
+      for (final title in [
+        '通用背景',
+        '禁用暗角',
+        '隐藏通用几何背景',
+        '添加封面色彩',
+        '叠层透明度',
+      ]) {
+        expect(find.text(title), findsOneWidget);
+      }
     });
 
     testWidgets('toggling a switch updates the tuning live', (tester) async {
@@ -343,8 +356,8 @@ void main() {
 
     testWidgets('header does not overflow at phone-landscape width',
         (tester) async {
-      // 800dp landscape phone: drawer is 360dp wide; title +
-      // 恢复默认 + × must fit without a RenderFlex overflow.
+      // 800dp landscape phone: drawer is 300dp wide; title +
+      // 默认 button must fit without a RenderFlex overflow.
       tester.view.physicalSize = const Size(500, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -362,9 +375,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('舞台参数 · 商籁'), findsOneWidget);
-      expect(find.text('恢复默认'), findsOneWidget);
-      expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+      expect(find.text('舞台参数 · 商籁 · 动画'), findsOneWidget);
+      expect(find.text('默认'), findsOneWidget);
     });
 
     testWidgets('reset restores blueprint defaults', (tester) async {
@@ -377,8 +389,8 @@ void main() {
           .update((t) => t.copyWith(cameraIntensity: 0.1, showGuide: false));
       await tester.pump();
       expect(find.text('×0.10'), findsOneWidget);
-      await tester.tap(find.text('恢复默认'));
-      await tester.pump();
+      await tester.tap(find.text('默认'));
+      await tester.pumpAndSettle();
       expect(container.read(sonnetTuningProvider), SonnetTuning.defaults);
       expect(find.text('×0.70'), findsOneWidget);
     });

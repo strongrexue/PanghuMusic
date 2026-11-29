@@ -18,8 +18,8 @@ import 'sonnet_tuning.dart';
 // 商籁参数抽屉（方案 B：右侧抽屉，⋯ 菜单 → 舞台参数）。
 //
 // 结构：顶部「样式网格」切换 foliaStyleId，下方 5 个 tab：
-//   歌词动画 / 背景 / 字体 / 字幕 / 全局。
-// 歌词动画 tab 收纳随样式变的内容（动态与构图、后处理、显示内容、
+//   动画 / 背景 / 字体 / 字幕 / 全局。
+// 动画 tab 收纳随样式变的内容（动态与构图、后处理、显示内容、
 // 倍率乘子(11)、推镜裂光）；背景 tab 收纳背景选择网格与通用背景；
 // 字体 tab 收纳 FoliaLyricsFontSettings 控件（含 ttf/otf 自定义字体）；
 // 字幕 tab 收纳 FoliaSubtitleSettings 控件；全局 tab 收纳智能动感
@@ -36,10 +36,10 @@ import 'sonnet_tuning.dart';
 // smartBeatSettingsProvider / gyroTiltSettingsProvider，
 // 舞台页 watch 到后实时重建舞台。
 //
-// 宽：屏宽 ×45%，夹在 360–540dp 之间。800dp 横屏手机上是
-// 360dp（占屏 45%），舞台左侧留 440dp（55%）；宽屏封顶
-// 540dp。下限 360dp 保证滑块行可用。
-const List<String> _foliaParamTabs = ['歌词动画', '背景', '字体', '字幕', '全局'];
+// 宽：屏宽 ×40%，夹在 300–460dp 之间。800dp 横屏手机上是
+// 320dp（占屏 40%），舞台左侧留 480dp（60%）；宽屏封顶
+// 460dp。下限 300dp 保证滑块行可用。
+const List<String> _foliaParamTabs = ['动画', '背景', '字体', '字幕', '全局'];
 
 // 内置字体样式到 Flutter  fontFamily 名的映射（仅预览用，字体是否可用
 // 取决于系统/打包资源，见文末说明）。
@@ -95,7 +95,7 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
     );
     final styleLabel = foliaStageRegistry.byId(foliaStyleId)?.label ?? '商籁';
     final scheme = Theme.of(context).colorScheme;
-    final width = (MediaQuery.sizeOf(context).width * 0.45).clamp(360.0, 540.0);
+    final width = (MediaQuery.sizeOf(context).width * 0.40).clamp(300.0, 460.0);
     // 磨砂玻璃：BackdropFilter 模糊背后的舞台 + 半透明 surface。
     // surface 本身跟随亮暗（浅色白玻璃、深色黑玻璃）。模糊取
     // 10px：背后舞台一直在动，强度再大就吃性能；再小则看不出
@@ -150,11 +150,6 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                           .read(foliaSubtitleSettingsProvider.notifier)
                           .resetToDefaults();
                     },
-                    onClose: () =>
-                        ref
-                                .read(foliaParamsDrawerVisibleProvider.notifier)
-                                .state =
-                            false,
                   ),
                   // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
                   // 现在注册表只有 sonnet 一项，网格照样渲染。
@@ -173,7 +168,14 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                     controller: _tabController,
                     labelColor: scheme.primary,
                     indicatorColor: scheme.primary,
+                    indicatorWeight: 2,
+                    labelStyle: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    unselectedLabelStyle: const TextStyle(fontSize: 13),
                     unselectedLabelColor: scheme.onSurfaceVariant,
+                    dividerColor: scheme.outlineVariant.withValues(alpha: 0.4),
                     tabs: [for (final name in _foliaParamTabs) Tab(text: name)],
                   ),
                   Expanded(
@@ -244,8 +246,12 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                                         ),
                                       ),
                                   contentPadding: EdgeInsets.zero,
+                                  dense: true,
                                 ),
-                                ..._postSliders(context, ref, tuning),
+                                // 总开关关掉时折叠其下 7 个后处理滑块
+                                // （与字体/字幕 tab 的 if 折叠风格一致）。
+                                if (tuning.postProcessEnabled)
+                                  ..._postSliders(context, ref, tuning),
                               ],
                             ),
                             _Group(
@@ -364,21 +370,26 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                                             s.copyWith(lensTearEnabled: value),
                                       ),
                                 ),
-                                _SliderRow(
-                                  label: '推镜裂光强度',
-                                  value: smartBeat.lensTearStrength,
-                                  min: 0,
-                                  max: 2,
-                                  divisions: 20,
-                                  format: _times,
-                                  enabled: smartBeat.lensTearEnabled,
-                                  onChanged: (value) => ref
-                                      .read(smartBeatSettingsProvider.notifier)
-                                      .update(
-                                        (s) =>
-                                            s.copyWith(lensTearStrength: value),
-                                      ),
-                                ),
+                                // 开关关掉时折叠强度滑块（与后处理、
+                                // 字体/字幕 tab 的 if 折叠风格一致）。
+                                if (smartBeat.lensTearEnabled)
+                                  _SliderRow(
+                                    label: '推镜裂光强度',
+                                    value: smartBeat.lensTearStrength,
+                                    min: 0,
+                                    max: 2,
+                                    divisions: 20,
+                                    format: _times,
+                                    onChanged: (value) => ref
+                                        .read(
+                                          smartBeatSettingsProvider.notifier,
+                                        )
+                                        .update(
+                                          (s) => s.copyWith(
+                                            lensTearStrength: value,
+                                          ),
+                                        ),
+                                  ),
                                 if (!smartBeat.active)
                                   const _Note('推镜裂光需先把模式设为「开启」才生效。'),
                               ],
@@ -1119,7 +1130,13 @@ class _TileGrid extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(label, style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -1160,11 +1177,11 @@ class _Tile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: selected
-              ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              ? scheme.secondaryContainer
+              : scheme.surfaceContainerHighest.withValues(alpha: 0.44),
           border: Border.all(
             color: selected
-                ? scheme.primary
+                ? scheme.secondary
                 : scheme.outlineVariant.withValues(alpha: 0.5),
           ),
           borderRadius: BorderRadius.circular(8),
@@ -1172,7 +1189,7 @@ class _Tile extends StatelessWidget {
         child: Text(
           label,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
+            color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
           ),
         ),
       ),
@@ -1207,11 +1224,11 @@ class _FontTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
           color: selected
-              ? scheme.primaryContainer
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              ? scheme.secondaryContainer
+              : scheme.surfaceContainerHighest.withValues(alpha: 0.44),
           border: Border.all(
             color: selected
-                ? scheme.primary
+                ? scheme.secondary
                 : scheme.outlineVariant.withValues(alpha: 0.5),
           ),
           borderRadius: BorderRadius.circular(8),
@@ -1222,7 +1239,7 @@ class _FontTile extends StatelessWidget {
             Text(
               label,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
+                color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
               ),
             ),
             const SizedBox(height: 4),
@@ -1233,7 +1250,7 @@ class _FontTile extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 fontFamily: fontFamily,
                 fontSize: 11,
-                color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
+                color: selected ? scheme.onSecondaryContainer : scheme.onSurface,
               ),
             ),
           ],
@@ -1247,43 +1264,42 @@ class _Header extends StatelessWidget {
   const _Header({
     required this.title,
     required this.onReset,
-    required this.onClose,
   });
 
   final String title;
   final VoidCallback onReset;
-  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
       child: Row(
         children: [
-          // 标题可省：窄抽屉里标题 + 恢复默认 + × 三者不能互相挤截。
-          Flexible(
+          // 标题可省：窄抽屉里标题 + 默认按钮不能互相挤截。
+          // 样式对齐 app 系统：标题用 titleLarge 加粗并取 onSurface，
+          // 收敛层级、避免默认主题下标题发灰发飘。
+          Expanded(
             child: Text(
               title,
-              style: Theme.of(context).textTheme.titleLarge,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
               overflow: TextOverflow.ellipsis,
               maxLines: 1,
             ),
           ),
+          // 「默认」紧凑按钮：收掉多余内边距，对齐 app 设置的
+          // 轻量文字按钮风格。关闭改走舞台 scrim，不再放 × 键。
           TextButton(
             onPressed: onReset,
-            // 紧凑按钮：默认 TextButton 的最小尺寸会在窄抽屉里
-            // 把「恢复默认」四个字截断，收掉内边距与点击区。
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               minimumSize: const Size(0, 36),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text('恢复默认'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close_rounded),
-            tooltip: '关闭',
-            onPressed: onClose,
+            child: const Text('默认'),
           ),
         ],
       ),
@@ -1299,13 +1315,20 @@ class _Group extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.only(top: 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const Divider(height: 12),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
+          ),
+          Divider(height: 16, color: scheme.outlineVariant.withValues(alpha: 0.4)),
           ...children,
         ],
       ),

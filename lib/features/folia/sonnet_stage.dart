@@ -247,12 +247,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
   // the alpha component of the mono-glitch frame.
   ui.FragmentProgram? _glitchProgram;
 
-  // Scene-wide post-process shader (Impeller only). Null until
-  // loaded, or on backends that cannot run it — the shader passes
-  // (RGB shift, lens distortion/dispersion, halftone) are then
-  // skipped; the widget-level passes (grain, contrast, vignette)
-  // still apply.
+  // Scene-wide post-process shaders (Impeller only). Null until loaded,
+  // or on backends that cannot run them — those passes are then skipped.
+  // Pass A = lens distortion + radial dispersion; Pass B = RGB shift +
+  // halftone + analytic vignette. Grain/contrast are widget-level passes.
   ui.FragmentProgram? _postProgram;
+  ui.FragmentProgram? _printProgram;
 
   @override
   void initState() {
@@ -260,6 +260,7 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
     _compile();
     _loadGlitchProgram();
     _loadPostProgram();
+    _loadPrintProgram();
     _ticker = createTicker((_) {
       if (mounted) setState(() {});
     });
@@ -367,43 +368,56 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
       );
       if (mounted) setState(() => _postProgram = program);
     } catch (_) {
-      // Shader unavailable: the four shader post passes are
-      // skipped; grain, contrast and vignette still apply.
+      // Lens/dispersion pass unavailable; skipped on this backend.
+    }
+  }
+
+  Future<void> _loadPrintProgram() async {
+    try {
+      final program = await ui.FragmentProgram.fromAsset(
+        'shaders/sonnet_print.frag',
+      );
+      if (mounted) setState(() => _printProgram = program);
+    } catch (_) {
+      // RGB shift / halftone / vignette pass unavailable; skipped.
     }
   }
 
   /// Scene-wide post-process stack (blueprint SonnetTuning).
   /// Off by default: with the master switch off this returns the
   /// child untouched — zero extra layers on the normal path.
-  /// Order follows the blueprint's filter stack: shader passes
-  /// first, then contrast, then grain and vignette overlays.
+  /// Chain order follows sonnetPostProcess.ts:100-141:
+  ///   lens/dispersion (Pass A) -> noise -> contrast -> print (Pass B).
   Widget _applyPostProcess(Widget child) {
     final tuning = widget.stage.sonnetTuning;
     if (!tuning.postProcessEnabled) return child;
     var scene = child;
-    // Shader passes (RGB shift, lens distortion/dispersion,
-    // halftone) share one fragment program; 0 = pass-through per
-    // effect. Uniform layout: vec2 uSize is set by the engine;
-    // float uRgbShift is slot 2, uLensDistortion 3,
-    // uLensDispersion 4, uHalftone 5.
-    final needsShader =
-        tuning.postProcessRgbShift > 0 ||
+    final shaderSupported = ui.ImageFilter.isShaderFilterSupported;
+
+    // Pass A — lens distortion + radial dispersion (sonnetLensFilter.ts).
+    // Uniform layout: vec2 uSize is engine-set (slots 0-1);
+    // uLensDistortion slot 2, uLensDispersion slot 3.
+    final needsLens =
         tuning.postProcessLensDistortion > 0 ||
-        tuning.postProcessLensDispersion > 0 ||
-        tuning.postProcessHalftone > 0;
-    if (needsShader &&
-        _postProgram != null &&
-        ui.ImageFilter.isShaderFilterSupported) {
-      final shader = _postProgram!.fragmentShader();
-      shader.setFloat(2, tuning.postProcessRgbShift);
-      shader.setFloat(3, tuning.postProcessLensDistortion);
-      shader.setFloat(4, tuning.postProcessLensDispersion);
-      shader.setFloat(5, tuning.postProcessHalftone);
+        tuning.postProcessLensDispersion > 0;
+    if (needsLens && _postProgram != null && shaderSupported) {
+      final shader = _postProgram!.fragmentShader()
+        ..setFloat(2, tuning.postProcessLensDistortion)
+        ..setFloat(3, tuning.postProcessLensDispersion);
       scene = ImageFiltered(
         imageFilter: ui.ImageFilter.shader(shader),
         child: scene,
       );
     }
+
+    // Noise (blueprint pixi.NoiseFilter, grain * 0.35) as a widget overlay.
+    if (tuning.postProcessGrain > 0) {
+      scene = Stack(
+        fit: StackFit.expand,
+        children: [scene, _SonnetGrainOverlay(amount: tuning.postProcessGrain)],
+      );
+    }
+
     // Contrast boost: blueprint applies contrast as an additive amount
     // (postProcessContrast * 0.5 → matrix scale 1 + amount). Identity at 0.
     if (tuning.postProcessContrast > 0) {
@@ -419,41 +433,25 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
         child: scene,
       );
     }
-    // Grain + vignette ride on top as overlays (no extra raster
-    // of the scene itself). The vignette follows the blueprint's
-    // smoothstep(0.52, 1.08, len) darkening (sonnetPrintFilters.ts:
-    // 98-107), scaled by amount * 0.6.
-    if (tuning.postProcessGrain > 0 || tuning.postProcessVignette > 0) {
-      // RadialGradient radius is a fraction of the shortest side; the
-      // blueprint's aspect-corrected length equals dist/shortestSide on
-      // landscape, so radius 1.0 maps stop t directly to blueprint r.
-      // Weights are smoothstep(0.52, 1.08, t) sampled at each stop.
-      const vignetteStops = <double>[0.52, 0.60, 0.68, 0.76, 0.84, 0.92, 1.0];
-      const vignetteWeights = <double>[0.0, 0.0554, 0.1983, 0.3936, 0.6064, 0.8017, 0.9446];
-      final vignetteAlpha = (0.6 * tuning.postProcessVignette).clamp(0.0, 1.0);
-      scene = Stack(
-        fit: StackFit.expand,
-        children: [
-          scene,
-          if (tuning.postProcessGrain > 0)
-            _SonnetGrainOverlay(amount: tuning.postProcessGrain),
-          if (tuning.postProcessVignette > 0)
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment.center,
-                    radius: 1.0,
-                    colors: [
-                      for (final w in vignetteWeights)
-                        Colors.black.withValues(alpha: w * vignetteAlpha),
-                    ],
-                    stops: vignetteStops,
-                  ),
-                ),
-              ),
-            ),
-        ],
+
+    // Pass B — RGB shift + halftone + analytic vignette
+    // (sonnetPrintFilters.ts). Pointwise operations fuse losslessly;
+    // the vignette uses smoothstep(0.52,1.08,len)*amount*0.6 with
+    // aspect-corrected coords, so portrait and landscape both match.
+    // Uniform layout: uSize engine-set (0-1); uRgbShift slot 2,
+    // uHalftone slot 3, uVignette slot 4.
+    final needsPrint =
+        tuning.postProcessRgbShift > 0 ||
+        tuning.postProcessHalftone > 0 ||
+        tuning.postProcessVignette > 0;
+    if (needsPrint && _printProgram != null && shaderSupported) {
+      final shader = _printProgram!.fragmentShader()
+        ..setFloat(2, tuning.postProcessRgbShift)
+        ..setFloat(3, tuning.postProcessHalftone)
+        ..setFloat(4, tuning.postProcessVignette);
+      scene = ImageFiltered(
+        imageFilter: ui.ImageFilter.shader(shader),
+        child: scene,
       );
     }
     return scene;
