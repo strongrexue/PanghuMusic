@@ -262,6 +262,49 @@ void main() {
     });
   });
 
+  group('FoliaVignette gradient', () {
+    // Regression for the "fixed circle" on the vignette: a plain 2-stop
+    // linear RadialGradient has a slope discontinuity at its 40% stop,
+    // which quantises into a visible hairline ring on 8-bit screens.
+    // The fix keeps the blueprint's farthest-corner radius / 40% start /
+    // 0.6 end alpha but eases alpha in with a smoothstep curve.
+    testWidgets('alpha ramps in smoothly (no 2-stop hard ring)', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: SizedBox(width: 1360, height: 630, child: FoliaVignette()),
+        ),
+      );
+      final box = tester.widget<DecoratedBox>(
+        find.descendant(
+          of: find.byType(FoliaVignette),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      final gradient = (box.decoration as BoxDecoration).gradient
+          as RadialGradient;
+      // Eased into many stops rather than a bare 2-stop linear ramp.
+      expect(gradient.stops!.length, greaterThan(2));
+      expect(gradient.colors.length, gradient.stops!.length);
+      expect(gradient.stops!.first, closeTo(0.4, 0.0001));
+      expect(gradient.stops!.last, closeTo(1.0, 0.0001));
+      // Blueprint endpoints: transparent at 40%, black 0x99 (60%) at edge.
+      int alphaOf(Color c) => (c.a * 255).round().clamp(0, 255);
+      expect(alphaOf(gradient.colors.first), 0);
+      expect(alphaOf(gradient.colors.last), 0x99);
+      // Monotonic alpha, and ease-in: the first increment is much
+      // smaller than the middle/last ones (smoothstep slope ~0 at start).
+      final alphas = gradient.colors.map(alphaOf).toList();
+      for (var i = 1; i < alphas.length; i++) {
+        expect(alphas[i], greaterThanOrEqualTo(alphas[i - 1]));
+      }
+      final firstStep = alphas[1] - alphas[0];
+      final midStep = alphas[alphas.length ~/ 2] -
+          alphas[alphas.length ~/ 2 - 1];
+      expect(firstStep, lessThan(midStep));
+      expect(firstStep, lessThan(2)); // near-zero slope at the 40% stop
+    });
+  });
+
   group('registry', () {
     test('registerFoliaStyles registers the common background', () {
       final registry = FoliaStageRegistry();

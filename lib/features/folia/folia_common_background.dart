@@ -253,13 +253,32 @@ class FoliaVignette extends StatelessWidget {
         final shortest = w < h ? w : h;
         final farthestCorner = math.sqrt(w * w + h * h) / 2;
         final radius = shortest > 0 ? farthestCorner / shortest : 1.0;
+        // Blueprint (GeometricBackground.tsx:112-119) is a smooth CSS
+        // radial-gradient(`transparent 40%, rgba(0,0,0,0.6) 100%`),
+        // which the browser dithers. A plain 2-stop Flutter
+        // RadialGradient has a slope discontinuity at the 40% stop: on
+        // 8-bit screens it quantises into a visible hairline ring at
+        // 0.4 * radius (exactly the "fixed circle" users saw). Keep the
+        // blueprint's farthest-corner radius, 40% start and 0.6 end
+        // alpha, but ease alpha in with a smoothstep curve whose slope
+        // starts at zero, so no iso-line ring is drawn.
+        const steps = 32;
+        final colors = List<Color>.generate(steps + 1, (i) {
+          final t = i / steps;
+          final eased = t * t * (3 - 2 * t);
+          return Color.fromARGB((eased * 0x99).round(), 0, 0, 0);
+        });
+        final stops = List<double>.generate(
+          steps + 1,
+          (i) => 0.4 + 0.6 * (i / steps),
+        );
         return DecoratedBox(
           decoration: BoxDecoration(
             gradient: RadialGradient(
               center: Alignment.center,
               radius: radius,
-              colors: const [Colors.transparent, Color(0x99000000)],
-              stops: const [0.4, 1.0],
+              colors: colors,
+              stops: stops,
             ),
           ),
         );
