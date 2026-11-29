@@ -10,6 +10,7 @@ import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
 import 'folia_word_colors.dart';
 import 'sonnet_motion.dart';
+import 'sonnet_tuning.dart';
 
 /// Tilt（倾诉）stage, ported from the Folia blueprint
 /// (src/components/visualizer/tilt/VisualizerTilt.tsx).
@@ -21,8 +22,6 @@ import 'sonnet_motion.dart';
 /// vocal). All motion is a pure function of the playback clock, so
 /// seeks/pauses are exact.
 
-const double _kSplitProbability = 0.75;
-const double _kTiltStyleProbability = 0.35;
 const List<double> _kLineThresholds = <double>[0.45, 1.05, 1.7];
 
 const double _kCharRefLength = 20;
@@ -109,13 +108,13 @@ class _TiltStageState extends State<TiltStageWidget>
     return x - x.floor();
   }
 
-  static int _lineCount(String text, int seed) {
+  int _lineCount(String text, int seed) {
     final charCount = text.runes.length;
     if (charCount == 0) return 1;
     final normalized =
         math.log(charCount + _kLogOffset) / math.log(_kCharRefLength + _kLogOffset);
     final jitter = _seededRandom(seed, 1) * 0.6 + 0.7;
-    final score = normalized * jitter * _kSplitProbability;
+    final score = normalized * jitter * widget.stage.tiltTuning.splitProbability;
     for (var i = 0; i < _kLineThresholds.length; i++) {
       if (score < _kLineThresholds[i]) return i + 1;
     }
@@ -139,16 +138,37 @@ class _TiltStageState extends State<TiltStageWidget>
   }
 
   // At most one segment per line is tilted (blueprint finalTiltIndex).
-  static int _tiltIndex(int seed, int segmentCount) {
+  int _tiltIndex(int seed, int segmentCount) {
     if (segmentCount == 0) return -1;
     final candidates = <int>[];
     for (var i = 0; i < segmentCount; i++) {
-      if (_seededRandom(seed, 100.0 + i) < _kTiltStyleProbability) {
+      if (_seededRandom(seed, 100.0 + i) <
+          widget.stage.tiltTuning.tiltStyleProbability) {
         candidates.add(i);
       }
     }
     if (candidates.isEmpty) return -1;
     return candidates[(_seededRandom(seed, 200) * candidates.length).floor()];
+  }
+
+  // Blueprint getColors(): normal/tilt ink per colorScheme. Keyword colours
+  // from _charColor still take priority over whatever base is chosen here.
+  ({Color normal, Color tilt}) _tiltColors(FoliaTheme theme) {
+    final accent = theme.accent;
+    final primary = theme.primary;
+    switch (widget.stage.tiltTuning.colorScheme) {
+      case TiltColorScheme.swap:
+        // Blueprint swap: normal = accentColor || primaryColor, tilt = primary.
+        // Our theme always has an accent, so normal = accent, tilt = primary.
+        return (normal: accent, tilt: primary);
+      case TiltColorScheme.primaryAll:
+        return (normal: primary, tilt: primary);
+      case TiltColorScheme.accentAll:
+      case TiltColorScheme.defaultScheme:
+        // Blueprint default and accentAll share the same accent ink
+        // (accentColor || primaryColor); we carry an accent, so both are accent.
+        return (normal: accent, tilt: accent);
+    }
   }
 
   // Blueprint getCharPulseIntensity: sin(progress·π) over the char window.
@@ -241,6 +261,7 @@ class _TiltStageState extends State<TiltStageWidget>
     final theme = widget.stage.theme.resolveForBrightness(
       Theme.of(context).brightness,
     );
+    final tiltColors = _tiltColors(theme);
     final lineIndex = lyrics.activeIndex(Duration(milliseconds: nowMs));
     final line = lyrics.lines[lineIndex];
 
@@ -286,7 +307,9 @@ class _TiltStageState extends State<TiltStageWidget>
             final scale = 1 + pulse * (isTilt ? 0.18 : 0.15);
             final yOffset = isTilt && ci.isEven ? segmentFont / 6 : 0.0;
             final charText = word.text;
-            final color = isTilt ? theme.primary : theme.primary;
+            // Base ink comes from colorScheme (blueprint getColors). Keyword
+            // colours, when a theme supplies them, still win via _charColor.
+            final color = isTilt ? tiltColors.tilt : tiltColors.normal;
             final styled = _applyLyricsFont(
               TextStyle(
                 fontSize: segmentFont,

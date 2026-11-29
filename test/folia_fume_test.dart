@@ -212,6 +212,26 @@ void main() {
     expect(painter2.visuals[3]!.phase, FumeLinePhase.active);
   });
 
+  testWidgets('article layout is cached across frames (no per-frame reflow)',
+      (tester) async {
+    final lyrics = _multiLineLyrics();
+    var positionMs = 1500;
+    await tester.pumpWidget(_wrap(_stage(lyrics, () => positionMs)));
+    await tester.pump(const Duration(milliseconds: 16));
+    final p1 = _fumePainter(tester);
+    final article1 = p1.article;
+    // Word split is precomputed alongside the layout, not per paint.
+    expect(p1.wordsByBlock.isNotEmpty, isTrue);
+    expect(p1.wordsByBlock[0]!.isNotEmpty, isTrue);
+
+    // Several ticker frames later the very same article object is reused —
+    // proof that buildFumeArticle/_wrapText are not re-run every frame.
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    final p2 = _fumePainter(tester);
+    expect(identical(p2.article, article1), isTrue);
+  });
+
   testWidgets('empty lyrics render nothing', (tester) async {
     await tester.pumpWidget(_wrap(_stage(const KaraokeLyrics([]), () => 1000)));
     await tester.pump(const Duration(milliseconds: 100));

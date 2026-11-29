@@ -235,6 +235,27 @@ double _progress(int nowMs, int startMs, int endMs) {
   return _clamp01((nowMs - startMs) / (endMs - startMs));
 }
 
+/// 按节奏把词下标分组：prev.end 与 next.start 相差 <= [gapMs]（换气余量）
+/// 视为「同节奏」并成一条连续划线；有节奏断点才断开。供绘制与测试共用。
+const int promptRhythmGapMs = 60;
+
+List<List<int>> groupPromptWordsByRhythm(
+  List<int> starts,
+  List<int> ends, [
+  int gapMs = promptRhythmGapMs,
+]) {
+  final groups = <List<int>>[];
+  for (var i = 0; i < starts.length; i++) {
+    if (groups.isEmpty ||
+        (starts[i] - ends[groups.last.last]).abs() > gapMs) {
+      groups.add(<int>[i]);
+    } else {
+      groups.last.add(i);
+    }
+  }
+  return groups;
+}
+
 double _easeOutExpo(double v) => v >= 1 ? 1 : 1 - math.pow(2, -10 * v).toDouble();
 double _easeInCubic(double v) => v * v * v;
 double _easeInOutCubic(double v) => v <= 0
@@ -847,29 +868,60 @@ class _PromptDecorationPainter extends CustomPainter {
     );
 
     // 逐词下划线 / 卡拉 OK 填充 / 方括号（promptBox.ts:264-325）。
+    // 同节奏（时间首尾相接）的相邻词并成一条连续划线：底与填充都连成一条，
+    // 只在节奏断点才断开画方括号——「同节奏的字划线在一起」。
     final hair = layout.hair;
     final trackY = layout.textCenterY + layout.underlineY;
     final tickH = layout.fontPx * 0.13;
-    for (var i = 0; i < words.length; i++) {
-      final word = words[i];
-      final laid = layout.laid[i];
-      final typed = _progress(nowMs, word.startMs, word.endMs);
-      final age = nowMs - word.startMs;
+
+    // 节奏分组：prev.end 与 next.start 相差 <=60ms（换气余量）视为连续。
+    final groups = groupPromptWordsByRhythm(
+      words.map((w) => w.startMs).toList(),
+      words.map((w) => w.endMs).toList(),
+    );
+
+    for (final group in groups) {
+      final first = group.first;
+      final last = group.last;
+      final groupStartMs = words[first].startMs;
+      final groupEndMs = words[last].endMs;
+      final left = layout.contentLeft + layout.laid[first].left;
+      final right =
+          layout.contentLeft + layout.laid[last].left + layout.laid[last].width;
+      final totalWidth = right - left;
+      // 填充终点逐词推进：每个词按它自己的 start/end 节奏走，时长长的段填得久；
+      // 同节奏（已并入同组）的词首尾相接，填充连成一条不断的线。
+      final gap = layout.fontPx * 0.3;
+      var fillRight = left;
+      for (final wi in group) {
+        final word = words[wi];
+        final laid = layout.laid[wi];
+        final wLeft = layout.contentLeft + laid.left;
+        final wTyped = _progress(nowMs, word.startMs, word.endMs);
+        if (wTyped <= 0) break; // 后面的词还没开始，填充到此为止
+        fillRight = wLeft + laid.width * wTyped;
+        if (wTyped < 1) break; // 正在唱的词内，停在填充位置
+        // 唱完的词：把与下一词的间隙也填上，保持连续
+        if (wi != last) fillRight = wLeft + laid.width + gap;
+      }
+      final age = nowMs - groupStartMs;
       final flash = age >= 0 && age < 200 ? 1 - age / 200 : 0.0;
       final settled =
-          1 - 0.4 * _progress(nowMs, word.endMs, word.endMs + 1800);
-      final left = layout.contentLeft + laid.left;
+          1 - 0.4 * _progress(nowMs, groupEndMs, groupEndMs + 1800);
 
       canvas.drawRect(
-        Rect.fromLTWH(left, trackY, laid.width, hair),
+        Rect.fromLTWH(left, trackY, totalWidth, hair),
         Paint()
           ..color = textColor.withValues(alpha: 0.3 * (0.7 + 0.3 * flash) * settled),
       );
-      canvas.drawRect(
-        Rect.fromLTWH(left, trackY, math.max(0.001, laid.width * typed), hair),
-        Paint()
-          ..color = accent.withValues(alpha: (0.85 + 0.15 * flash) * settled),
-      );
+      if (fillRight > left) {
+        canvas.drawRect(
+          Rect.fromLTWH(left, trackY, math.max(0.001, fillRight - left), hair),
+          Paint()
+            ..color = accent.withValues(alpha: (0.85 + 0.15 * flash) * settled),
+        );
+      }
+      // 方括号只在节奏断点（组首尾）画，组内不再逐词打断。
       final bracketPaint = Paint()
         ..color = (flash > 0.2
                 ? accent
@@ -882,8 +934,8 @@ class _PromptDecorationPainter extends CustomPainter {
         bracketPaint,
       );
       canvas.drawLine(
-        Offset(left + laid.width, trackY - tickH),
-        Offset(left + laid.width, trackY + hair),
+        Offset(right, trackY - tickH),
+        Offset(right, trackY + hair),
         bracketPaint,
       );
     }

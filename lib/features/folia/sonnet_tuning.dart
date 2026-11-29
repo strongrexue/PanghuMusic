@@ -31,6 +31,9 @@ const String _kSonnetTunablesKey = 'sonnet_tunables';
 const String _kFoliaLyricsFontKey = 'folia_lyrics_font_settings';
 const String _kFoliaSubtitleKey = 'folia_subtitle_settings';
 const String _kFumeTuningKey = 'fume_tuning';
+const String _kClassicTuningKey = 'classic_tuning';
+const String _kPartitaTuningKey = 'partita_tuning';
+const String _kTiltTuningKey = 'tilt_tuning';
 
 /// The 11 folium tunables (blueprint entry.tsx foliumTunables,
 /// SONNET_TUNABLE = { min: 0, max: 3, identity: 1 }):
@@ -1149,6 +1152,373 @@ class FumeTuningNotifier extends Notifier<FumeTuning> {
 
 final fumeTuningProvider =
     NotifierProvider<FumeTuningNotifier, FumeTuning>(FumeTuningNotifier.new);
+
+/// 流光（classic）调参 — 蓝本 types.ts:483-498 / DEFAULT_CLASSIC_TUNING。
+/// 下沉到本文件（纯数据模型、不 import registry），避免循环 import。
+/// 独立 JSON 落 SP（键 _kClassicTuningKey），舞台页 watch 实时重建。
+@immutable
+class ClassicTuning {
+  const ClassicTuning({
+    this.enableWordRotation = true,
+    this.breathingFloatMultiplier = 1,
+    this.useLegacyLayout = false,
+    this.wordSpacing = 0.7,
+    this.avoidOverlap = false,
+  });
+
+  static const ClassicTuning defaults = ClassicTuning();
+
+  final bool enableWordRotation;
+  final double breathingFloatMultiplier;
+  final bool useLegacyLayout;
+  final double wordSpacing;
+  final bool avoidOverlap;
+
+  ClassicTuning copyWith({
+    Object? enableWordRotation = _unset,
+    Object? breathingFloatMultiplier = _unset,
+    Object? useLegacyLayout = _unset,
+    Object? wordSpacing = _unset,
+    Object? avoidOverlap = _unset,
+  }) =>
+      ClassicTuning(
+        enableWordRotation: identical(enableWordRotation, _unset)
+            ? this.enableWordRotation
+            : enableWordRotation as bool,
+        breathingFloatMultiplier: identical(breathingFloatMultiplier, _unset)
+            ? this.breathingFloatMultiplier
+            : breathingFloatMultiplier as double,
+        useLegacyLayout: identical(useLegacyLayout, _unset)
+            ? this.useLegacyLayout
+            : useLegacyLayout as bool,
+        wordSpacing: identical(wordSpacing, _unset)
+            ? this.wordSpacing
+            : wordSpacing as double,
+        avoidOverlap: identical(avoidOverlap, _unset)
+            ? this.avoidOverlap
+            : avoidOverlap as bool,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'enableWordRotation': enableWordRotation,
+    'breathingFloatMultiplier': breathingFloatMultiplier,
+    'useLegacyLayout': useLegacyLayout,
+    'wordSpacing': wordSpacing,
+    'avoidOverlap': avoidOverlap,
+  };
+
+  static ClassicTuning fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    return ClassicTuning(
+      enableWordRotation: _clampBool(value['enableWordRotation'], true),
+      breathingFloatMultiplier:
+          _clampDouble(value['breathingFloatMultiplier'], 0, 2, 1),
+      useLegacyLayout: _clampBool(value['useLegacyLayout'], false),
+      wordSpacing: _clampDouble(value['wordSpacing'], 0, 2, 0.7),
+      avoidOverlap: _clampBool(value['avoidOverlap'], false),
+    );
+  }
+
+  static ClassicTuning decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is ClassicTuning &&
+      enableWordRotation == other.enableWordRotation &&
+      breathingFloatMultiplier == other.breathingFloatMultiplier &&
+      useLegacyLayout == other.useLegacyLayout &&
+      wordSpacing == other.wordSpacing &&
+      avoidOverlap == other.avoidOverlap;
+
+  @override
+  int get hashCode => Object.hash(
+    enableWordRotation,
+    breathingFloatMultiplier,
+    useLegacyLayout,
+    wordSpacing,
+    avoidOverlap,
+  );
+}
+
+class ClassicTuningNotifier extends Notifier<ClassicTuning> {
+  late SharedPreferences _prefs;
+
+  @override
+  ClassicTuning build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return ClassicTuning.decode(_prefs.getString(_kClassicTuningKey));
+  }
+
+  Future<void> update(ClassicTuning Function(ClassicTuning) patch) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kClassicTuningKey, next.encode());
+  }
+
+  Future<void> resetToDefaults() async {
+    state = ClassicTuning.defaults;
+    await _prefs.remove(_kClassicTuningKey);
+  }
+}
+
+final classicTuningProvider =
+    NotifierProvider<ClassicTuningNotifier, ClassicTuning>(
+      ClassicTuningNotifier.new,
+    );
+
+/// 云阶（partita）调参 — 蓝本 types.ts:519-534 / DEFAULT_PARTITA_TUNING。
+/// staggerMin/staggerMax 从 JSON 读入时做 min<=max 联动修正
+/// （蓝本 settingsPanels.tsx:126-139）。
+@immutable
+class PartitaTuning {
+  const PartitaTuning({
+    this.showGuideLines = true,
+    this.useSemanticLayout = true,
+    this.staggerMin = 20,
+    this.staggerMax = 100,
+    this.avoidOverlap = false,
+  });
+
+  static const PartitaTuning defaults = PartitaTuning();
+
+  final bool showGuideLines;
+  final bool useSemanticLayout;
+  final double staggerMin;
+  final double staggerMax;
+  final bool avoidOverlap;
+
+  PartitaTuning copyWith({
+    Object? showGuideLines = _unset,
+    Object? useSemanticLayout = _unset,
+    Object? staggerMin = _unset,
+    Object? staggerMax = _unset,
+    Object? avoidOverlap = _unset,
+  }) =>
+      PartitaTuning(
+        showGuideLines: identical(showGuideLines, _unset)
+            ? this.showGuideLines
+            : showGuideLines as bool,
+        useSemanticLayout: identical(useSemanticLayout, _unset)
+            ? this.useSemanticLayout
+            : useSemanticLayout as bool,
+        staggerMin: identical(staggerMin, _unset)
+            ? this.staggerMin
+            : staggerMin as double,
+        staggerMax: identical(staggerMax, _unset)
+            ? this.staggerMax
+            : staggerMax as double,
+        avoidOverlap: identical(avoidOverlap, _unset)
+            ? this.avoidOverlap
+            : avoidOverlap as bool,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'showGuideLines': showGuideLines,
+    'useSemanticLayout': useSemanticLayout,
+    'staggerMin': staggerMin,
+    'staggerMax': staggerMax,
+    'avoidOverlap': avoidOverlap,
+  };
+
+  static PartitaTuning fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    var min = _clampDouble(value['staggerMin'], 0, 180, 20);
+    var max = _clampDouble(value['staggerMax'], 0, 180, 100);
+    if (min > max) {
+      final swapped = min;
+      min = max;
+      max = swapped;
+    }
+    return PartitaTuning(
+      showGuideLines: _clampBool(value['showGuideLines'], true),
+      useSemanticLayout: _clampBool(value['useSemanticLayout'], true),
+      staggerMin: min,
+      staggerMax: max,
+      avoidOverlap: _clampBool(value['avoidOverlap'], false),
+    );
+  }
+
+  static PartitaTuning decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is PartitaTuning &&
+      showGuideLines == other.showGuideLines &&
+      useSemanticLayout == other.useSemanticLayout &&
+      staggerMin == other.staggerMin &&
+      staggerMax == other.staggerMax &&
+      avoidOverlap == other.avoidOverlap;
+
+  @override
+  int get hashCode => Object.hash(
+    showGuideLines,
+    useSemanticLayout,
+    staggerMin,
+    staggerMax,
+    avoidOverlap,
+  );
+}
+
+class PartitaTuningNotifier extends Notifier<PartitaTuning> {
+  late SharedPreferences _prefs;
+
+  @override
+  PartitaTuning build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return PartitaTuning.decode(_prefs.getString(_kPartitaTuningKey));
+  }
+
+  Future<void> update(PartitaTuning Function(PartitaTuning) patch) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kPartitaTuningKey, next.encode());
+  }
+
+  Future<void> resetToDefaults() async {
+    state = PartitaTuning.defaults;
+    await _prefs.remove(_kPartitaTuningKey);
+  }
+}
+
+final partitaTuningProvider =
+    NotifierProvider<PartitaTuningNotifier, PartitaTuning>(
+      PartitaTuningNotifier.new,
+    );
+
+/// 倾诉（tilt）调参 — 蓝本 types.ts:608-620 / DEFAULT_TILT_TUNING。
+/// 'default' 是 Dart 关键字，枚举值用 defaultScheme（JSON 里仍是 'default'）。
+enum TiltColorScheme { defaultScheme, swap, accentAll, primaryAll }
+
+@immutable
+class TiltTuning {
+  const TiltTuning({
+    this.splitProbability = 0.75,
+    this.tiltStyleProbability = 0.35,
+    this.colorScheme = TiltColorScheme.defaultScheme,
+  });
+
+  static const TiltTuning defaults = TiltTuning();
+
+  final double splitProbability;
+  final double tiltStyleProbability;
+  final TiltColorScheme colorScheme;
+
+  TiltTuning copyWith({
+    Object? splitProbability = _unset,
+    Object? tiltStyleProbability = _unset,
+    Object? colorScheme = _unset,
+  }) =>
+      TiltTuning(
+        splitProbability: identical(splitProbability, _unset)
+            ? this.splitProbability
+            : splitProbability as double,
+        tiltStyleProbability: identical(tiltStyleProbability, _unset)
+            ? this.tiltStyleProbability
+            : tiltStyleProbability as double,
+        colorScheme: identical(colorScheme, _unset)
+            ? this.colorScheme
+            : colorScheme as TiltColorScheme,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'splitProbability': splitProbability,
+    'tiltStyleProbability': tiltStyleProbability,
+    'colorScheme': _tiltSchemeToJson(colorScheme),
+  };
+
+  static String _tiltSchemeToJson(TiltColorScheme scheme) => switch (scheme) {
+    TiltColorScheme.defaultScheme => 'default',
+    TiltColorScheme.swap => 'swap',
+    TiltColorScheme.accentAll => 'accentAll',
+    TiltColorScheme.primaryAll => 'primaryAll',
+  };
+
+  static TiltColorScheme _tiltSchemeFromJson(Object? value) =>
+      switch (value) {
+        'default' => TiltColorScheme.defaultScheme,
+        'swap' => TiltColorScheme.swap,
+        'accentAll' => TiltColorScheme.accentAll,
+        'primaryAll' => TiltColorScheme.primaryAll,
+        _ => TiltColorScheme.defaultScheme,
+      };
+
+  static TiltTuning fromJson(Object? value) {
+    if (value is! Map) return defaults;
+    return TiltTuning(
+      splitProbability: _clampDouble(value['splitProbability'], 0, 1, 0.75),
+      tiltStyleProbability:
+          _clampDouble(value['tiltStyleProbability'], 0, 1, 0.35),
+      colorScheme: _tiltSchemeFromJson(value['colorScheme']),
+    );
+  }
+
+  static TiltTuning decode(String? encoded) {
+    if (encoded == null) return defaults;
+    try {
+      return fromJson(jsonDecode(encoded));
+    } catch (_) {
+      return defaults;
+    }
+  }
+
+  String encode() => jsonEncode(toJson());
+
+  @override
+  bool operator ==(Object other) =>
+      other is TiltTuning &&
+      splitProbability == other.splitProbability &&
+      tiltStyleProbability == other.tiltStyleProbability &&
+      colorScheme == other.colorScheme;
+
+  @override
+  int get hashCode =>
+      Object.hash(splitProbability, tiltStyleProbability, colorScheme);
+}
+
+class TiltTuningNotifier extends Notifier<TiltTuning> {
+  late SharedPreferences _prefs;
+
+  @override
+  TiltTuning build() {
+    _prefs = ref.read(sharedPreferencesProvider);
+    return TiltTuning.decode(_prefs.getString(_kTiltTuningKey));
+  }
+
+  Future<void> update(TiltTuning Function(TiltTuning) patch) async {
+    final next = patch(state);
+    if (next == state) return;
+    state = next;
+    await _prefs.setString(_kTiltTuningKey, next.encode());
+  }
+
+  Future<void> resetToDefaults() async {
+    state = TiltTuning.defaults;
+    await _prefs.remove(_kTiltTuningKey);
+  }
+}
+
+final tiltTuningProvider =
+    NotifierProvider<TiltTuningNotifier, TiltTuning>(TiltTuningNotifier.new);
 
 /// 参数抽屉（右侧）是否打开。⋯ 菜单里的「舞台参数」置 true，
 /// 舞台页监听到后把抽屉叠在舞台右侧；离开 Folia 模式时舞台页

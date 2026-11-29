@@ -92,6 +92,9 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
     final lyricsFont = ref.watch(foliaLyricsFontSettingsProvider);
     final subtitle = ref.watch(foliaSubtitleSettingsProvider);
     final fume = ref.watch(fumeTuningProvider);
+    final classic = ref.watch(classicTuningProvider);
+    final partita = ref.watch(partitaTuningProvider);
+    final tilt = ref.watch(tiltTuningProvider);
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
     );
@@ -151,6 +154,18 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                       await ref
                           .read(foliaSubtitleSettingsProvider.notifier)
                           .resetToDefaults();
+                      await ref
+                          .read(fumeTuningProvider.notifier)
+                          .resetToDefaults();
+                      await ref
+                          .read(classicTuningProvider.notifier)
+                          .resetToDefaults();
+                      await ref
+                          .read(partitaTuningProvider.notifier)
+                          .resetToDefaults();
+                      await ref
+                          .read(tiltTuningProvider.notifier)
+                          .resetToDefaults();
                     },
                   ),
                   // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
@@ -187,9 +202,15 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                         // ── 歌词动画 tab ──────────────────────────
                         ListView(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          children: foliaStyleId == 'fume'
-                              ? _fumeParams(context, ref, fume)
-                              : [
+                          children: switch (foliaStyleId) {
+                            'fume' => _fumeParams(context, ref, fume),
+                            'classic' => _classicParams(context, ref, classic),
+                            'partita' => _partitaParams(context, ref, partita),
+                            'tilt' => _tiltParams(context, ref, tilt),
+                            'still' || 'blank' || 'prompt' => <Widget>[
+                              const _Note('该样式没有动画参数'),
+                            ],
+                            _ => [
                             _Group(
                               title: '动态与构图',
                               children: [
@@ -397,6 +418,7 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                               ],
                             ),
                           ],
+                          },
                         ),
                         // ── 背景 tab ─────────────────────────────
                         ListView(
@@ -671,6 +693,175 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
             divisions: 25,
             format: _times,
             onChanged: (v) => notifier.update((f) => f.copyWith(heroScale: v)),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// 流光（classic）参数。蓝本 settingsPanels.tsx:40-104：
+  /// 非旧版排版（!useLegacyLayout）时才显示单词间距与防重叠。
+  List<Widget> _classicParams(
+    BuildContext context,
+    WidgetRef ref,
+    ClassicTuning classic,
+  ) {
+    final notifier = ref.read(classicTuningProvider.notifier);
+    return [
+      _Group(
+        title: '流光参数',
+        children: [
+          const _Note('单行大字居中，逐字旋转点亮，整行随呼吸轻浮。'),
+          _SwitchRow(
+            label: '逐字旋转',
+            value: classic.enableWordRotation,
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(enableWordRotation: v)),
+          ),
+          _SliderRow(
+            label: '呼吸浮动范围',
+            value: classic.breathingFloatMultiplier,
+            min: 0,
+            max: 2,
+            divisions: 40,
+            format: _times,
+            onChanged: (v) => notifier.update(
+              (t) => t.copyWith(breathingFloatMultiplier: v),
+            ),
+          ),
+          _SegmentedRow<bool>(
+            label: '排版模式',
+            value: classic.useLegacyLayout,
+            options: const [
+              (false, '自适应'),
+              (true, '旧版'),
+            ],
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(useLegacyLayout: v)),
+          ),
+          if (!classic.useLegacyLayout) ...[
+            _SliderRow(
+              label: '单词间距',
+              value: classic.wordSpacing,
+              min: 0,
+              max: 2,
+              divisions: 40,
+              format: _times,
+              onChanged: (v) =>
+                  notifier.update((t) => t.copyWith(wordSpacing: v)),
+            ),
+            _SwitchRow(
+              label: '防止文字重叠',
+              value: classic.avoidOverlap,
+              onChanged: (v) =>
+                  notifier.update((t) => t.copyWith(avoidOverlap: v)),
+            ),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  /// 云阶（partita）参数。蓝本 settingsPanels.tsx:106-163。
+  List<Widget> _partitaParams(
+    BuildContext context,
+    WidgetRef ref,
+    PartitaTuning partita,
+  ) {
+    final notifier = ref.read(partitaTuningProvider.notifier);
+    return [
+      _Group(
+        title: '云阶参数',
+        children: [
+          const _Note('歌词沿引导线逐块错落下行，像一级级云中阶梯。'),
+          _SwitchRow(
+            label: '引导线',
+            value: partita.showGuideLines,
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(showGuideLines: v)),
+          ),
+          _SwitchRow(
+            label: '语义排列',
+            value: partita.useSemanticLayout,
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(useSemanticLayout: v)),
+          ),
+          _SliderRow(
+            label: '错位最小值',
+            value: partita.staggerMin,
+            min: 0,
+            max: 180,
+            divisions: 36,
+            format: _times,
+            onChanged: (v) => notifier.update((t) => t.copyWith(
+              staggerMin: v.clamp(0, t.staggerMax),
+            )),
+          ),
+          _SliderRow(
+            label: '错位最大值',
+            value: partita.staggerMax,
+            min: 0,
+            max: 180,
+            divisions: 36,
+            format: _times,
+            onChanged: (v) => notifier.update((t) => t.copyWith(
+              staggerMax: v.clamp(t.staggerMin, 180),
+            )),
+          ),
+          _SwitchRow(
+            label: '防止文字重叠',
+            value: partita.avoidOverlap,
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(avoidOverlap: v)),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// 倾诉（tilt）参数。蓝本 settingsPanels.tsx + zh-CN.ts:5210-5217。
+  List<Widget> _tiltParams(
+    BuildContext context,
+    WidgetRef ref,
+    TiltTuning tilt,
+  ) {
+    final notifier = ref.read(tiltTuningProvider.notifier);
+    return [
+      _Group(
+        title: '倾诉参数',
+        children: [
+          const _Note('整行随机倾斜，逐字如低语般起伏。'),
+          _SliderRow(
+            label: '分行概率',
+            value: tilt.splitProbability,
+            min: 0,
+            max: 1,
+            divisions: 20,
+            format: _percent,
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(splitProbability: v)),
+          ),
+          _SliderRow(
+            label: '斜体强调概率',
+            value: tilt.tiltStyleProbability,
+            min: 0,
+            max: 1,
+            divisions: 20,
+            format: _percent,
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(tiltStyleProbability: v)),
+          ),
+          _SegmentedRow<TiltColorScheme>(
+            label: '配色方案',
+            value: tilt.colorScheme,
+            options: const [
+              (TiltColorScheme.defaultScheme, '双色1'),
+              (TiltColorScheme.swap, '双色2'),
+              (TiltColorScheme.accentAll, '单色1'),
+              (TiltColorScheme.primaryAll, '单色2'),
+            ],
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(colorScheme: v)),
           ),
         ],
       ),

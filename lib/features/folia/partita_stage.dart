@@ -9,6 +9,51 @@ import 'audio_analysis.dart';
 import 'folia_stage_registry.dart';
 import 'folia_word_colors.dart';
 import 'sonnet_motion.dart';
+import 'sonnet_tuning.dart';
+
+/// Cached static geometry for one staggered row. Everything here is
+/// independent of playback time, so it is computed once per (line, size,
+/// fontScale) and reused every frame. The per-frame build only maps the
+/// time-dependent word frames onto this layout — no TextPainter.layout, no
+/// seededRandom, no chunk split in build().
+class _RowLayout {
+  const _RowLayout({
+    required this.chunk,
+    required this.measured,
+    required this.isLeft,
+    required this.staggerX,
+    required this.rotate,
+    required this.scale,
+    required this.y,
+    required this.jitters,
+    required this.overlapMargin,
+  });
+
+  final List<SonnetWord> chunk;
+  final double measured;
+  final bool isLeft;
+  final double staggerX;
+  final double rotate;
+  final double scale;
+  final double y;
+  final List<Offset> jitters;
+  final double overlapMargin;
+}
+
+/// Full cached layout of the current line at a given viewport size.
+class _PartitaLayout {
+  const _PartitaLayout({
+    required this.words,
+    required this.chunks,
+    required this.fontPx,
+    required this.rows,
+  });
+
+  final List<SonnetWord> words;
+  final List<List<SonnetWord>> chunks;
+  final double fontPx;
+  final List<_RowLayout> rows;
+}
 
 /// Partita（云阶）stage — the blueprint's "staircase" lyric visualizer
 /// (src/types/visualizerModes.ts:30, entry.tsx:14, zh-CN.ts:2437 "云阶").
@@ -39,6 +84,12 @@ class _PartitaStageState extends State<PartitaStageWidget>
   StreamSubscription<AudioAnalysisFrame>? _analysisSub;
   AudioAnalysisFrame? _latestAnalysis;
 
+  // Static layout cache, keyed by line timing + viewport size + fontScale.
+  // Cleared whenever those inputs change (mirrors sonnet's _layoutCache,
+  // sonnet_stage.dart:242-243,1114-1123).
+  String? _layoutKey;
+  _PartitaLayout? _layout;
+
   late final Ticker _ticker;
 
   // Clock anchor: playback time + wall time, frozen while paused (same as
@@ -49,14 +100,26 @@ class _PartitaStageState extends State<PartitaStageWidget>
   int _lastRawMs = -1;
   int? _pendingBackwardRawMs;
 
-  // PartitaTuning defaults (blueprint types.ts:519-534 / partitaLayout.ts).
-  static const double _staggerMin = 20;
-  static const double _staggerMax = 100;
-  static const bool _showGuideLines = true;
-  // Blueprint partita_tuning.avoidOverlap defaults to false (types.ts:533).
-  static const bool _avoidOverlap = false;
-  // Blueprint theme.animationIntensity; FoliaTheme has no such field.
+  // Blueprint partita_tuning (types.ts:519-534) now lives in
+  // stage.partitaTuning (sonnet_tuning.dart PartitaTuning) so the drawer's
+  // per-style sliders actually drive the layout:
+  //   showGuideLines / useSemanticLayout / staggerMin / staggerMax /
+  //   avoidOverlap — read from widget.stage.partitaTuning at layout time.
+  // _chaotic has no blueprint counterpart (it stands in for
+  // theme.animationIntensity, which FoliaTheme does not carry), so it stays a
+  // hardcoded constant to preserve 云阶's signature手写乐谱 stagger.
   static const bool _chaotic = true;
+
+  // Live tuning getters: read stage.partitaTuning on every access so a drawer
+  // change takes effect on the next layout rebuild. staggerMin/Max are clamped
+  // here as well (_model fromJson already clamps) to guarantee min <= max even
+  // for programmatically constructed contexts.
+  PartitaTuning get _tuning => widget.stage.partitaTuning;
+  bool get _showGuideLines => _tuning.showGuideLines;
+  bool get _useSemanticLayout => _tuning.useSemanticLayout;
+  bool get _avoidOverlap => _tuning.avoidOverlap;
+  double get _staggerMin => math.min(_tuning.staggerMin, _tuning.staggerMax);
+  double get _staggerMax => math.max(_tuning.staggerMin, _tuning.staggerMax);
 
   // Blueprint GUIDE_EDGE_PX (partitaLayout.ts:87/194-205): when guide lines
   // are on, each row reserves an extra half-span of 20px on its outer edge.
@@ -79,9 +142,23 @@ class _PartitaStageState extends State<PartitaStageWidget>
   }
 
   @override
+  void didUpdateWidget(covariant PartitaStageWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.stage.lyrics != widget.stage.lyrics ||
+        oldWidget.stage.lyricsFont != widget.stage.lyricsFont ||
+        oldWidget.stage.theme != widget.stage.theme ||
+        oldWidget.stage.partitaTuning != widget.stage.partitaTuning) {
+      _layoutKey = null;
+      _layout = null;
+    }
+  }
+
+  @override
   void dispose() {
     _ticker.dispose();
     _analysisSub?.cancel();
+    _layout = null;
+    _layoutKey = null;
     super.dispose();
   }
 
@@ -265,9 +342,38 @@ class _PartitaStageState extends State<PartitaStageWidget>
     return chunks.where((chunk) => chunk.isNotEmpty).toList();
   }
 
+  /// Blueprint useSemanticLayout=false (partitaLayout.ts:395-398):
+  /// createSingleWordLayoutUnits → one unit per word → the height-derived row
+  /// count splits the line into even rows. Flutter simplification: a plain
+  /// equal split (no seeded jitter), contrasting with the semantic=true
+  /// uneven/jittered split in [_splitIntoChunks]. Full CJK semantic grouping
+  /// (Intl.Segmenter in cjkSemanticLayout.ts) has no Flutter equivalent here,
+  /// so semantic=true keeps the existing uneven "composed" split.
+  List<List<SonnetWord>> _splitIntoChunksEven(
+    List<SonnetWord> words,
+    int rowCount,
+  ) {
+    final effectiveRows = math.min(rowCount, words.length);
+    if (effectiveRows <= 0) return <List<SonnetWord>>[];
+    final base = words.length ~/ effectiveRows;
+    final remainder = words.length % effectiveRows;
+    final chunks = <List<SonnetWord>>[];
+    var index = 0;
+    for (var c = 0; c < effectiveRows; c++) {
+      final length = base + (c < remainder ? 1 : 0);
+      if (length <= 0) continue;
+      chunks.add(words.sublist(index, index + length));
+      index += length;
+    }
+    return chunks;
+  }
+
   /// Three-state word animation, mirroring classic's GlowWord timing:
-  /// waiting (opacity 0), active (opacity 1, scale 1.4, glow 0→1→0),
-  /// passed (opacity 0.82, base colour).
+  /// waiting (opacity 0), active (opacity 1, gentle scale bell, glow 0→1→0),
+  /// passed (opacity 0.82, base colour). The scale/glow use a smooth sin
+  /// bell so there is no visible jump at the active boundary — a constant
+  /// 1.4 scale popped on entry and, combined with the row scale + jitter,
+  /// was a source of the "叠字" the feedback reported.
   ({double opacity, double scale, double glowAlpha, bool isActive}) _wordFrame(
     int nowMs,
     int startMs,
@@ -277,8 +383,13 @@ class _PartitaStageState extends State<PartitaStageWidget>
     if (nowMs >= activeStart && nowMs <= endMs) {
       final span = math.max(1, endMs - activeStart);
       final progress = ((nowMs - activeStart) / span).clamp(0.0, 1.0);
-      final glowAlpha = math.sin(progress * math.pi);
-      return (opacity: 1.0, scale: 1.4, glowAlpha: glowAlpha, isActive: true);
+      final bell = math.sin(progress * math.pi);
+      return (
+        opacity: 1.0,
+        scale: 1.0 + 0.12 * bell,
+        glowAlpha: bell,
+        isActive: true,
+      );
     }
     if (nowMs > endMs) {
       return (opacity: 0.82, scale: 1.0, glowAlpha: 0.0, isActive: false);
@@ -291,6 +402,124 @@ class _PartitaStageState extends State<PartitaStageWidget>
     if (phase < 0.5) return -d * (1 - (phase - 0.25) / 0.25);
     if (phase < 0.75) return d * 0.45 * ((phase - 0.5) / 0.25);
     return d * 0.45 * (1 - (phase - 0.75) / 0.75);
+  }
+
+  /// Computes every time-independent geometry value for the current line.
+  /// Called at most once per (line, size, fontScale) — the expensive
+  /// TextPainter.layout calls and seeded random walk live here, never in
+  /// build(). Mirrors sonnet's layout cache (sonnet_stage.dart:1114-1123).
+  _PartitaLayout _computeLayout(
+    List<SonnetWord> words,
+    double width,
+    double height,
+  ) {
+    final fontScale = widget.stage.lyricsFont.fontScale;
+    final fontPx = math.max(40.0, math.min(width * 0.055, 72.0)) * fontScale;
+    final seed = words.isEmpty ? 0 : words.first.startMs;
+    double rand(double offset) => _seededRandom(seed, offset);
+
+    final guideStyle = _applyLyricsFont(TextStyle(
+      fontSize: fontPx,
+      fontWeight: FontWeight.w700,
+    ));
+
+    final availableHeight = height * 0.65;
+    final rowCount = math.max(1, (availableHeight / _rowHeight).floor());
+    final chunks = _useSemanticLayout
+        ? _splitIntoChunks(words, rowCount, rand)
+        : _splitIntoChunksEven(words, rowCount);
+    final halfViewport = width / 2 - 4;
+
+    final rows = <_RowLayout>[];
+    for (var r = 0; r < chunks.length; r++) {
+      final chunk = chunks[r];
+      if (chunk.isEmpty) continue;
+
+      final chunkText = chunk.map((w) => w.text).join();
+      final graphemeCount =
+          chunkText.replaceAll(RegExp(r'\s+'), '').runes.length;
+      final rowBias = r - (chunks.length - 1) / 2;
+      final isLeft = r % 2 == 0;
+
+      final staggerMagnitude =
+          _staggerMin + rand(r * 7.13 + 1) * (_staggerMax - _staggerMin);
+      // Damp the row scale: the blueprint's 0.8–1.7 range, combined with
+      // 1.4 active glyphs + jitter, made adjacent rows overlap. Keep the
+      // signature stagger but narrow the multiplier so rows stay legible.
+      var scale =
+          (_chaotic ? 1.0 + math.min(graphemeCount * 0.01, 0.05) : 1.0) *
+              (0.9 + rand(r * 7.13 + 2) * 0.35);
+
+      // The bracket width must match the ACTUAL drawn row width. The Row
+      // inserts a fontPx*0.08 spacer between words, so the drawn width is
+      // measured text + (words-1)*spacer; using bare measured() here was a
+      // source of bracket-vs-glyph misalignment ("叠字").
+      final drawnWidth = _measureWidth(chunkText, guideStyle) +
+          math.max(0, chunk.length - 1) * fontPx * 0.08;
+      final halfRow = drawnWidth / 2 + 24 + (_showGuideLines ? _guideEdgePx : 0);
+      var staggerX = staggerMagnitude * (isLeft ? -1.0 : 1.0);
+      final cap = halfViewport - halfRow * scale - 12;
+      if (cap < staggerX.abs()) {
+        staggerX = math.max(0.0, cap) * (isLeft ? -1.0 : 1.0);
+      }
+
+      final rotate = _chaotic ? (isLeft ? -2.0 : 2.0) : 0.0;
+      final y = rowBias * 2.5;
+
+      // Jitter is time-independent for a given word index — compute once.
+      final jitters = <Offset>[];
+      for (var i = 0; i < chunk.length; i++) {
+        final jitterSeed = chunk[i].startMs + i * 7.13;
+        final jx = (_seededRandom(jitterSeed.toInt(), 1) - 0.5) *
+            (_chaotic ? 18 : 10);
+        final jy = (_seededRandom(jitterSeed.toInt(), 2) - 0.5) *
+            (_chaotic ? 18 : 10);
+        jitters.add(Offset(jx, jy));
+      }
+
+      final overlapMargin = _avoidOverlap
+          ? _overlapMarginForRow(chunk, guideStyle, fontPx)
+          : 0.0;
+
+      rows.add(_RowLayout(
+        chunk: chunk,
+        measured: drawnWidth,
+        isLeft: isLeft,
+        staggerX: staggerX,
+        rotate: rotate,
+        scale: scale,
+        y: y,
+        jitters: jitters,
+        overlapMargin: overlapMargin,
+      ));
+    }
+
+    return _PartitaLayout(
+      words: words,
+      chunks: chunks,
+      fontPx: fontPx,
+      rows: rows,
+    );
+  }
+
+  _PartitaLayout _layoutFor(
+    List<SonnetWord> words,
+    double width,
+    double height,
+  ) {
+    final key = '${words.isEmpty ? 0 : words.first.startMs}'
+        '-${words.isEmpty ? 0 : words.last.endMs}'
+        '-${width.round()}x${height.round()}'
+        '-${widget.stage.lyricsFont.fontScale}'
+        '-${_showGuideLines ? 1 : 0}${_useSemanticLayout ? 1 : 0}'
+        '${_staggerMin.round()}_${_staggerMax.round()}'
+        '${_avoidOverlap ? 1 : 0}';
+    final cached = _layout;
+    if (_layoutKey == key && cached != null) return cached;
+    final layout = _computeLayout(words, width, height);
+    _layoutKey = key;
+    _layout = layout;
+    return layout;
   }
 
   @override
@@ -312,17 +541,10 @@ class _PartitaStageState extends State<PartitaStageWidget>
         final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 1200.0;
         final height = constraints.maxHeight.isFinite ? constraints.maxHeight : 800.0;
 
-        // clamp(2.5rem, 5.5vw, 4.5rem) × lyricsFontScale (rem = 16px).
-        final fontScale = widget.stage.lyricsFont.fontScale;
-        final fontPx = math.max(40.0, math.min(width * 0.055, 72.0)) * fontScale;
-
-        final seed = line.startMs;
-        double rand(double offset) => _seededRandom(seed, offset);
-
-        // Height decides the row count; >40 graphemes shrink globally (legacy).
-        final availableHeight = height * 0.65;
-        final rowCount = math.max(1, (availableHeight / _rowHeight).floor());
-        final chunks = _splitIntoChunks(words, rowCount, rand);
+        // Static geometry comes from the cache: no TextPainter.layout, no
+        // seededRandom and no chunk split happens on the per-frame path.
+        final layout = _layoutFor(words, width, height);
+        final fontPx = layout.fontPx;
 
         final phase = (nowMs % _breathingPeriodMs) / _breathingPeriodMs;
         final floatY = _breathingOffset(phase, 12.0);
@@ -331,46 +553,12 @@ class _PartitaStageState extends State<PartitaStageWidget>
             ? 0.0
             : math.min(1.0, _latestAnalysis!.beatImpact * 1.25) * 0.24;
 
-        final halfViewport = width / 2 - 4;
         final rows = <Widget>[];
-        final activeChunk = _activeChunkIndex(chunks, nowMs);
-        final guideStyle = _applyLyricsFont(TextStyle(
-          fontSize: fontPx,
-          fontWeight: FontWeight.w700,
-        ));
+        final activeChunk = _activeChunkIndex(layout.chunks, nowMs);
 
-        for (var r = 0; r < chunks.length; r++) {
-          final chunk = chunks[r];
-          if (chunk.isEmpty) continue;
-
-          final chunkText = chunk.map((w) => w.text).join();
-          final graphemeCount =
-              chunkText.replaceAll(RegExp(r'\s+'), '').runes.length;
-          final rowBias = r - (chunks.length - 1) / 2;
-          final isLeft = r % 2 == 0;
-
-          final staggerMagnitude =
-              _staggerMin + rand(r * 7.13 + 1) * (_staggerMax - _staggerMin);
-          var scale =
-              (_chaotic ? 1.0 + math.min(graphemeCount * 0.01, 0.05) : 1.0) *
-                  (0.8 + rand(r * 7.13 + 2) * 0.9);
-
-          // TextPainter-based width guard: on narrow screens, shrink the
-          // stagger so the chunk stays inside the viewport.
-          final measured = _measureWidth(chunkText, guideStyle);
-          // +_guideEdgePx when guides are on, matching blueprint
-          // GUIDE_EDGE_PX half-span reservation (partitaLayout.ts:194-205).
-          final halfRow = measured / 2 +
-              24 +
-              (_showGuideLines ? _guideEdgePx : 0);
-          var staggerX = staggerMagnitude * (isLeft ? -1.0 : 1.0);
-          final cap = halfViewport - halfRow * scale - 12;
-          if (cap < staggerX.abs()) {
-            staggerX = math.max(0.0, cap) * (isLeft ? -1.0 : 1.0);
-          }
-
-          final rotate = _chaotic ? (isLeft ? -3.0 : 3.0) : 0.0;
-          final y = rowBias * 2.5;
+        for (var r = 0; r < layout.rows.length; r++) {
+          final row = layout.rows[r];
+          final chunk = row.chunk;
 
           final wordWidgets = <Widget>[];
           for (var i = 0; i < chunk.length; i++) {
@@ -389,22 +577,15 @@ class _PartitaStageState extends State<PartitaStageWidget>
             );
             final color = frame.isActive ? activeColor : theme.primary;
 
-            final jitterSeed = word.startMs + i * 7.13;
-            final jx = (_seededRandom(jitterSeed.toInt(), 1) - 0.5) *
-                (_chaotic ? 30 : 12);
-            final jy = (_seededRandom(jitterSeed.toInt(), 2) - 0.5) *
-                (_chaotic ? 30 : 12);
-
+            // Single, precise glow (sonnet_stage.dart:1987-1998): one Shadow
+            // with a bounded blur instead of two large blurred shadows that
+            // made neighbouring glyphs bleed into each other ("叠字").
             final shadows = <Shadow>[];
             if (frame.glowAlpha > 0) {
               final glowA = math.min(1.0, frame.glowAlpha * (0.3 + audioEnergy));
               shadows.add(Shadow(
                 color: activeColor.withValues(alpha: glowA),
-                blurRadius: fontPx * 0.3,
-              ));
-              shadows.add(Shadow(
-                color: activeColor.withValues(alpha: glowA * 0.7),
-                blurRadius: fontPx * 0.6,
+                blurRadius: math.max(12.0, fontPx * 0.18),
               ));
             }
 
@@ -416,10 +597,14 @@ class _PartitaStageState extends State<PartitaStageWidget>
             ));
 
             wordWidgets.add(Opacity(
+              key: ValueKey<int>(word.startMs),
               opacity: frame.opacity,
               child: Transform.translate(
-                offset: Offset(jx, jy),
-                child: Text(word.text, style: styled),
+                offset: row.jitters[i],
+                child: Transform.scale(
+                  scale: frame.scale,
+                  child: Text(word.text, style: styled),
+                ),
               ),
             ));
           }
@@ -454,8 +639,8 @@ class _PartitaStageState extends State<PartitaStageWidget>
                   Positioned.fill(
                     child: CustomPaint(
                       painter: _PartitaGuidePainter(
-                        isLeft: isLeft,
-                        rowWidth: measured,
+                        isLeft: row.isLeft,
+                        rowWidth: row.measured,
                         color: guideColor,
                         glow: guideGlow,
                       ),
@@ -466,22 +651,16 @@ class _PartitaStageState extends State<PartitaStageWidget>
             }
           }
 
-          // avoidOverlap: extra vertical margin from the hand-written max()
-          // approximation (blueprint partitaOverlap.ts). Off by default.
-          final overlapMargin = _avoidOverlap
-              ? _overlapMarginForRow(chunk, guideStyle, fontPx)
-              : 0.0;
-
           rows.add(Padding(
-            padding: EdgeInsets.symmetric(vertical: overlapMargin),
+            padding: EdgeInsets.symmetric(vertical: row.overlapMargin),
             child: Transform.translate(
               key: ValueKey<String>('partita-stagger-$r'),
-              offset: Offset(staggerX, y),
+              offset: Offset(row.staggerX, row.y),
               child: Transform.rotate(
                 key: ValueKey<String>('partita-row-$r'),
-                angle: rotate * math.pi / 180,
+                angle: row.rotate * math.pi / 180,
                 child: Transform.scale(
-                  scale: scale,
+                  scale: row.scale,
                   child: rowBody,
                 ),
               ),

@@ -74,6 +74,30 @@ void main() {
     expect(find.text('云'), findsOneWidget);
   });
 
+  testWidgets('glyphs use the accent ink by default (not plain white)',
+      (tester) async {
+    const words = <KaraokeWordTiming>[
+      KaraokeWordTiming(text: '风', startMs: 1000, endMs: 2000),
+    ];
+    final lyrics = KaraokeLyrics([_line(1000, 2000, '风', words)]);
+    final stage = FoliaStageContext(
+      lyrics: lyrics,
+      theme: FoliaTheme.fallback,
+      analysis: const Stream<AudioAnalysisFrame>.empty(),
+      songId: 'tilt-color',
+      positionNow: () => const Duration(milliseconds: 1500),
+      playingNow: () => false,
+    );
+
+    await tester.pumpWidget(_wrap(stage));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final text = tester.widget<Text>(find.text('风'));
+    // No wordColors data: the glyph must fall back to theme.accent, not
+    // the near-white primary that made lyrics look uncoloured.
+    expect(text.style?.color, FoliaTheme.fallback.accent);
+  });
+
   testWidgets('empty lyrics render nothing', (tester) async {
     final stage = FoliaStageContext(
       lyrics: const KaraokeLyrics([]),

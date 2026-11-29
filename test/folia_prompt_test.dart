@@ -171,4 +171,32 @@ void main() {
       expect(find.text('第'), findsOneWidget);
     });
   });
+
+  test('groupPromptWordsByRhythm joins continuous beats, splits on gaps', () {
+    // 前三个词首尾相接（差 0ms）→ 同组一条划线；后两词同样连续 → 另一条。
+    // 两组之间 1500→2600 差 1100ms → 断开。
+    final groups = groupPromptWordsByRhythm(
+      [0, 500, 1000, 2600, 3200],
+      [500, 1000, 1500, 3200, 4000],
+    );
+    expect(groups, [
+      [0, 1, 2],
+      [3, 4],
+    ]);
+  });
+
+  test('groupPromptWordsByRhythm tolerates a small breath gap', () {
+    // 40ms 换气余量仍视为同节奏；61ms 视为断点。
+    expect(
+      groupPromptWordsByRhythm([0, 540, 1101], [500, 1040, 1601]),
+      [
+        [0, 1],
+        [2]
+      ],
+    );
+  });
+
+  test('groupPromptWordsByRhythm handles empty input', () {
+    expect(groupPromptWordsByRhythm([], []), isEmpty);
+  });
 }

@@ -50,6 +50,9 @@ class FumeLineVisual {
 
   /// Number of leading words already printed (per-glyph reveal).
   final int printedWords;
+
+  /// True while the line is active and has begun revealing glyphs.
+  bool get isPrinting => phase == FumeLinePhase.active && printedWords > 0;
 }
 
 @immutable
@@ -99,6 +102,32 @@ class FumeCameraSnapshot {
   final double x;
   final double y;
   final double scale;
+}
+
+/// A fully laid-out article plus the per-block word split. Computed once
+/// per (viewport, lyrics, tuning) combination and reused every frame; only
+/// the cheap time-dependent resolve (opacity / glow / printed count) and the
+/// camera spring run per frame.
+@immutable
+class FumeLayout {
+  const FumeLayout({
+    required this.viewport,
+    required this.lyrics,
+    required this.tuning,
+    required this.article,
+    required this.wordsByBlock,
+  });
+
+  final Size viewport;
+  final KaraokeLyrics lyrics;
+  final FumeTuning tuning;
+  final FumeArticle article;
+  final Map<int, List<SonnetWord>> wordsByBlock;
+
+  bool matches(Size viewport, KaraokeLyrics lyrics, FumeTuning tuning) =>
+      this.viewport == viewport &&
+      identical(this.lyrics, lyrics) &&
+      this.tuning == tuning;
 }
 
 // ---------------------------------------------------------------------------
@@ -236,8 +265,11 @@ FumeLineVisual resolveFumeLineVisual({
   required bool isHero,
   required FumeTuning tuning,
   required KaraokeLyrics lyrics,
+  List<SonnetWord>? words,
 }) {
-  final words = sonnetWordsForLine(line, limitMs: line.endMs);
+  // [words] is cached by the stage alongside the article layout. Callers
+  // that already have it pass it in so no frame re-splits every line.
+  words ??= sonnetWordsForLine(line, limitMs: line.endMs);
   var printed = 0;
   for (final w in words) {
     if (nowMs >= w.startMs) printed++;
@@ -350,6 +382,7 @@ class FumePainter extends CustomPainter {
     required this.tuning,
     required this.font,
     required this.viewport,
+    required this.wordsByBlock,
   });
 
   final FumeArticle article;
@@ -360,6 +393,9 @@ class FumePainter extends CustomPainter {
   final FumeTuning tuning;
   final FoliaLyricsFontSettings font;
   final Size viewport;
+
+  /// Cached per-block per-word split (same object as the layout cache).
+  final Map<int, List<SonnetWord>> wordsByBlock;
 
   List<String> _families() {
     final out = <String>[];
@@ -397,99 +433,157 @@ class FumePainter extends CustomPainter {
     );
   }
 
+  static int _utf16Offset(String text, int runeCount) {
+    var n = 0;
+    var i = 0;
+    for (final r in text.runes) {
+      if (i >= runeCount) break;
+      n += r > 0xffff ? 2 : 1;
+      i++;
+    }
+    return n;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (article.blocks.isEmpty) return;
     final cx = viewport.width / 2;
     final cy = viewport.height / 2;
 
+    // Paper-space rectangle currently visible through the camera. Blocks
+    // outside it are skipped so a long article does not repaint in full
+    // every frame — this is what keeps the camera glued to the beat.
+    final halfW = viewport.width / (2 * camera.scale);
+    final halfH = viewport.height / (2 * camera.scale);
+    const margin = 240.0;
+    final viewLeft = camera.x - halfW - margin;
+    final viewRight = camera.x + halfW + margin;
+    final viewTop = camera.y - halfH - margin;
+    final viewBottom = camera.y + halfH + margin;
+
     canvas.save();
     // Camera: translate so the focus point sits at viewport centre, then zoom.
     canvas.translate(cx, cy);
     canvas.scale(camera.scale);
     canvas.translate(-camera.x, -camera.y);
-    // Initial article centering offset (paper coordinate origin).
-    canvas.translate(0, 0);
 
+    final baseColor = theme.primary;
     for (final block in article.blocks) {
       final visual = visuals[block.index];
       if (visual == null) continue;
       final isActive = visual.phase == FumeLinePhase.active;
-      final words = sonnetWordsForLine(
-        KaraokeLyricLine(
-          startMs: block.startMs,
-          endMs: block.endMs,
-          text: block.text,
-        ),
-        limitMs: block.endMs,
-      );
+      final words = wordsByBlock[block.index] ?? const <SonnetWord>[];
 
-      var wordCursor = 0;
       final topLeft = Offset(
         block.center.dx - article.paperWidth / article.columnCount * 0.46,
         block.center.dy - block.lineHeight * block.wrappedLines.length / 2,
       );
+      final blockWidth = article.paperWidth / article.columnCount * 0.92;
+      final blockBottom = topLeft.dy + block.lineHeight * block.wrappedLines.length;
+      // View culling: skip blocks wholly outside the visible paper rect.
+      if (topLeft.dx > viewRight ||
+          topLeft.dx + blockWidth < viewLeft ||
+          topLeft.dy > viewBottom ||
+          blockBottom < viewTop) {
+        continue;
+      }
 
+      // Resolve a per-rune colour map for the whole (unwrapped) line. Printed
+      // words take their keyword colour; everything else stays the base
+      // colour. This map is indexed by global rune position in block.text.
+      final runeColor =
+          List<Color>.filled(block.text.runes.length, baseColor);
+      var globalRune = 0;
+      for (var w = 0; w < words.length && globalRune < runeColor.length; w++) {
+        final word = words[w];
+        final rl = word.text.runes.length;
+        if (w < visual.printedWords && isActive && word.isWordLike) {
+          final color = resolveFoliaWordColor(
+            word.text,
+            theme.wordColors,
+            theme.accent,
+            mode: FoliaCjkMatchMode.bidirectionalContains,
+          );
+          final end = math.min(globalRune + rl, runeColor.length);
+          for (var i = globalRune; i < end; i++) {
+            runeColor[i] = color;
+          }
+        }
+        globalRune += rl;
+      }
+
+      var lineRuneCursor = 0;
       for (var lineNo = 0; lineNo < block.wrappedLines.length; lineNo++) {
         final lineText = block.wrappedLines[lineNo];
         final y = topLeft.dy + lineNo * block.lineHeight;
-        final baseColor = theme.primary;
-        final tp = TextPainter(
-          text: TextSpan(
-            text: lineText,
+        final runes = lineText.runes.toList();
+        if (runes.isEmpty) continue;
+        final n = runes.length;
+
+        // Build one TextSpan per rune with its resolved colour, then lay the
+        // whole line out ONCE. Coloured glyphs therefore sit at exactly the
+        // same advance as the base text — no second overlay pass, no offset.
+        final children = <InlineSpan>[];
+        for (var i = 0; i < n; i++) {
+          final c = runeColor[(lineRuneCursor + i).clamp(0, runeColor.length - 1)];
+          children.add(TextSpan(
+            text: String.fromCharCode(runes[i]),
             style: _style(
               block.fontPx,
-              baseColor.withValues(alpha: baseColor.a * visual.opacity),
-              glowBlur: isActive ? block.fontPx * 0.3 * tuning.safeGlow : null,
+              c.withValues(alpha: c.a * visual.opacity),
+              glowBlur: isActive && c != baseColor
+                  ? block.fontPx * 0.3 * tuning.safeGlow
+                  : null,
             ),
-          ),
+          ));
+        }
+        final tp = TextPainter(
+          text: TextSpan(children: children),
           textDirection: TextDirection.ltr,
         );
         tp.layout();
-        tp.paint(canvas, Offset(topLeft.dx, y));
 
-        // Keyword colouring + per-word print: overlay printed words with
-        // their theme colour and a light "印章" block behind active words.
-        if (visual.printedWords == 0) continue;
-        var xCursor = topLeft.dx;
-        for (var ci = 0; ci < lineText.runes.length; ci++) {
-          final ch = String.fromCharCode(lineText.runes.elementAt(ci));
-          final advance = ch.trim().isEmpty
-              ? block.fontPx * 0.5
-              : block.fontPx * 0.55;
-          if (wordCursor < words.length &&
-              wordCursor < visual.printedWords &&
-              isActive &&
-              ch.trim().isNotEmpty) {
-            final color = resolveFoliaWordColor(
-              ch,
-              theme.wordColors,
-              theme.accent,
-              mode: FoliaCjkMatchMode.bidirectionalContains,
-            );
-            if (!tuning.hidePrintSymbols) {
-              final rect = Rect.fromLTWH(
-                xCursor,
-                y + block.fontPx * 0.08,
-                advance,
-                block.fontPx * 0.82,
+        // 印章 block behind printed active words, positioned from the SAME
+        // laid-out line so it aligns with the glyphs it backs.
+        if (!tuning.hidePrintSymbols && visual.printedWords > 0) {
+          var wordRune = 0;
+          for (var w = 0; w < words.length && wordRune < runeColor.length; w++) {
+            final word = words[w];
+            final rl = word.text.runes.length;
+            final gs = wordRune;
+            final ge = math.min(wordRune + rl, runeColor.length);
+            final overlapStart = math.max(gs, lineRuneCursor);
+            final overlapEnd = math.min(ge, lineRuneCursor + n);
+            if (w < visual.printedWords &&
+                word.isWordLike &&
+                overlapEnd > overlapStart) {
+              final localStart = overlapStart - lineRuneCursor;
+              final localEnd = overlapEnd - lineRuneCursor;
+              final boxes = tp.getBoxesForSelection(
+                TextSelection(
+                  baseOffset: _utf16Offset(lineText, localStart),
+                  extentOffset: _utf16Offset(lineText, localEnd),
+                ),
               );
+              final x1 = boxes.isEmpty ? 0.0 : boxes.first.left;
+              final x2 = boxes.isEmpty ? block.fontPx : boxes.last.right;
               canvas.drawRect(
-                rect,
-                Paint()..color = color.withValues(alpha: 0.16 * visual.opacity),
+                Rect.fromLTWH(
+                  topLeft.dx + x1,
+                  y + block.fontPx * 0.08,
+                  math.max(2.0, x2 - x1),
+                  block.fontPx * 0.82,
+                ),
+                Paint()
+                  ..color = runeColor[gs].withValues(alpha: 0.16 * visual.opacity),
               );
             }
-            final glyph = TextPainter(
-              text: TextSpan(text: ch, style: _style(block.fontPx, color)),
-              textDirection: TextDirection.ltr,
-            );
-            glyph.layout();
-            glyph.paint(canvas, Offset(xCursor, y));
+            wordRune += rl;
           }
-          xCursor += advance;
         }
-        // Advance the word cursor by the words roughly covered by this line.
-        wordCursor += (lineText.runes.length / 2).ceil();
+
+        tp.paint(canvas, Offset(topLeft.dx, y));
+        lineRuneCursor += n;
       }
     }
     canvas.restore();
@@ -530,6 +624,7 @@ class _FumeStageState extends State<FumeStageWidget>
   int? _pendingBackwardRawMs;
 
   FumeArticle? _article;
+  FumeLayout? _layout;
   Size _viewport = Size.zero;
   double _camX = 0;
   double _camY = 0;
@@ -544,6 +639,18 @@ class _FumeStageState extends State<FumeStageWidget>
       if (mounted) setState(() {});
     });
     _ticker.start();
+  }
+
+  @override
+  void didUpdateWidget(covariant FumeStageWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The article layout bakes in lyrics + tuning; drop the cache when either
+    // changes so the next frame lays out with the new inputs.
+    if (!identical(oldWidget.stage.lyrics, widget.stage.lyrics) ||
+        oldWidget.stage.fumeTuning != widget.stage.fumeTuning) {
+      _layout = null;
+      _article = null;
+    }
   }
 
   @override
@@ -619,6 +726,41 @@ class _FumeStageState extends State<FumeStageWidget>
     _camScale = _fumeClamp(_camScale, 0.22, 2.24);
   }
 
+  /// Lays out the whole article + word split ONCE per (viewport, lyrics,
+  /// tuning) and reuses it on every ticker frame. Only the cheap, time-
+  /// dependent resolve (opacity / glow / printed count) runs per frame.
+  FumeLayout _layoutFor(Size viewport, KaraokeLyrics lyrics, FumeTuning tuning) {
+    final cached = _layout;
+    if (cached != null && cached.matches(viewport, lyrics, tuning)) {
+      return cached;
+    }
+    final article = buildFumeArticle(
+      lyrics,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+      tuning: tuning,
+    );
+    final wordsByBlock = <int, List<SonnetWord>>{};
+    for (final block in article.blocks) {
+      if (block.index < lyrics.lines.length) {
+        wordsByBlock[block.index] = sonnetWordsForLine(
+          lyrics.lines[block.index],
+          limitMs: lyrics.lines[block.index].endMs,
+        );
+      }
+    }
+    final layout = FumeLayout(
+      viewport: viewport,
+      lyrics: lyrics,
+      tuning: tuning,
+      article: article,
+      wordsByBlock: wordsByBlock,
+    );
+    _layout = layout;
+    _article = article; // camera spring reads this each ticker frame
+    return layout;
+  }
+
   @override
   Widget build(BuildContext context) {
     final nowMs = _effectiveNowMs();
@@ -635,13 +777,8 @@ class _FumeStageState extends State<FumeStageWidget>
         );
         _viewport = viewport;
         final tuning = widget.stage.fumeTuning;
-        final article = buildFumeArticle(
-          lyrics,
-          viewportWidth: viewport.width,
-          viewportHeight: viewport.height,
-          tuning: tuning,
-        );
-        _article = article;
+        final layout = _layoutFor(viewport, lyrics, tuning);
+        final article = layout.article;
 
         final visuals = <int, FumeLineVisual>{};
         for (final block in article.blocks) {
@@ -653,6 +790,7 @@ class _FumeStageState extends State<FumeStageWidget>
             isHero: block.isHero,
             tuning: tuning,
             lyrics: lyrics,
+            words: layout.wordsByBlock[block.index],
           );
         }
 
@@ -670,6 +808,7 @@ class _FumeStageState extends State<FumeStageWidget>
             tuning: tuning,
             font: widget.stage.lyricsFont,
             viewport: viewport,
+            wordsByBlock: layout.wordsByBlock,
           ),
           child: const SizedBox.expand(),
         );

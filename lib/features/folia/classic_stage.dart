@@ -4,11 +4,43 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../player/lyric_parser.dart';
 import '../player/widgets/player_palette.dart';
 import 'audio_analysis.dart';
 import 'folia_stage_registry.dart';
 import 'folia_word_colors.dart';
 import 'sonnet_motion.dart';
+
+/// Per-word geometry that never changes within a line: text, timing and
+/// the seeded pose. Computed once per (line, fontSize) and reused every
+/// frame so build() only evaluates cheap per-frame motion.
+class _ClassicWordLayout {
+  const _ClassicWordLayout({
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+    required this.rotate,
+    required this.dx,
+    required this.dy,
+  });
+
+  final String text;
+  final int startMs;
+  final int endMs;
+  final double rotate;
+  final double dx;
+  final double dy;
+}
+
+class _ClassicLayout {
+  const _ClassicLayout({
+    required this.words,
+    required this.fontFamilies,
+  });
+
+  final List<_ClassicWordLayout> words;
+  final List<String> fontFamilies;
+}
 
 /// Classic（流光）stage — the blueprint's default visualizer mode
 /// (src/types/visualizerModes.ts DEFAULT_VISUALIZER_MODE='classic').
@@ -46,15 +78,21 @@ class _ClassicStageState extends State<ClassicStageWidget>
   int _lastRawMs = -1;
   int? _pendingBackwardRawMs;
 
-  // Blueprint classic tuning defaults (types.ts:483-498 / tuning.ts).
-  static const bool _enableWordRotation = true;
-  static const double _breathingFloatMultiplier = 1;
-  static const double _wordSpacing = 0.7;
+  // Classic tuning now comes from stage.classicTuning (see sonnet_tuning.dart:
+  // ClassicTuning), read every frame so drawer edits take effect immediately:
+  //   enableWordRotation, breathingFloatMultiplier, useLegacyLayout,
+  //   wordSpacing, avoidOverlap.
+  // Legacy fixed gap '0.8rem' (blueprint Visualizer.tsx:292, rem = 16).
+  static const double _legacyGapPx = 12.8;
 
   // Glow radii by render profile: normal [20, 40] (wordGlow.ts:61-67).
-  static const double _glowInner = 20;
-  static const double _glowOuter = 40;
   static const double _wordLookaheadMs = 150;
+
+  // Layout cache: word segmentation, seeded poses and font styles are
+  // pure geometry that stays constant across frames of the same line.
+  // Mirrors sonnet_stage.dart:_layoutCache so build() only evaluates
+  // per-frame motion instead of re-splitting/re-measuring the line.
+  final Map<String, _ClassicLayout> _layoutCache = {};
 
   @override
   void initState() {
@@ -66,6 +104,18 @@ class _ClassicStageState extends State<ClassicStageWidget>
     _analysisSub = widget.stage.analysis.listen((frame) {
       _latestAnalysis = frame;
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ClassicStageWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Segmentation, seeded poses and font families are baked into the
+    // layout cache — drop it when their inputs change (sonnet_stage.dart:470).
+    if (oldWidget.stage.lyrics != widget.stage.lyrics ||
+        oldWidget.stage.lyricsFont != widget.stage.lyricsFont ||
+        oldWidget.stage.classicTuning != widget.stage.classicTuning) {
+      _layoutCache.clear();
+    }
   }
 
   @override
@@ -143,13 +193,8 @@ class _ClassicStageState extends State<ClassicStageWidget>
     return families;
   }
 
-  TextStyle _applyLyricsFont(TextStyle base) {
+  TextStyle _applyLyricsFont(TextStyle base, List<String> families) {
     final font = widget.stage.lyricsFont;
-    final families = _fontFamilies(
-      font.fontStyle,
-      font.customFontFamily,
-      font.fallbackFamilies,
-    );
     final baseColor = base.color;
     return base.copyWith(
       fontSize: base.fontSize == null ? null : base.fontSize! * font.fontScale,
@@ -162,6 +207,46 @@ class _ClassicStageState extends State<ClassicStageWidget>
         alpha: baseColor.a * font.lyricsOpacity,
       ),
     );
+  }
+
+  /// Returns the cached geometry for a line. Keyed by the line's timing
+  /// plus the font scale (fontSize), so a seek to a different line or a
+  /// font change recomputes once, then every frame reuses it.
+  _ClassicLayout _layoutFor(KaraokeLyricLine line, double fontSize) {
+    final font = widget.stage.lyricsFont;
+    final key = '${line.startMs}-${line.endMs}-${fontSize.round()}';
+    final cached = _layoutCache[key];
+    if (cached != null) return cached;
+
+    final families = _fontFamilies(
+      font.fontStyle,
+      font.customFontFamily,
+      font.fallbackFamilies,
+    );
+    final seed = line.startMs;
+    final words = sonnetWordsForLine(line, limitMs: line.endMs);
+    final enableRotation = widget.stage.classicTuning.enableWordRotation;
+
+    final layouts = <_ClassicWordLayout>[];
+    for (var i = 0; i < words.length; i++) {
+      final word = words[i];
+      final rotate = enableRotation
+          ? (_seededRandom(seed, i * 2.3 + 1) - 0.5) * 10
+          : 0.0;
+      final dx = (_seededRandom(seed, i * 3.1 + 2) - 0.5) * 40;
+      final dy = (_seededRandom(seed, i * 4.7 + 3) - 0.5) * 40;
+      layouts.add(_ClassicWordLayout(
+        text: word.text,
+        startMs: word.startMs,
+        endMs: word.endMs,
+        rotate: rotate,
+        dx: dx,
+        dy: dy,
+      ));
+    }
+    final layout = _ClassicLayout(words: layouts, fontFamilies: families);
+    _layoutCache[key] = layout;
+    return layout;
   }
 
   /// The word's three-state animation, mirroring GlowWord.tsx + wordGlow.ts.
@@ -177,12 +262,42 @@ class _ClassicStageState extends State<ClassicStageWidget>
       final progress = ((nowMs - activeStart) / span).clamp(0.0, 1.0);
       // Glow ramps 0 -> 1 -> 0 across the active window.
       final glowAlpha = math.sin(progress * math.pi);
-      return (opacity: 1.0, scale: 1.4, glowAlpha: glowAlpha, isActive: true);
+      // Smoothly grow into (and shrink out of) the active scale so the
+      // 1.0 -> 1.4 jump can't overlap a neighbour and read as stacked text.
+      final scale = 1.0 + 0.4 * math.sin(progress * math.pi);
+      return (opacity: 1.0, scale: scale, glowAlpha: glowAlpha, isActive: true);
     }
     if (nowMs > endMs) {
       return (opacity: 0.82, scale: 1.0, glowAlpha: 0.0, isActive: false);
     }
     return (opacity: 0.0, scale: 0.5, glowAlpha: 0.0, isActive: false);
+  }
+
+  /// Horizontal gap before [word], given the previously mounted word [prev].
+  /// Mirrors blueprint Visualizer.tsx:292-331:
+  ///  - legacy layout: fixed 0.8rem gap, no adaptive spacing;
+  ///  - adaptive layout: slider-driven base gap, and with avoidOverlap a
+  ///    lower bound so neighbours cannot touch once scaled (max 1.4x) and
+  ///    tilted. The blueprint's getGlowWordPairGap has no Dart equivalent
+  ///    here, so the reach is approximated from the font size and rotation
+  ///    (close bound, noted as a simplification).
+  double _wordGapPx(
+    _ClassicWordLayout? prev,
+    _ClassicWordLayout word,
+    double fontSize,
+  ) {
+    final tuning = widget.stage.classicTuning;
+    if (tuning.useLegacyLayout) return _legacyGapPx;
+    final base = fontSize * 0.05 * tuning.wordSpacing;
+    if (!tuning.avoidOverlap || prev == null) return base;
+    final halfPrev = fontSize * 0.2 +
+        math.sin(prev.rotate * math.pi / 180).abs() * fontSize * 0.5;
+    final halfCur = fontSize * 0.2 +
+        math.sin(word.rotate * math.pi / 180).abs() * fontSize * 0.5;
+    final xDiff = (prev.dx - word.dx).abs();
+    final touch = (halfPrev + halfCur + xDiff + fontSize * 0.05) *
+        tuning.wordSpacing;
+    return math.max(base, touch);
   }
 
   @override
@@ -196,11 +311,8 @@ class _ClassicStageState extends State<ClassicStageWidget>
     );
     final lineIndex = lyrics.activeIndex(Duration(milliseconds: nowMs));
     final line = lyrics.lines[lineIndex];
+    if (line.text.isEmpty) return const SizedBox.shrink();
 
-    final words = sonnetWordsForLine(line, limitMs: line.endMs);
-    if (words.isEmpty) return const SizedBox.shrink();
-
-    final seed = line.startMs;
     final baseColor = theme.primary;
     final analysis = _latestAnalysis;
 
@@ -214,10 +326,19 @@ class _ClassicStageState extends State<ClassicStageWidget>
         final prefFont = 6 * width / 100 * fontScale;
         final fontSize = prefFont.clamp(minFont, maxFont);
 
+        // Segmentation, seeded poses and font families are cached per line;
+        // every frame below only computes cheap time-based motion.
+        final layout = _layoutFor(line, fontSize);
+        final words = layout.words;
+        if (words.isEmpty) return const SizedBox.shrink();
+        final fontFamilies = layout.fontFamilies;
+
         // Whole-line breathing float: y [0, -d, 0, d*0.45, 0], 7s loop.
-        final d = 14.0 * _breathingFloatMultiplier;
+        // multiplier <= 0 disables breathing (blueprint Visualizer.tsx:360).
+        final breathMul = widget.stage.classicTuning.breathingFloatMultiplier;
+        final d = 14.0 * breathMul;
         final phase = ((nowMs % 7000) / 7000).toDouble();
-        final floatY = _breathingOffset(phase, d);
+        final floatY = breathMul <= 0 ? 0.0 : _breathingOffset(phase, d);
 
         // Audio-driven glow: beat/vocal brighten the halo scale/opacity.
         final audioEnergy = analysis == null
@@ -227,15 +348,19 @@ class _ClassicStageState extends State<ClassicStageWidget>
         final glowScale = 1.0 + audioEnergy;
 
         final children = <Widget>[];
+        _ClassicWordLayout? prevMounted;
         for (var i = 0; i < words.length; i++) {
           final word = words[i];
           final frame = _wordFrame(nowMs, word.startMs, word.endMs);
           // A waiting word is fully transparent (opacity 0); do not
           // mount it so it can't be hit-tested or found.
           if (frame.opacity <= 0) continue;
-          if (children.isNotEmpty) {
-            children.add(SizedBox(width: fontSize * 0.05 * _wordSpacing));
+          if (prevMounted != null) {
+            children.add(SizedBox(
+              width: _wordGapPx(prevMounted, word, fontSize),
+            ));
           }
+          prevMounted = word;
           final activeColor = resolveFoliaWordColor(
             word.text,
             theme.wordColors,
@@ -243,39 +368,37 @@ class _ClassicStageState extends State<ClassicStageWidget>
           );
           final color = frame.isActive ? activeColor : baseColor;
 
-          // Deterministic pose (seed = line start time).
-          final rotate = _enableWordRotation
-              ? (_seededRandom(seed, i * 2.3 + 1) - 0.5) * 10
-              : 0.0;
-          final dx = (_seededRandom(seed, i * 3.1 + 2) - 0.5) * 40;
-          final dy = (_seededRandom(seed, i * 4.7 + 3) - 0.5) * 40;
+          // Single, tightly-scoped glow — two large blur shadows used to
+          // smear neighbouring words into a stacked blob (sonnet_stage.dart:1987
+          // uses one sonnetGlowBlur shadow). blur scales with the font size.
+          final List<Shadow>? shadows = frame.glowAlpha > 0
+              ? [
+                  Shadow(
+                    color: activeColor.withValues(
+                      alpha: math.min(1.0, frame.glowAlpha * (0.28 + audioEnergy)),
+                    ),
+                    blurRadius: math.max(12, fontSize * 0.18) * glowScale,
+                  ),
+                ]
+              : null;
 
-          final shadows = <Shadow>[];
-          if (frame.glowAlpha > 0) {
-            final glowA = math.min(1.0, frame.glowAlpha * (0.28 + audioEnergy));
-            shadows.add(Shadow(
-              color: activeColor.withValues(alpha: glowA),
-              blurRadius: _glowInner * glowScale,
-            ));
-            shadows.add(Shadow(
-              color: activeColor.withValues(alpha: glowA * 0.8),
-              blurRadius: _glowOuter * glowScale,
-            ));
-          }
-
-          final styled = _applyLyricsFont(TextStyle(
-            fontSize: fontSize,
-            fontWeight: FontWeight.w700,
-            color: color,
-            shadows: shadows.isEmpty ? null : shadows,
-          ));
+          final styled = _applyLyricsFont(
+            TextStyle(
+              fontSize: fontSize,
+              fontWeight: FontWeight.w700,
+              color: color,
+              shadows: shadows,
+            ),
+            fontFamilies,
+          );
 
           children.add(Opacity(
+            key: ValueKey(word.startMs),
             opacity: frame.opacity,
             child: Transform.translate(
-              offset: Offset(dx, dy),
+              offset: Offset(word.dx, word.dy),
               child: Transform.rotate(
-                angle: rotate * math.pi / 180,
+                angle: word.rotate * math.pi / 180,
                 child: Transform.scale(
                   scale: frame.scale,
                   child: Text(word.text, style: styled),
