@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PointMode;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -10,6 +11,10 @@ import 'audio_analysis.dart';
 import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
 import 'sonnet_tuning.dart';
+import 'tempera_effects.dart';
+import 'tempera_geometry.dart';
+import 'tempera_text_layout.dart';
+import 'tempera_transitions.dart';
 
 // 凝彩 (tempera) — ported from the read-only Folia blueprint. This round is
 // PURE DART / CustomPainter: the three custom GLSL effects are deliberately
@@ -818,6 +823,24 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
   int _anchorMs = 0;
   int _lastRawMs = -1;
 
+  // Per-frame caches keyed by (shotIndex, seed, size). Cleared whenever the
+  // tunings object identity changes in didUpdateWidget so a slider change is
+  // reflected on the very next frame without re-resolving geometry every tick.
+  int _cachedShotIndex = -1;
+  int _cachedSeed = -1;
+  Size _cachedSize = Size.zero;
+  TemperaTuning _cachedTuning = TemperaTuning.defaults;
+  TemperaGeoComposition? _cachedComposition;
+
+  @override
+  void didUpdateWidget(covariant TemperaStageWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.stage.bGroupTunings, widget.stage.bGroupTunings)) {
+      _cachedShotIndex = -1;
+      _cachedComposition = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -857,6 +880,130 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
     return approximateEnvelopes(bands);
   }
 
+  /// All 22 tuning fields read from bGroupTunings. Fields with no Flutter-side
+  /// consumption (texture pipeline / image assets) are still read here and
+  /// annotated at their use site in build().
+  TemperaTuning _temperaTunings() {
+    final t = widget.stage.bGroupTunings;
+    return TemperaTuning(
+      cameraIntensity: t.d('tempera', 'cameraIntensity', 1),
+      glyphMotion: t.d('tempera', 'glyphMotion', 1),
+      wholeLineLyrics: t.b('tempera', 'wholeLineLyrics', false),
+      glyphSettleStretch: t.d('tempera', 'glyphSettleStretch', 0.5),
+      depthOfField: t.d('tempera', 'depthOfField', 1),
+      depthPan: t.d('tempera', 'depthPan', 1),
+      glyphDepth: t.d('tempera', 'glyphDepth', 1),
+      colorMode: t.s('tempera', 'colorMode', 'duo'),
+      showBlocks: t.b('tempera', 'showBlocks', true),
+      showDecor: t.b('tempera', 'showDecor', true),
+      showCornerMarks: t.b('tempera', 'showCornerMarks', true),
+      textInversion: t.b('tempera', 'textInversion', true),
+      layerImageFrequency: t.d('tempera', 'layerImageFrequency', 0.6),
+      enableTransitions: t.b('tempera', 'enableTransitions', true),
+      textureResolution: t.d('tempera', 'textureResolution', 1.5),
+      postProcessEnabled: t.b('tempera', 'postProcessEnabled', true),
+      postProcessTextureCompression:
+          t.b('tempera', 'postProcessTextureCompression', false),
+      postProcessGrain: t.d('tempera', 'postProcessGrain', 0.2),
+      postProcessContrast: t.d('tempera', 'postProcessContrast', 0),
+      postProcessRgbShift: t.d('tempera', 'postProcessRgbShift', 0),
+      postProcessVignette: t.d('tempera', 'postProcessVignette', 0.85),
+      postProcessLensDistortion: t.d('tempera', 'postProcessLensDistortion', 0.3),
+    );
+  }
+
+  /// Backdrop hit-test over the enhanced geometry. Ray casting for polygons,
+  /// normalised distance for ellipses; a point inside a hole returns paper.
+  Color _backdropAt(
+    TemperaGeoComposition composition,
+    Offset point,
+    Color fallback,
+  ) {
+    for (var i = composition.shapes.length - 1; i >= 0; i--) {
+      final s = composition.shapes[i];
+      bool inside;
+      if (s.polygon.isEmpty &&
+          s.ellipseCenter != null &&
+          s.ellipseRadiusX != null &&
+          s.ellipseRadiusY != null) {
+        final dx = (point.dx - s.ellipseCenter!.dx) / s.ellipseRadiusX!;
+        final dy = (point.dy - s.ellipseCenter!.dy) / s.ellipseRadiusY!;
+        inside = dx * dx + dy * dy <= 1;
+      } else {
+        inside = false;
+        for (var j = 0, k = s.polygon.length - 1;
+            j < s.polygon.length;
+            k = j++) {
+          final a = s.polygon[j];
+          final b = s.polygon[k];
+          if ((a.dy > point.dy) != (b.dy > point.dy) &&
+              point.dx < (b.dx - a.dx) * (point.dy - a.dy) /
+                      (b.dy - a.dy) +
+                  a.dx) {
+            inside = !inside;
+          }
+        }
+      }
+      if (!inside) continue;
+      for (final hole in s.holes) {
+        var inHole = false;
+        for (var j = 0, k = hole.length - 1; j < hole.length; k = j++) {
+          final a = hole[j];
+          final b = hole[k];
+          if ((a.dy > point.dy) != (b.dy > point.dy) &&
+              point.dx < (b.dx - a.dx) * (point.dy - a.dy) /
+                      (b.dy - a.dy) +
+                  a.dx) {
+            inHole = !inHole;
+          }
+        }
+        if (inHole) return composition.paper;
+      }
+      return s.color;
+    }
+    return fallback;
+  }
+
+  /// Returns the cached geometry for one shot, rebuilding only when the key
+  /// (shot/seed/size/tunings) changes.
+  TemperaGeoComposition _geometryFor(
+    TemperaShot shot,
+    int shotIndex,
+    int seed,
+    Size size,
+    Color ink,
+    Color paper,
+    Color accent,
+    TemperaTuning tuning,
+  ) {
+    final cached = _cachedComposition;
+    if (cached != null &&
+        _cachedShotIndex == shotIndex &&
+        _cachedSeed == seed &&
+        _cachedSize == size &&
+        identical(_cachedTuning, tuning)) {
+      return cached;
+    }
+    final generated = buildTemperaGeoComposition(
+      kind: shot.kind,
+      seed: _imul((seed + shot.lineIndex * 131) & 0xFFFFFFFF, 0x2c) & 0xFFFFFFFF,
+      size: size,
+      ink: ink,
+      paper: paper,
+      accent: accent,
+      flowAngle: shot.flowAngle,
+      colorMode: tuning.colorMode,
+      showBlocks: tuning.showBlocks,
+      showDecor: tuning.showDecor,
+    );
+    _cachedShotIndex = shotIndex;
+    _cachedSeed = seed;
+    _cachedSize = size;
+    _cachedTuning = tuning;
+    _cachedComposition = generated;
+    return generated;
+  }
+
   @override
   Widget build(BuildContext context) {
     final nowMs = _effectiveNowMs();
@@ -869,38 +1016,37 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
     final theme = widget.stage.theme.resolveForBrightness(
       Theme.of(context).brightness,
     );
-    final t = widget.stage.bGroupTunings;
-    final glyphMotion = t.d('tempera', 'glyphMotion', 1);
-    final postProcessVignette = t.d('tempera', 'postProcessVignette', 0.85);
-    final textInversion = t.b('tempera', 'textInversion', true);
-    final showBlocks = t.b('tempera', 'showBlocks', true);
-    final showDecor = t.b('tempera', 'showDecor', true);
-    final showCornerMarks = t.b('tempera', 'showCornerMarks', true);
+    final tuning = _temperaTunings();
     final seed = temperaHashSeed(widget.stage.songId);
     final shots = compileTemperaShots(lyrics, seed: seed);
     final shotIndex = _activeShotIndex(shots, nowMs);
     if (shotIndex < 0) return const SizedBox.expand();
     final shot = shots[shotIndex];
 
-    final composition = buildTemperaComposition(
-      shot: shot,
-      size: Size(width, height),
-      ink: theme.primary,
-      paper: theme.background,
-      accent: theme.accent,
+    final stageSize = Size(width, height);
+    final composition = _geometryFor(
+      shot, shotIndex, seed, stageSize,
+      theme.primary, theme.background, theme.accent, tuning,
     );
     final envelope = _envelope(nowMs);
     final timeSec = nowMs / 1000;
-    final motion = temperaMusicMotion(
-      levels: envelope,
+    // 4x4 uv grid of per-pixel music-motion samples; each cell renders as a
+    // shader-backed rect in the painter (vignette/glow vary with distance).
+    final samples = <TemperaMotionSample>[];
+    for (var gy = 0; gy < 4; gy++) {
+      for (var gx = 0; gx < 4; gx++) {
+        samples.add(sampleTemperaMusicMotion(
+          uv: Offset((gx + 0.5) / 4, (gy + 0.5) / 4),
+          levels: envelope,
+          timeSec: timeSec,
+        ));
+      }
+    }
+    final stamps = temperaInkStamps(
       timeSec: timeSec,
-      off: false,
-    );
-    final blots = temperaInkFlash(
-      timeSec: timeSec,
       levels: envelope,
-      size: Size(width, height),
-      ink: theme.accent,
+      size: stageSize,
+      accent: theme.accent,
       seed: seed,
     );
 
@@ -914,92 +1060,183 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
             ),
           ]
         : line.words;
-    final fontPx = _chooseFontPx(width, words);
     final families = temperaFontFamilies(
       widget.stage.lyricsFont.fontStyle,
       widget.stage.lyricsFont.customFontFamily,
       widget.stage.lyricsFont.fallbackFamilies,
     );
 
+    final placements = layoutTemperaGlyphs(
+      words: words,
+      nowMs: nowMs,
+      size: stageSize,
+      seed: seed,
+      fallbackColor: theme.primary,
+      pickContrastColor: (position, wordIndex) {
+        return pickTemperaTextColor(
+          pixel: position,
+          sampleBackdrop: (p) => _backdropAt(composition, p, theme.background),
+          ink: theme.primary,
+          paper: theme.background,
+          textInversion: tuning.textInversion,
+        );
+      },
+      glyphMotion: tuning.glyphMotion,
+      glyphSettleStretch: tuning.glyphSettleStretch * 2,
+      wholeLineLyrics: tuning.wholeLineLyrics,
+      fontScale: tuning.glyphDepth,
+    );
+
     final wordWidgets = <Widget>[];
-    final centerY = height * 0.42;
-    var cursorX = 0.0;
-    for (var i = 0; i < words.length; i++) {
-      final word = words[i];
-      final state = temperaWordState(
-        nowMs.toDouble(),
-        word.startMs.toDouble(),
-        word.endMs.toDouble(),
+    for (final pl in placements) {
+      if (pl.alpha <= 0.01) continue;
+      final style = temperaApplyLyricsFont(
+        TextStyle(
+          fontSize: pl.fontSize,
+          fontWeight: FontWeight.w700,
+          color: pl.color,
+        ),
+        widget.stage.lyricsFont,
+        families: families,
       );
-      if (state == TemperaWordState.waiting) continue;
-      final progress = word.progressAt(nowMs);
-      final alpha = temperaRevealAlpha(state, progress);
-      if (alpha <= 0.01) continue;
-
-      final glyphW = _glyphWidth(word.text, fontPx);
-      // One hero word per line is 1.34~1.6x (README.md:28); others 0.7~0.86x.
-      final isHero = i == (words.length ~/ 2);
-      final scale = isHero ? 1.46 : 0.78 + temperaHash01(seed, i, 0x71) * 0.08;
-      final centerX = width / 2 + cursorX + glyphW / 2;
-      final textPoint = Offset(centerX, centerY);
-      final backdrop = composition.backdropAt(textPoint, theme.background);
-      final inkColor = textInversion
-          ? temperaPickTone(
-              backdrop: backdrop,
-              ink: theme.primary,
-              paper: theme.background,
-            )
-          : theme.primary;
-
+      // depthOfField / depthPan modulate the constant ghost displacement;
+      // the layout already folds glyphDepth into its size/depth normalization.
+      final ghostDelta = pl.ghostOffset * tuning.depthPan * tuning.depthOfField;
       wordWidgets.add(
         Positioned(
-          left: centerX - glyphW / 2,
-          top: centerY - fontPx,
-          child: Transform.scale(
-            scale: scale * glyphMotion,
-            alignment: Alignment.center,
-            child: Opacity(
-              opacity: alpha,
-              child: Text(
-                word.text,
-                style: temperaApplyLyricsFont(
-                  TextStyle(
-                    fontSize: fontPx,
-                    fontWeight: FontWeight.w700,
-                    color: inkColor,
+          left: pl.position.dx - pl.fontSize / 2,
+          top: pl.position.dy - pl.fontSize / 2,
+          child: Transform.rotate(
+            angle: pl.rotation,
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                if (pl.ghostAlpha > 0.01)
+                  Opacity(
+                    opacity: pl.ghostAlpha,
+                    child: Transform.translate(
+                      offset: ghostDelta,
+                      child: Text(pl.grapheme, style: style),
+                    ),
                   ),
-                  widget.stage.lyricsFont,
-                  families: families,
-                ),
-              ),
+                Opacity(opacity: pl.alpha, child: Text(pl.grapheme, style: style)),
+              ],
             ),
           ),
         ),
       );
-      // CJK word spacing is only 0.035em (README.md:28).
-      cursorX += glyphW * scale + fontPx * 0.035;
     }
 
-    return SizedBox.expand(
-      child: Stack(
-        children: <Widget>[
-          if (showBlocks)
-            CustomPaint(
-              painter: _TemperaScenePainter(
-                composition: composition,
-                motion: motion,
-                blots: blots,
-                accent: theme.accent,
-                showDecor: showDecor,
-                showCornerMarks: showCornerMarks,
-                vignetteStrength: postProcessVignette,
-              ),
-              size: Size.infinite,
+    // Camera breathing + shot handoff (P1). The camera frames are applied to
+    // the whole Stack; handoff overlays the entering shot during the first
+    // `temperaShotHandoffSec` of a shot.
+    final shotProgress = (nowMs - shot.startTime) /
+        math.max(1.0, (shot.endTime - shot.startTime).toDouble());
+    final lyricSpan = math.max(1.0, (shot.lyricEndTime - shot.startTime).toDouble());
+    final revealDone = _clamp01((nowMs - shot.startTime) / lyricSpan);
+    final camera = temperaCameraFrame(
+      p: shotProgress,
+      intensity: tuning.cameraIntensity,
+      revealDone: revealDone,
+    );
+
+    final scene = Stack(
+      children: <Widget>[
+        if (tuning.showBlocks)
+          CustomPaint(
+            painter: _TemperaScenePainter(
+              composition: composition,
+              shotProgress: _clamp01(shotProgress),
+              samples: samples,
+              stamps: stamps,
+              accent: theme.accent,
+              showCornerMarks: tuning.showCornerMarks,
+              vignetteStrength: tuning.postProcessVignette,
+              grain: tuning.postProcessEnabled ? tuning.postProcessGrain : 0,
+              rgbShift: tuning.postProcessEnabled ? tuning.postProcessRgbShift : 0,
+              lensDistortion: tuning.postProcessEnabled
+                  ? tuning.postProcessLensDistortion
+                  : 0,
             ),
-          ...wordWidgets,
-        ],
+            size: Size.infinite,
+          ),
+        ...wordWidgets,
+      ],
+    );
+
+    // Contrast is a cheap full-scene ColorFilter approximation; grain, rgb
+    // shift and lens distortion are approximated inside the painter. Only wrap
+    // in ColorFiltered when actually adjusting contrast — a transparent src
+    // filter would erase the whole scene instead of being a no-op.
+    Widget contrasted = scene;
+    if (tuning.postProcessEnabled &&
+        tuning.postProcessContrast.abs() > 0.001) {
+      contrasted = ColorFiltered(
+        colorFilter: ColorFilter.matrix(<double>[
+          1 + tuning.postProcessContrast, 0, 0, 0,
+          -tuning.postProcessContrast * 128,
+          0, 1 + tuning.postProcessContrast, 0, 0,
+          -tuning.postProcessContrast * 128,
+          0, 0, 1 + tuning.postProcessContrast, 0,
+          -tuning.postProcessContrast * 128,
+          0, 0, 0, 1, 0,
+        ]),
+        child: scene,
+      );
+    }
+    Widget result = SizedBox.expand(
+      child: Transform.translate(
+        offset: camera.offset * stageSize.width * tuning.depthPan,
+        child: Transform.scale(
+          scale: 1 + camera.scale,
+          child: Transform.rotate(
+            angle: camera.rotation,
+            child: contrasted,
+          ),
+        ),
       ),
     );
+
+    if (tuning.enableTransitions && shotIndex > 0) {
+      final handoffMs = temperaShotHandoffSec(
+            (shot.endTime - shot.startTime) / 1000.0,
+          ) *
+          1000;
+      final sinceStart = nowMs - shot.startTime;
+      if (sinceStart >= 0 && sinceStart < handoffMs) {
+        final hp = _clamp01(sinceStart / handoffMs);
+        final frame = temperaTransitionFrame(
+          kind: TemperaTransitionKind.cameraPan,
+          p: hp,
+        );
+        final enteringOpacity = frame.enterAlpha;
+        if (enteringOpacity > 0.01) {
+          result = Stack(
+            children: <Widget>[
+              result,
+              Positioned.fill(
+                child: Opacity(
+                  opacity: enteringOpacity,
+                  child: Transform.translate(
+                    offset: Offset(
+                      frame.offsetX * width,
+                      frame.offsetY * height,
+                    ),
+                    child: scene,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+      }
+    }
+
+    // layerImageFrequency / textureResolution / postProcessTextureCompression
+    // are read in _temperaTunings() but intentionally NOT fabricated here: the
+    // blueprint needs Pixi's image-layer texture pool, absent in this Flutter
+    // port. No fake visual effect is substituted.
+    return result;
   }
 
   int _activeShotIndex(List<TemperaShot> shots, int nowMs) {
@@ -1011,6 +1248,9 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
     return shots.length - 1;
   }
 
+  // Retained for parity with the pre-integration layout; the enhanced layout
+  // module computes its own baseFontSize from the viewport and grapheme count.
+  // ignore: unused_element
   double _chooseFontPx(double width, List<KaraokeWordTiming> words) {
     final graphemes = words.fold<int>(
       0,
@@ -1027,6 +1267,7 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
     );
   }
 
+  // ignore: unused_element
   double _glyphWidth(String text, double fontPx) {
     var total = 0.0;
     for (final rune in text.runes) {
@@ -1043,97 +1284,182 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
 class _TemperaScenePainter extends CustomPainter {
   const _TemperaScenePainter({
     required this.composition,
-    required this.motion,
-    required this.blots,
+    required this.shotProgress,
+    required this.samples,
+    required this.stamps,
     required this.accent,
-    required this.showDecor,
     required this.showCornerMarks,
     required this.vignetteStrength,
+    required this.grain,
+    required this.rgbShift,
+    required this.lensDistortion,
   });
 
-  final TemperaComposition composition;
-  final TemperaMusicMotionLayers motion;
-  final List<TemperaInkBlot> blots;
+  final TemperaGeoComposition composition;
+  final double shotProgress;
+  final List<TemperaMotionSample> samples;
+  final List<TemperaInkStamp> stamps;
   final Color accent;
-  final bool showDecor;
   final bool showCornerMarks;
   final double vignetteStrength;
+  final double grain;
+  final double rgbShift;
+  final double lensDistortion;
+
+  static const int _grid = 4;
+
+  /// Build a polygon path with optional holes cut out.
+  static Path _shapePath(TemperaGeoShape shape, {bool includeHoles = true}) {
+    var path = Path();
+    if (shape.polygon.isNotEmpty) {
+      path.addPolygon(shape.polygon, true);
+    } else if (shape.ellipseCenter != null &&
+        shape.ellipseRadiusX != null &&
+        shape.ellipseRadiusY != null) {
+      path.addOval(Rect.fromCenter(
+        center: shape.ellipseCenter!,
+        width: shape.ellipseRadiusX! * 2,
+        height: shape.ellipseRadiusY! * 2,
+      ));
+    }
+    if (includeHoles) {
+      for (final hole in shape.holes) {
+        if (hole.length < 3) continue;
+        final holePath = Path()..addPolygon(hole, true);
+        path = Path.combine(PathOperation.difference, path, holePath);
+      }
+    }
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Colour blocks + screentone hatch (blueprint Graphics + hatch, :159).
-    for (final block in composition.blocks) {
-      final blockPaint = Paint()
-        ..color = block.color.withValues(alpha: 0.78)
+    // 1. Real geometry: polygons / ellipses / holes + animated blocks.
+    for (final shape in composition.shapes) {
+      final ease = easeTemperaEnter(
+        _clamp01((shotProgress - shape.delayFraction) /
+            math.max(0.001, shape.spanFraction)),
+      );
+      final alpha = _clamp01(ease * 0.94);
+      if (alpha <= 0.002) continue;
+      final scale = 1 + shape.grow * ease;
+      final offset = Offset(
+        shape.enterDX * size.width * (1 - ease) +
+            shape.drift * math.sin(shotProgress * math.pi * 2 +
+                shape.driftPhase * math.pi * 2),
+        shape.enterDY * size.height * (1 - ease),
+      );
+      final bounds = _shapePath(shape).getBounds();
+      final center = bounds.center;
+      canvas.save();
+      canvas.translate(center.dx + offset.dx, center.dy + offset.dy);
+      canvas.scale(scale, scale);
+      canvas.translate(-center.dx, -center.dy);
+
+      final path = _shapePath(shape);
+      final paint = Paint()
+        ..color = shape.color.withValues(alpha: alpha)
         ..style = PaintingStyle.fill;
-      canvas.drawRect(block.rect, blockPaint);
-      if (showDecor) {
-        final hatch = buildTemperaHatchLines(block.rect, block.hatch);
+      if (composition.gradient.length >= 2) {
+        paint.shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: composition.gradient,
+        ).createShader(bounds);
+      }
+      canvas.drawPath(path, paint);
+
+      if (shape.hatch && shape.hatchSpacing > 0.5) {
+        canvas.save();
+        canvas.clipPath(path);
         final hatchPaint = Paint()
           ..color = composition.ink.withValues(alpha: 0.16)
-          ..strokeWidth = block.hatch.width;
-        for (var i = 0; i + 1 < hatch.length; i += 2) {
-          canvas.drawLine(hatch[i], hatch[i + 1], hatchPaint);
+          ..strokeWidth = shape.hatchWidth;
+        final dx = math.cos(shape.hatchAngle);
+        final dy = math.sin(shape.hatchAngle);
+        final nx = -dy;
+        final ny = dx;
+        final diag = _hypot(bounds.width, bounds.height);
+        final normalCenter = nx * center.dx + ny * center.dy;
+        var emitted = 0;
+        for (var step = -(diag / 2 / shape.hatchSpacing).floor();
+            step <= (diag / 2 / shape.hatchSpacing).floor() && emitted < 320;
+            step++) {
+          final o = normalCenter + step * shape.hatchSpacing;
+          final a = Offset(o * nx - diag * dx, o * ny - diag * dy);
+          final b = Offset(o * nx + diag * dx, o * ny + diag * dy);
+          canvas.drawLine(a, b, hatchPaint);
+          emitted++;
+        }
+        canvas.restore();
+      }
+      canvas.restore();
+    }
+
+    // 2. Per-cell music motion: 4x4 uv-grid samples rendered as shader rects.
+    final cw = size.width / _grid;
+    final ch = size.height / _grid;
+    for (var gy = 0; gy < _grid; gy++) {
+      for (var gx = 0; gx < _grid; gx++) {
+        final s = samples[gy * _grid + gx];
+        final cell = Rect.fromLTWH(gx * cw, gy * ch, cw, ch);
+        final vAlpha = _clamp01(s.vignette * vignetteStrength / 0.85);
+        if (vAlpha > 0.001) {
+          canvas.drawRect(
+            cell,
+            Paint()
+              ..shader = RadialGradient(
+                center: Alignment.center,
+                radius: 0.82,
+                colors: <Color>[
+                  const Color(0x00000000),
+                  Color(0xFF000000).withValues(alpha: vAlpha),
+                ],
+                stops: const <double>[0.32, 1],
+              ).createShader(cell),
+          );
+        }
+        if (s.glow > 0.001) {
+          canvas.drawRect(
+            cell,
+            Paint()
+              ..shader = RadialGradient(
+                center: Alignment.center,
+                radius: 0.7,
+                colors: <Color>[
+                  accent.withValues(alpha: _clamp01(s.glow)),
+                  accent.withValues(alpha: 0),
+                ],
+              ).createShader(cell),
+          );
+        }
+        if (s.lift.abs() > 0.001) {
+          canvas.drawRect(
+            cell,
+            Paint()
+              ..color = (s.lift > 0 ? Colors.white : Colors.black)
+                  .withValues(alpha: _clamp01(s.lift.abs())),
+          );
+        }
+        if (s.stripe > 0.001) {
+          final stripePaint = Paint()
+            ..color = Colors.white.withValues(alpha: s.stripe * 0.5)
+            ..strokeWidth = 1;
+          final step = math.max(4.0, ch / 24);
+          for (var y = gy * ch + step / 2; y < (gy + 1) * ch; y += step) {
+            canvas.drawLine(Offset(cell.left, y), Offset(cell.right, y), stripePaint);
+          }
         }
       }
     }
 
-    // 2. Music motion over layers (temperaMusicMotion.ts:72-90). Fixed radii.
-    if (motion.vignette > 0.001) {
-      final alpha = _clamp01(motion.vignette * vignetteStrength / 0.85);
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()
-          ..shader = RadialGradient(
-            center: Alignment.center,
-            radius: 0.72,
-            colors: <Color>[
-              const Color(0x00000000),
-              Color(0xFF000000).withValues(alpha: alpha),
-            ],
-            stops: const <double>[0.32, 1],
-          ).createShader(Offset.zero & size),
-      );
-    }
-    if (motion.glow > 0.001) {
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()
-          ..shader = RadialGradient(
-            center: Alignment.center,
-            radius: 0.6,
-            colors: <Color>[
-              accent.withValues(alpha: _clamp01(motion.glow)),
-              accent.withValues(alpha: 0),
-            ],
-          ).createShader(Offset.zero & size),
-      );
-    }
-    if (motion.lift.abs() > 0.001) {
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()
-          ..color = (motion.lift > 0 ? Colors.white : Colors.black)
-              .withValues(alpha: _clamp01(motion.lift.abs())),
-      );
-    }
-    if (motion.stripe > 0.001) {
-      final stripePaint = Paint()
-        ..color = Colors.white.withValues(alpha: motion.stripe * 0.5)
-        ..strokeWidth = 1;
-      final step = math.max(4.0, size.height / 96);
-      for (var y = step / 2; y < size.height; y += step) {
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), stripePaint);
-      }
-    }
-
-    // 3. Ink flash: blurred three-layer approximation (fixed sigma).
-    for (final blot in blots) {
+    // 3. Ink stamps (enhanced module).
+    for (final stamp in stamps) {
       canvas.drawCircle(
-        blot.offset,
-        blot.radius,
+        stamp.center,
+        stamp.radius,
         Paint()
-          ..color = blot.color.withValues(alpha: blot.alpha)
+          ..color = stamp.color.withValues(alpha: stamp.alpha)
           ..maskFilter = const MaskFilter.blur(
             BlurStyle.normal,
             temperaInkBlurSigma,
@@ -1141,35 +1467,80 @@ class _TemperaScenePainter extends CustomPainter {
       );
     }
 
-    // 4. Corner marks (showCornerMarks default true, types.ts:900).
-    if (showCornerMarks) {
-      final markPaint = Paint()
-        ..color = composition.ink.withValues(alpha: 0.35)
-        ..strokeWidth = 1.4;
-      const inset = 24.0;
-      const length = 42.0;
-      for (final corner in <Offset>[
-        Offset.zero,
-        Offset(size.width, 0),
-        Offset(0, size.height),
-        Offset(size.width, size.height),
-      ]) {
-        final dx = corner.dx == 0 ? 1.0 : -1.0;
-        final dy = corner.dy == 0 ? 1.0 : -1.0;
-        canvas.drawLine(
-          Offset(corner.dx + dx * inset, corner.dy + dy * inset),
-          Offset(corner.dx + dx * (inset + length), corner.dy + dy * inset),
-          markPaint,
-        );
-        canvas.drawLine(
-          Offset(corner.dx + dx * inset, corner.dy + dy * inset),
-          Offset(corner.dx + dx * inset, corner.dy + dy * (inset + length)),
-          markPaint,
-        );
+    // 3b. Post-process approximations: deterministic grain, rgb shift,
+    // lens-distortion edge darkening. Contrast is handled by ColorFiltered.
+    if (grain > 0.001) {
+      final rnd = _InkRandomLike(seed: 0x51);
+      final grainPaint = Paint()..strokeWidth = 1;
+      final step = math.max(6.0, 26.0 - grain * 18);
+      for (var y = 0.0; y < size.height; y += step) {
+        for (var x = 0.0; x < size.width; x += step) {
+          final a = rnd.next() * grain * 0.09;
+          grainPaint.color = Colors.white.withValues(alpha: a);
+          canvas.drawPoints(PointMode.points, <Offset>[Offset(x, y)], grainPaint);
+        }
       }
+    }
+    if (rgbShift > 0.001) {
+      final shift = rgbShift * 6;
+      final shiftPaint = Paint()
+        ..color = const Color(0x40FF0000)
+        ..blendMode = BlendMode.screen;
+      canvas.drawRect(
+        Rect.fromLTWH(shift, 0, size.width, size.height),
+        shiftPaint,
+      );
+      shiftPaint.color = const Color(0x400000FF);
+      canvas.drawRect(
+        Rect.fromLTWH(-shift, 0, size.width, size.height),
+        shiftPaint,
+      );
+    }
+    if (lensDistortion > 0.001) {
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()
+          ..shader = RadialGradient(
+            center: Alignment.center,
+            radius: 0.78,
+            colors: <Color>[
+              const Color(0x00000000),
+              Colors.black.withValues(alpha: _clamp01(lensDistortion) * 0.12),
+            ],
+            stops: const <double>[0.6, 1],
+          ).createShader(Offset.zero & size),
+      );
+    }
+
+    // 4. Corner marks from the enhanced module.
+    for (final mark in temperaCornerMarks(
+      size: size,
+      unusedColor: null,
+      showCornerMarks: showCornerMarks,
+    )) {
+      canvas.drawLine(
+        mark.a,
+        mark.b,
+        Paint()
+          ..color = composition.ink.withValues(alpha: mark.alpha * 0.7)
+          ..strokeWidth = mark.width,
+      );
     }
   }
 
   @override
   bool shouldRepaint(covariant _TemperaScenePainter old) => true;
+}
+
+/// Tiny deterministic LCG for grain points (no global random state).
+class _InkRandomLike {
+  _InkRandomLike({required int seed})
+      : _state = (seed == 0 ? 1 : seed) & 0xFFFFFFFF;
+
+  int _state;
+
+  double next() {
+    _state = (_state * 1664525 + 1013904223) & 0xFFFFFFFF;
+    return _state / 4294967296;
+  }
 }
