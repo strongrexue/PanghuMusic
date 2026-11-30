@@ -36,6 +36,8 @@ const Set<String> _kSubtitleStyleIds = <String>{
   'cappella',
   'hanabi',
   'tempera',
+  'lumiere',
+  'metaphor',
 };
 
 /// The folia mode's full-screen landscape stage shell. It draws its

@@ -79,6 +79,8 @@ flutter:
     - assets/platform_icons/qs.png
   shaders:
     - shaders/flowing_light.frag
+    - shaders/lumiere_light_field.frag
+    - shaders/metaphor_develop.frag
     - shaders/sonnet_glitch.frag
     - shaders/sonnet_post.frag
     - shaders/sonnet_print.frag
