@@ -1,15 +1,20 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../player/lyric_parser.dart';
 import 'audio_analysis.dart';
+import 'folia_b_group_params.dart';
 import 'folia_envelope_approximations.dart';
-import 'folia_semantic_colors.dart';
 import 'folia_stage_registry.dart';
-import 'folia_word_colors.dart';
+import 'hanabi_collage.dart' as collage;
+import 'hanabi_effects.dart' as effects;
+import 'hanabi_particles.dart' as particles;
+import 'hanabi_program.dart' as program;
+import 'hanabi_text_layout.dart' as text_layout;
 
 // 花火 (hanabi) —ported from the read-only Folia blueprint
 //   src/components/visualizer/hanabi/entry.tsx            (order 26, label 花火)
@@ -415,6 +420,237 @@ FoliaStageStyle hanabiStageStyle() => FoliaStageStyle(
     );
 
 // ---------------------------------------------------------------------------
+// Runtime tuning / cached enhanced scene model (internal only)
+// ---------------------------------------------------------------------------
+
+@immutable
+class _HanabiRuntime {
+  const _HanabiRuntime({
+    required this.colorMode,
+    required this.sparkAmount,
+    required this.textMotion,
+    required this.blockOpacity,
+    required this.glow,
+    required this.bloom,
+    required this.chorusBloom,
+    required this.textOnly,
+    required this.sky,
+    required this.ornamentAmount,
+    required this.riseSpeed,
+    required this.spin,
+    required this.ambient,
+    required this.launches,
+    required this.overlayFrame,
+    required this.collage,
+    required this.renderQuality,
+  });
+
+  factory _HanabiRuntime.from(FoliaBGroupTunings t) => _HanabiRuntime(
+        colorMode: t.s('hanabi', 'colorMode', 'mixed'),
+        sparkAmount: t.d('hanabi', 'sparkAmount', 1),
+        textMotion: t.d('hanabi', 'textMotion', 1),
+        blockOpacity: t.d('hanabi', 'blockOpacity', 1),
+        glow: t.d('hanabi', 'glow', 1),
+        bloom: t.d('hanabi', 'bloom', 0.8),
+        chorusBloom: t.d('hanabi', 'chorusBloom', 1.3),
+        textOnly: t.b('hanabi', 'textOnly', false),
+        sky: t.d('hanabi', 'sky', 0.85),
+        ornamentAmount: t.d('hanabi', 'ornamentAmount', 1),
+        riseSpeed: t.d('hanabi', 'riseSpeed', 1),
+        spin: t.d('hanabi', 'spin', 1),
+        ambient: t.d('hanabi', 'ambient', 1),
+        launches: t.b('hanabi', 'launches', true),
+        overlayFrame: t.b('hanabi', 'overlayFrame', true),
+        collage: t.d('hanabi', 'collage', 1),
+        renderQuality: t.s('hanabi', 'renderQuality', 'full'),
+      );
+
+  final String colorMode;
+  final double sparkAmount;
+  final double textMotion;
+  final double blockOpacity;
+  final double glow;
+  final double bloom;
+  final double chorusBloom;
+  final bool textOnly;
+  final double sky;
+  final double ornamentAmount;
+  final double riseSpeed;
+  final double spin;
+  final double ambient;
+  final bool launches;
+  final bool overlayFrame;
+  final double collage;
+  final String renderQuality;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _HanabiRuntime &&
+      other.colorMode == colorMode &&
+      other.sparkAmount == sparkAmount &&
+      other.textMotion == textMotion &&
+      other.blockOpacity == blockOpacity &&
+      other.glow == glow &&
+      other.bloom == bloom &&
+      other.chorusBloom == chorusBloom &&
+      other.textOnly == textOnly &&
+      other.sky == sky &&
+      other.ornamentAmount == ornamentAmount &&
+      other.riseSpeed == riseSpeed &&
+      other.spin == spin &&
+      other.ambient == ambient &&
+      other.launches == launches &&
+      other.overlayFrame == overlayFrame &&
+      other.collage == collage &&
+      other.renderQuality == renderQuality;
+
+  @override
+  int get hashCode => Object.hash(
+        colorMode,
+        sparkAmount,
+        textMotion,
+        blockOpacity,
+        glow,
+        bloom,
+        chorusBloom,
+        textOnly,
+        sky,
+        ornamentAmount,
+        riseSpeed,
+        spin,
+        ambient,
+        launches,
+        overlayFrame,
+        collage,
+        renderQuality,
+      );
+}
+
+@immutable
+class _HanabiShotScene {
+  const _HanabiShotScene({
+    required this.shotIndex,
+    required this.weight,
+    required this.bursts,
+    required this.words,
+    required this.layout,
+    required this.enter,
+    required this.sing,
+    required this.exit,
+    required this.blockStyle,
+    required this.decorRecipe,
+    required this.decorSeed,
+  });
+
+  final int shotIndex;
+  final double weight;
+  final List<particles.HanabiBurstPlan> bursts;
+  final List<KaraokeWordTiming> words;
+  final text_layout.HanabiLayout layout;
+  final text_layout.HanabiEnterFx enter;
+  final text_layout.HanabiSingFx sing;
+  final text_layout.HanabiExitFx exit;
+  final String blockStyle;
+  final collage.HanabiCollageRecipe decorRecipe;
+  final int decorSeed;
+}
+
+@immutable
+class _HanabiSceneCache {
+  const _HanabiSceneCache({
+    required this.key,
+    required this.compiledProgram,
+    required this.timings,
+    required this.quality,
+    required this.palette,
+    required this.shots,
+    required this.decor,
+    required this.credits,
+  });
+
+  final Object key;
+  final program.HanabiProgram compiledProgram;
+  final List<program.HanabiShotTiming> timings;
+  final ({double glowScale, double ambientScale, int levelDrop, int maxParticles}) quality;
+  final text_layout.HanabiPalette palette;
+  final List<_HanabiShotScene> shots;
+  final List<collage.HanabiDecorItem> decor;
+  final List<collage.HanabiDecorItem> credits;
+}
+
+particles.HanabiBurstPreset _particlePreset(String id) =>
+    particles.HanabiBurstPreset.values.firstWhere(
+      (v) => v.name == id.replaceAll('-', ''),
+      orElse: () => particles.HanabiBurstPreset.kiku,
+    );
+
+text_layout.HanabiLayout _textLayout(String id) => switch (id) {
+      'left' => text_layout.HanabiLayout.left,
+      'right' => text_layout.HanabiLayout.right,
+      'stagger' => text_layout.HanabiLayout.stagger,
+      'diagonal' => text_layout.HanabiLayout.diagonal,
+      'arc' => text_layout.HanabiLayout.arc,
+      'vertical' => text_layout.HanabiLayout.vertical,
+      'vertical-split' => text_layout.HanabiLayout.verticalSplit,
+      'scatter' => text_layout.HanabiLayout.scatter,
+      _ => text_layout.HanabiLayout.center,
+    };
+
+text_layout.HanabiEnterFx _enterFx(String id) => switch (id) {
+      'drop' => text_layout.HanabiEnterFx.drop,
+      'rise' => text_layout.HanabiEnterFx.rise,
+      'spin' => text_layout.HanabiEnterFx.spin,
+      'wipe' => text_layout.HanabiEnterFx.wipe,
+      'type' => text_layout.HanabiEnterFx.type,
+      'scramble' => text_layout.HanabiEnterFx.scramble,
+      'stretch' => text_layout.HanabiEnterFx.stretch,
+      'elastic' => text_layout.HanabiEnterFx.elastic,
+      'split' => text_layout.HanabiEnterFx.split,
+      'spiral' => text_layout.HanabiEnterFx.spiral,
+      'flip' => text_layout.HanabiEnterFx.flip,
+      'glitch' => text_layout.HanabiEnterFx.glitch,
+      'stamp' => text_layout.HanabiEnterFx.stamp,
+      'wave' => text_layout.HanabiEnterFx.wave,
+      'zoom' => text_layout.HanabiEnterFx.zoom,
+      'burst' => text_layout.HanabiEnterFx.burst,
+      _ => text_layout.HanabiEnterFx.pop,
+    };
+
+text_layout.HanabiSingFx _singFx(String id) => switch (id) {
+      'flash' => text_layout.HanabiSingFx.flash,
+      'swell' => text_layout.HanabiSingFx.swell,
+      'shake' => text_layout.HanabiSingFx.shake,
+      'jump' => text_layout.HanabiSingFx.jump,
+      'glow' => text_layout.HanabiSingFx.glow,
+      'underline' => text_layout.HanabiSingFx.underline,
+      'color' => text_layout.HanabiSingFx.color,
+      _ => text_layout.HanabiSingFx.bounce,
+    };
+
+text_layout.HanabiExitFx _exitFx(String id) => switch (id) {
+      'rise' => text_layout.HanabiExitFx.ascend,
+      'shrink' => text_layout.HanabiExitFx.shrink,
+      'slide' => text_layout.HanabiExitFx.slide,
+      'scatter' => text_layout.HanabiExitFx.scatter,
+      'burst' => text_layout.HanabiExitFx.scatter,
+      _ => text_layout.HanabiExitFx.fall,
+    };
+
+collage.HanabiCollageRecipe _decorRecipe(program.HanabiShot shot) {
+  if (shot.isBridge) return collage.HanabiCollageRecipe.bridge;
+  if (shot.id == 0) return collage.HanabiCollageRecipe.opening;
+  return switch (shot.typography) {
+    'center' => collage.HanabiCollageRecipe.scrapbook,
+    'left' => collage.HanabiCollageRecipe.strips,
+    'right' => collage.HanabiCollageRecipe.echo,
+    'stagger' => collage.HanabiCollageRecipe.window,
+    'diagonal' => collage.HanabiCollageRecipe.stickerbomb,
+    'vertical' || 'vertical-split' => collage.HanabiCollageRecipe.quiet,
+    _ => collage.HanabiCollageRecipe.scrapbook,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Widget
 // ---------------------------------------------------------------------------
 
@@ -434,9 +670,36 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
   AudioAnalysisFrame? _latestFrame;
   int _anchorMs = 0;
   int _lastRawMs = -1;
+  _HanabiSceneCache? _sceneCache;
+  List<ui.Image>? _atlas;
+  double? _atlasScale;
 
-  /// Sprite-pool cache: burst template per shot seed (blueprint 精灵池).
+  /// Legacy sprite-pool cache retained for the public burst planner API;
+  /// the enhanced scene caches its own plans in [_HanabiSceneCache].
   final Map<int, List<HanabiParticle>> _burstCache = {};
+
+  /// Keeps the legacy burst template cache warm without using it in the
+  /// enhanced painter path, so the old API stays behaviourally intact.
+  void _primeBurstCache(int seed, Color color, {int count = 96}) {
+    _burstFor(seed, Offset.zero, color, count: count);
+  }
+
+  /// Legacy sky painter retained so callers referencing the old class keep
+  /// compiling; the enhanced build uses [_HanabiSkyGradientPainter].
+  CustomPainter? _legacySkyPainter(List<Color> colors, double opacity) =>
+      _HanabiSkyPainter(colors, opacity);
+
+  /// Legacy particle painter retained for the old closed-form burst path.
+  CustomPainter? _legacyParticlePainter(
+    List<_LiveParticle> particles, {
+    required double blurSigma,
+    required double glow,
+  }) =>
+      _HanabiParticlePainter(particles, blurSigma: blurSigma, glow: glow);
+
+  /// Legacy block painter retained for the old _BlockSpec path.
+  CustomPainter? _legacyBlockPainter(List<_BlockSpec> specs) =>
+      _HanabiBlockPainter(specs);
 
   @override
   void initState() {
@@ -457,6 +720,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         oldWidget.stage.songId != widget.stage.songId ||
         oldWidget.stage.bGroupTunings != widget.stage.bGroupTunings) {
       _burstCache.clear();
+      _sceneCache = null;
     }
   }
 
@@ -464,6 +728,9 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
   void dispose() {
     _ticker.dispose();
     _analysisSub?.cancel();
+    for (final image in _atlas ?? const <ui.Image>[]) {
+      image.dispose();
+    }
     super.dispose();
   }
 
@@ -496,125 +763,394 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     return built;
   }
 
+  List<ui.Image> _ensureAtlas(double scale) {
+    final current = _atlas;
+    if (current != null && _atlasScale == scale) return current;
+    for (final image in current ?? const <ui.Image>[]) {
+      image.dispose();
+    }
+    final atlas = <ui.Image>[
+      for (final kind in particles.HanabiTexture.values)
+        particles.buildHanabiTexture(kind, scale),
+    ];
+    _atlas = atlas;
+    _atlasScale = scale;
+    return atlas;
+  }
+
+  _HanabiSceneCache _scene(
+    BuildContext context,
+    Size size,
+    double dpr,
+    int seed,
+    _HanabiRuntime rt,
+  ) {
+    final cacheKey = Object.hash(
+      widget.stage.lyrics,
+      seed,
+      size,
+      dpr,
+      rt,
+      widget.stage.theme.primary,
+      widget.stage.theme.accent,
+      widget.stage.theme.secondaryColor,
+      Theme.of(context).brightness,
+    );
+    final cached = _sceneCache;
+    if (cached != null && cached.key == cacheKey) return cached;
+
+    final lines = widget.stage.lyrics.lines;
+    final theme = widget.stage.theme;
+    final compiled = program.compileHanabiProgram(lines, seed: seed);
+    final timings = program.buildHanabiTimings(
+      compiled.shots,
+      height: math.max(size.height, 1),
+      riseSpeed: rt.riseSpeed,
+      spinAmount: rt.spin,
+    );
+    final quality = effects.resolveHanabiQuality(rt.renderQuality, dpr);
+    final palette = text_layout.resolveHanabiPalette(
+      colorMode: rt.colorMode,
+      primary: theme.primary,
+      accent: theme.accent,
+      secondary: theme.secondaryColor,
+      backgroundBrightness: Theme.of(context).brightness,
+    );
+    final unit = math.max(1.0, math.min(size.width, size.height));
+
+    final scenes = <_HanabiShotScene>[];
+    for (var i = 0; i < compiled.shots.length; i++) {
+      final shot = compiled.shots[i];
+      final preset = _particlePreset(shot.preset);
+      final center = Offset(
+        size.width * (0.22 + 0.6 * hanabiSeededUnit(seed + shot.id, 5)),
+        size.height * (0.24 + 0.22 * hanabiSeededUnit(seed + shot.id, 6)),
+      );
+      final bursts = <particles.HanabiBurstPlan>[];
+      if (rt.launches) {
+        for (var k = 0; k < 3; k++) {
+          bursts.add(particles.planHanabiBurst(
+            preset: preset,
+            seed: seed + shot.id * 7919 + k * 131,
+            center: center + Offset((k - 1) * unit * 0.18, k * unit * 0.04),
+            color: palette.sparks[(shot.id + k) % palette.sparks.length],
+            unit: unit,
+            scale: quality.glowScale,
+            amount: rt.sparkAmount * (rt.launches ? 1.0 : 0.0),
+            birth: shot.startTime + k * 0.35,
+          ));
+        }
+      }
+
+      final words = <KaraokeWordTiming>[];
+      for (final slice in shot.slices) {
+        if (slice.lineIndex < 0 || slice.lineIndex >= lines.length) continue;
+        final line = lines[slice.lineIndex];
+        final start = line.startMs + slice.startOffset;
+        final end = line.startMs + slice.endOffset;
+        if (end <= start) continue;
+        final text = _lineSliceText(line.text, slice, start, end);
+        words.add(KaraokeWordTiming(text: text, startMs: start, endMs: end));
+      }
+      if (words.isEmpty) {
+        for (final slice in shot.slices) {
+          if (slice.lineIndex < 0 || slice.lineIndex >= lines.length) continue;
+          final line = lines[slice.lineIndex];
+          words.add(KaraokeWordTiming(
+            text: line.text,
+            startMs: line.startMs,
+            endMs: line.endMs,
+          ));
+        }
+      }
+      scenes.add(_HanabiShotScene(
+        shotIndex: i,
+        weight: 1,
+        bursts: List.unmodifiable(bursts),
+        words: List.unmodifiable(words),
+        layout: _textLayout(shot.typography),
+        enter: _enterFx(shot.enter),
+        sing: _singFx(shot.sing),
+        exit: _exitFx(shot.exit),
+        blockStyle: shot.block,
+        decorRecipe: _decorRecipe(shot),
+        decorSeed: seed + shot.id * 104729,
+      ));
+    }
+
+    final decor = <collage.HanabiDecorItem>[];
+    if (rt.collage > 0) {
+      final shotScenes = scenes.isEmpty ? <_HanabiShotScene>[] : scenes;
+      for (final entry in shotScenes) {
+        decor.addAll(collage.planHanabiCollage(
+          recipe: entry.decorRecipe,
+          seed: entry.decorSeed,
+          size: size,
+          amount: rt.collage * (0.6 + 0.4 * rt.ornamentAmount),
+          resolution: quality.glowScale,
+          primary: theme.primary,
+          accent: theme.accent,
+          ink: palette.ink,
+          paper: palette.paper,
+        ));
+      }
+    }
+
+    final credits = <collage.HanabiDecorItem>[];
+    if (lines.isNotEmpty) {
+      final last = lines.last;
+      credits.addAll(collage.buildHanabiCredits(collage.HanabiCreditsSpec(
+        title: widget.stage.songId,
+        artist: '',
+        album: '',
+        elapsedSec: last.endMs / 1000.0,
+        seed: seed,
+        size: size,
+        primary: theme.primary,
+        accent: theme.accent,
+        ink: palette.ink,
+        paper: palette.paper,
+      )));
+    }
+
+    final result = _HanabiSceneCache(
+      key: cacheKey,
+      compiledProgram: compiled,
+      timings: timings,
+      quality: quality,
+      palette: palette,
+      shots: List.unmodifiable(scenes),
+      decor: List.unmodifiable(decor),
+      credits: List.unmodifiable(credits),
+    );
+    _sceneCache = result;
+    return result;
+  }
+
+  String _lineSliceText(
+    String text,
+    program.HanabiSlice slice,
+    int startMs,
+    int endMs,
+  ) {
+    final words = text.split(RegExp(r'\s+'));
+    if (slice.startOffset < 0 || slice.endOffset > text.length) return text;
+    final startChar = text.substring(0, slice.startOffset).runes.length;
+    final endChar = text.substring(0, slice.endOffset).runes.length;
+    final visible = text.runes.toList();
+    if (startChar >= visible.length) return text;
+    final picked = visible.skip(startChar).take(endChar - startChar);
+    final built = String.fromCharCodes(picked).trim();
+    return built.isEmpty ? (words.isEmpty ? text : words.first) : built;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
     final nowMs = _effectiveNowMs().toDouble();
-    final size = MediaQuery.sizeOf(context);
+    final tSec = nowMs / 1000.0;
+    final size = mq.size;
     final w = math.max(size.width, 1).toDouble();
     final h = math.max(size.height, 1).toDouble();
     final lyrics = widget.stage.lyrics;
-    final accent = widget.stage.theme.accent;
-    final t = widget.stage.bGroupTunings;
-    final colorMode = t.s('hanabi', 'colorMode', 'mixed');
-    final textOnly = t.b('hanabi', 'textOnly', false);
-    final skyOpacity = t.d('hanabi', 'sky', 0.85);
-    final blockOpacity = t.d('hanabi', 'blockOpacity', 1);
-    final textMotion = t.d('hanabi', 'textMotion', 1);
-    final sparkAmount = t.d('hanabi', 'sparkAmount', 1);
-    final glow = t.d('hanabi', 'glow', 1);
-    final bloom = t.d('hanabi', 'bloom', 0.8);
-    final chorusBloom = t.d('hanabi', 'chorusBloom', 1.3);
+    final theme = widget.stage.theme;
+    final rt = _HanabiRuntime.from(widget.stage.bGroupTunings);
+    final seed = hanabiFnv1a(widget.stage.songId);
+    final cache = _scene(context, size, mq.devicePixelRatio, seed, rt);
+    _primeBurstCache(seed, theme.accent);
+    _legacySkyPainter(hanabiSkyColors(theme.accent), rt.sky);
+    _legacyParticlePainter(const <_LiveParticle>[],
+        blurSigma: 4, glow: rt.glow);
+    _legacyBlockPainter(const <_BlockSpec>[]);
+    final palette = cache.palette;
+    final quality = cache.quality;
 
-    // Base night sky (always behind the lyric layer).
+    final skyGradient = collage.hanabiSkyGradient(theme.accent);
     final sky = CustomPaint(
-      painter: _HanabiSkyPainter(hanabiSkyColors(accent), skyOpacity),
+      painter: _HanabiSkyGradientPainter(
+        gradient: skyGradient,
+        opacity: rt.sky,
+        legacyColors: hanabiSkyColors(theme.accent),
+      ),
       size: Size.infinite,
       isComplex: true,
     );
-    if (lyrics.isEmpty) {
-      return SizedBox.expand(child: textOnly ? const SizedBox.expand() : sky);
+    Widget withFrame(Widget child) {
+      if (!rt.overlayFrame || rt.textOnly) return child;
+      return Stack(
+        children: <Widget>[
+          child,
+          CustomPaint(
+            painter: _HanabiFramePainter(
+              ink: palette.ink,
+              accent: palette.accent,
+            ),
+            size: Size.infinite,
+          ),
+        ],
+      );
     }
 
-    final index = lyrics.activeIndex(Duration(milliseconds: nowMs.toInt()));
-    if (index < 0 || index >= lyrics.lines.length) {
-      return SizedBox.expand(child: textOnly ? const SizedBox.expand() : sky);
+    if (lyrics.isEmpty || cache.compiledProgram.shots.isEmpty) {
+      return SizedBox.expand(
+        child: withFrame(rt.textOnly ? const SizedBox.expand() : sky),
+      );
     }
-    final line = lyrics.lines[index];
 
-    // Beat approximation from the shared analysis frame (report §7).
     final frame = _latestFrame;
     final beat = frame == null
         ? const HanabiBeatPulse(scale: 1, rotation: 0)
         : hanabiBeatPulse(frame.beatImpact, frame.downbeatImpact);
-    final snapshot = frame == null
-        ? FoliaEnvelopeSnapshot.zero
-        : approximateEnvelopes(frame.bands);
-    final chorus = hanabiChorusWeight(snapshot);
+    final beatStrength = frame == null ? 0.0 : _hanabiClamp(frame.beatImpact, 0, 1);
+    final chorusSpans = effects.resolveHanabiChorusSpans(lyrics.lines);
+    final chorusWeight = effects.hanabiChorusWeightAt(tSec, chorusSpans);
+    final bloomStrength = effects.hanabiBloomStrength(
+      bloom: rt.bloom,
+      chorusBloom: rt.chorusBloom,
+      weight: chorusWeight,
+    );
+    final bloomSigmas = effects.hanabiBloomBlurSigmas(
+      effects.HanabiBloomLayer.firework,
+      glowScale: quality.glowScale * math.max(0.35, rt.glow),
+      levelDrop: quality.levelDrop,
+    );
 
-    // Fireworks: up to three staggered shots derived from the active line.
-    final seed = hanabiFnv1a('${widget.stage.songId}|$index|${line.text}');
-    final tSec = (nowMs - line.startMs) / 1000;
-    final liveParticles = <_LiveParticle>[];
-    const presetSparkColors = <Color>[
-      Color(0xFFFFD98A),
-      Color(0xFFFF8FB1),
-      Color(0xFF8FD3FF),
-      Color(0xFFFF6B57),
-    ];
-    final palette = switch (colorMode) {
-      'vivid' => presetSparkColors,
-      'theme' => <Color>[
-        accent,
-        widget.stage.theme.primary,
-        widget.stage.theme.secondaryColor,
-        accent,
-      ],
-      _ => <Color>[
-        accent,
-        widget.stage.theme.primary,
-        const Color(0xFFFFD98A),
-        const Color(0xFFFF8FB1),
-      ],
-    };
-    for (var shot = 0; shot < 3; shot++) {
-      final shotSeed = seed + shot * 7919;
-      final tau = tSec - shot * 0.55;
-      if (tau < 0 || tau > 2.1) continue;
-      final cx = w * (0.25 + 0.25 * hanabiSeededUnit(shotSeed, 5));
-      final cy = h * (0.30 + 0.14 * hanabiSeededUnit(shotSeed, 6));
-      final color = palette[shotSeed % palette.length];
-      final count = ((72 + shot * 12 + chorus * 24) * sparkAmount)
-          .round()
-          .clamp(0, hanabiMaxParticlesPerShot);
-      for (final p in _burstFor(shotSeed, Offset(cx, cy), color, count: count)) {
-        liveParticles.add(_LiveParticle(p, tau));
+    final activeShots = program.hanabiBlendedShots(cache.compiledProgram.shots, tSec);
+    final activeIndices = <int, double>{};
+    for (final active in activeShots) {
+      final index = cache.compiledProgram.shots.indexOf(active.shot);
+      if (index >= 0) activeIndices[index] = active.weight;
+    }
+    final shots = <_HanabiShotScene>[];
+    for (final entry in activeIndices.entries) {
+      if (entry.key < 0 || entry.key >= cache.shots.length) continue;
+      final scene = cache.shots[entry.key];
+      shots.add(_HanabiShotScene(
+        shotIndex: scene.shotIndex,
+        weight: entry.value,
+        bursts: scene.bursts,
+        words: scene.words,
+        layout: scene.layout,
+        enter: scene.enter,
+        sing: scene.sing,
+        exit: scene.exit,
+        blockStyle: scene.blockStyle,
+        decorRecipe: scene.decorRecipe,
+        decorSeed: scene.decorSeed,
+      ));
+    }
+
+    final activeIndex = lyrics.activeIndex(Duration(milliseconds: nowMs.toInt()));
+    if (shots.isEmpty && (activeIndex < 0 || activeIndex >= lyrics.lines.length)) {
+      return SizedBox.expand(
+        child: withFrame(rt.textOnly ? const SizedBox.expand() : sky),
+      );
+    }
+
+    final plans = <particles.HanabiBurstPlan>[];
+    for (final scene in shots) {
+      for (final burst in scene.bursts) {
+        plans.add(burst);
+      }
+    }
+    final beatShell = rt.launches
+        ? effects.resolveHanabiBeatShell(
+            tSec: tSec,
+            downbeat: frame != null && frame.downbeatImpact > 0,
+            gain: rt.sparkAmount,
+            strength: math.max(beatStrength, chorusWeight),
+            seed: seed,
+          )
+        : null;
+    if (beatShell != null) {
+      plans.add(particles.planHanabiBurst(
+        preset: _particlePreset(beatShell.spec.blueprintId),
+        seed: beatShell.seed,
+        center: Offset(w * beatShell.sx, h * beatShell.sy),
+        color: palette.sparks[beatShell.colorIndices.first % palette.sparks.length],
+        unit: math.min(w, h),
+        scale: quality.glowScale,
+        amount: rt.sparkAmount,
+        birth: beatShell.t,
+      ));
+    }
+    final ops = particles.drawHanabiBursts(
+      plans,
+      tSec: tSec,
+      budget: quality.maxParticles,
+      resolution: quality.glowScale,
+      detail: rt.renderQuality.toLowerCase().trim() != 'low',
+    );
+    if (!rt.textOnly && rt.ambient > 0) {
+      ops.addAll(particles.hanabiAmbientOps(
+        tSec: tSec,
+        size: size,
+        seed: seed,
+        density: rt.ambient * quality.ambientScale,
+        energy: math.max(beatStrength, chorusWeight),
+        palette: palette.sparks,
+      ));
+    }
+    final atlas = _ensureAtlas(quality.glowScale);
+
+    final glyphs = <text_layout.HanabiGlyphPlacement>[];
+    final blocks = <text_layout.HanabiBlockPainterSpec>[];
+    for (final scene in shots) {
+      if (scene.words.isEmpty) continue;
+      final shotIndex = scene.shotIndex;
+      if (shotIndex >= 0 && shotIndex < cache.timings.length) {
+        final timing = cache.timings[shotIndex];
+        final transition = cache.compiledProgram.shots[shotIndex].transitionIn;
+        if (transition != null) {
+          final p = _hanabiClamp((tSec - timing.riseInFrom) /
+              math.max(0.01, timing.riseInTo - timing.riseInFrom), 0, 1);
+          final frameTransition = program.hanabiTransitionFrame(
+            kind: transition,
+            p: p,
+            isEnter: true,
+          );
+          if (frameTransition.alpha <= 0.01) continue;
+        }
+      }
+      final placed = text_layout.layoutHanabiText(
+        words: scene.words,
+        layout: scene.layout,
+        nowMs: nowMs,
+        size: size,
+        seed: seed + shotIndex * 7919,
+        palette: palette,
+        enter: scene.enter,
+        sing: scene.sing,
+        exit: scene.exit,
+        textMotion: rt.textMotion,
+        blockOpacity: rt.blockOpacity,
+      );
+      for (final glyph in placed) {
+        glyphs.add(glyph);
+      }
+      if (rt.blockOpacity > 0) {
+        blocks.addAll(text_layout.hanabiBlockSpecs(
+          placed,
+          blockStyle: scene.blockStyle,
+          palette: palette,
+          opacity: rt.blockOpacity * scene.weight,
+          nowSec: tSec,
+        ));
       }
     }
 
-    // Word segmentation (逐字切分): per-word timings, else split the text.
-    final words = line.words.isNotEmpty
-        ? line.words
-        : <KaraokeWordTiming>[
-            KaraokeWordTiming(
-              text: line.text,
-              startMs: line.startMs,
-              endMs: line.endMs,
-            ),
-          ];
-    final chars = <({String text, int startMs, int endMs})>[];
-    for (final word in words) {
-      final runes = word.text.runes.toList();
-      if (runes.length <= 1) {
-        chars.add(
-          (text: word.text, startMs: word.startMs, endMs: word.endMs),
-        );
-        continue;
-      }
-      final span = math.max(1, word.endMs - word.startMs);
-      for (var i = 0; i < runes.length; i++) {
-        chars.add(
-          (
-            text: String.fromCharCode(runes[i]),
-            startMs: word.startMs + (span * i ~/ runes.length),
-            endMs: word.startMs + (span * (i + 1) ~/ runes.length),
-          ),
-        );
+    final decorBack = <collage.HanabiDecorItem>[];
+    final decorFront = <collage.HanabiDecorItem>[];
+    final allDecor = <collage.HanabiDecorItem>[...cache.decor, ...cache.credits];
+    for (final item in allDecor) {
+      if (item.layer == collage.HanabiDecorLayer.back) {
+        decorBack.add(item);
+      } else {
+        decorFront.add(item);
       }
     }
 
-    final semantic = semanticColorsForLyrics(line.text);
     final font = widget.stage.lyricsFont;
-    final baseFont = 46.0 * font.fontScale;
     final families = <String>[
       if (font.customFontFamily != null) font.customFontFamily!,
       if (font.fontStyle == 'serif') 'serif',
@@ -622,147 +1158,113 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
       ...font.fallbackFamilies,
       'sans-serif',
     ];
-
-    final wordWidgets = <Widget>[];
-    final blockSpecs = <_BlockSpec>[];
-    final focusY = h * 0.62;
-    final charW = math.min(baseFont * 1.15, w / math.max(chars.length, 1));
-    final totalW = charW * chars.length;
-    for (var i = 0; i < chars.length; i++) {
-      final c = chars[i];
-      final phase = hanabiWordPhase(nowMs, c.startMs.toDouble(), c.endMs.toDouble());
-      if (phase == HanabiWordPhase.waiting) continue;
-      final prog = hanabiWordPhaseProgress(
-        phase,
-        nowMs,
-        c.startMs.toDouble(),
-        c.endMs.toDouble(),
-      );
-      final motion = hanabiEaseSeptic(prog);
-      final alpha = switch (phase) {
-        HanabiWordPhase.enter => motion,
-        HanabiWordPhase.sing => 1.0,
-        HanabiWordPhase.exit => 1 - motion,
-        HanabiWordPhase.waiting => 0.0,
-      };
-      if (alpha <= 0.01) continue;
-
-      final color = resolveFoliaWordColor(
-        c.text,
-        semantic,
-        widget.stage.theme.primary,
-      );
-      final block = hanabiBlockStyleFor(i);
-      double scale = 1;
-      double rotation = 0;
-      double lift = 0;
-      if (phase == HanabiWordPhase.enter) {
-        scale = 0.55 + 0.45 * motion;
-        rotation = (1 - motion) * 18;
-        lift = (1 - motion) * 14;
-      } else if (phase == HanabiWordPhase.sing) {
-        scale = 1 + 0.06 * math.sin(prog * math.pi);
-      } else if (phase == HanabiWordPhase.exit) {
-        scale = 1 - 0.2 * motion;
-        rotation = motion * -12;
-        lift = -motion * 18;
-      }
-      scale = 1 + (scale - 1) * textMotion;
-      rotation *= textMotion;
-      lift *= textMotion;
-
-      final left = w / 2 - totalW / 2 + i * charW;
-      final top = focusY - baseFont + lift;
-      if (block != HanabiBlockStyle.none) {
-        blockSpecs.add(
-          _BlockSpec(
-            left: left,
-            top: top + baseFont * 0.12,
-            width: charW,
-            height: baseFont * 1.05,
-            color: color,
-            style: block,
-            alpha: alpha,
-            opacity: blockOpacity,
-          ),
-        );
-      }
-      // Fixed glow blur (never scales with audio energy — A-group lesson).
-      final blur = math.max(2.0, baseFont * 0.18);
-      wordWidgets.add(
-        Positioned(
-          left: left,
-          top: top,
-          child: Transform.rotate(
-            angle: rotation * math.pi / 180,
-            alignment: Alignment.center,
-            child: Transform.scale(
-              scale: scale,
-              alignment: Alignment.center,
-              child: Text(
-                c.text,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: baseFont,
-                  fontWeight: FontWeight.w700,
-                  color: color.withValues(alpha: alpha),
-                  fontFamilyFallback: families,
-                  shadows: <Shadow>[
-                    Shadow(
-                      color: color.withValues(alpha: 0.85 * alpha),
-                      blurRadius: blur,
-                    ),
-                  ],
-                ),
+    final glyphWidgets = <Widget>[];
+    for (final glyph in glyphs) {
+      if (glyph.blank || glyph.alpha <= 0.01) continue;
+      final blurred = glyph.blur > 0.5 && bloomStrength > 0.01;
+      glyphWidgets.add(Positioned(
+        left: glyph.position.dx - glyph.boxW / 2,
+        top: glyph.position.dy - glyph.boxH / 2,
+        child: Transform.rotate(
+          angle: glyph.rotation * math.pi / 180,
+          alignment: Alignment.center,
+          child: Opacity(
+            opacity: _hanabiClamp(glyph.alpha, 0, 1),
+            child: Text(
+              glyph.char,
+              style: TextStyle(
+                fontSize: glyph.size,
+                fontWeight: FontWeight.w700,
+                color: glyph.color,
+                fontFamilyFallback: families,
+                decoration: glyph.reveal < 1 ? TextDecoration.none : null,
               ),
             ),
           ),
         ),
-      );
-    }
-
-    // Bloom approximation: MaskFilter.blur + ColorFilter keeps the hue
-    // (report §3/§6 — no .frag shader this round).
-    // Schema defaults are bloom=0.8 / chorusBloom=1.3; the original
-    // hardcoded 6 + 10 * chorus is preserved when both are at default.
-    final bloomSigma =
-        (6 + 10 * chorus) * (bloom / 0.8) * (chorusBloom / 1.3);
-
-    return SizedBox.expand(
-      child: Stack(
-        children: <Widget>[
-          if (!textOnly) sky,
-          if (textOnly) ...wordWidgets else
-            Transform.rotate(
-              angle: beat.rotation,
-              alignment: Alignment.center,
-              child: Transform.scale(
-                scale: beat.scale,
-                alignment: Alignment.center,
-                child: Stack(
-                  children: <Widget>[
-                    CustomPaint(
-                      painter: _HanabiParticlePainter(
-                        liveParticles,
-                        blurSigma: bloomSigma,
-                        glow: glow,
-                      ),
-                      size: Size.infinite,
-                      isComplex: true,
+      ));
+      if (blurred) {
+        glyphWidgets.add(Positioned(
+          left: glyph.position.dx - glyph.boxW / 2,
+          top: glyph.position.dy - glyph.boxH / 2,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: _hanabiClamp(glyph.alpha * bloomStrength * 0.22, 0, 1),
+              child: Text(
+                glyph.char,
+                style: TextStyle(
+                  fontSize: glyph.size,
+                  fontWeight: FontWeight.w700,
+                  color: palette.glow,
+                  fontFamilyFallback: families,
+                  shadows: <Shadow>[
+                    Shadow(
+                      color: palette.glow.withValues(alpha: 0.8),
+                      blurRadius: glyph.blur * quality.glowScale,
                     ),
-                    if (blockSpecs.isNotEmpty)
-                      CustomPaint(
-                        painter: _HanabiBlockPainter(blockSpecs),
-                        size: Size.infinite,
-                      ),
-                    ...wordWidgets,
                   ],
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+        ));
+      }
+    }
+
+    Widget sceneLayer({required bool textOnly}) {
+      final children = <Widget>[];
+      if (!textOnly) {
+        children.add(CustomPaint(
+          painter: _HanabiOpsPainter(
+            ops: ops,
+            atlas: atlas,
+            sigmas: bloomSigmas,
+            bloomStrength: bloomStrength,
+            glow: rt.glow,
+          ),
+          size: Size.infinite,
+          isComplex: true,
+        ));
+        if (blocks.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiBlocksPainter(blocks),
+            size: Size.infinite,
+          ));
+        }
+        if (decorBack.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiDecorPainter(decorBack, tSec),
+            size: Size.infinite,
+          ));
+        }
+      }
+      children.addAll(glyphWidgets);
+      if (!textOnly && decorFront.isNotEmpty) {
+        children.add(CustomPaint(
+          painter: _HanabiDecorPainter(decorFront, tSec),
+          size: Size.infinite,
+        ));
+      }
+      return Stack(children: children);
+    }
+
+    Widget content = Stack(
+      children: <Widget>[
+        if (!rt.textOnly) sky,
+        Positioned.fill(
+          child: Transform.rotate(
+            angle: beat.rotation,
+            alignment: Alignment.center,
+            child: Transform.scale(
+              scale: beat.scale,
+              alignment: Alignment.center,
+              child: sceneLayer(textOnly: rt.textOnly),
+            ),
+          ),
+        ),
+      ],
     );
+    return SizedBox.expand(child: withFrame(content));
   }
 }
 
@@ -820,6 +1322,149 @@ class _HanabiSkyPainter extends CustomPainter {
   @override
   bool shouldRepaint(_HanabiSkyPainter old) =>
       old.colors != colors || old.opacity != opacity;
+}
+
+class _HanabiSkyGradientPainter extends CustomPainter {
+  const _HanabiSkyGradientPainter({
+    required this.gradient,
+    required this.opacity,
+    required this.legacyColors,
+  });
+
+  final LinearGradient gradient;
+  final double opacity;
+  final List<Color> legacyColors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    if (opacity <= 0.001) {
+      canvas.drawPaint(Paint()..color = legacyColors.first.withValues(alpha: 1));
+      return;
+    }
+    final shaderGradient = opacity >= 0.999
+        ? gradient
+        : LinearGradient(
+            begin: gradient.begin,
+            end: gradient.end,
+            colors: gradient.colors
+                .map((c) => c.withValues(alpha: c.a * opacity))
+                .toList(growable: false),
+            stops: gradient.stops,
+            transform: gradient.transform,
+          );
+    canvas.drawRect(rect, Paint()..shader = shaderGradient.createShader(rect));
+  }
+
+  @override
+  bool shouldRepaint(_HanabiSkyGradientPainter old) =>
+      old.gradient != gradient ||
+      old.opacity != opacity ||
+      old.legacyColors != legacyColors;
+}
+
+class _HanabiOpsPainter extends CustomPainter {
+  const _HanabiOpsPainter({
+    required this.ops,
+    required this.atlas,
+    required this.sigmas,
+    required this.bloomStrength,
+    required this.glow,
+  });
+
+  final List<particles.HanabiDrawOp> ops;
+  final List<ui.Image> atlas;
+  final List<double> sigmas;
+  final double bloomStrength;
+  final double glow;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    particles.paintHanabiOps(canvas, ops, atlas);
+    if (bloomStrength <= 0.01 || sigmas.isEmpty || glow <= 0) return;
+    final rect = Offset.zero & size;
+    for (var i = 0; i < sigmas.length; i++) {
+      final sigma = sigmas[i];
+      if (sigma <= 0) continue;
+      final layerStrength = bloomStrength / (i + 1);
+      canvas.saveLayer(
+        rect,
+        Paint()
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma)
+          ..colorFilter = ColorFilter.mode(
+            Color(0xFFFFF5E6).withValues(
+              alpha: _hanabiClamp(layerStrength * 0.10, 0, 0.35),
+            ),
+            BlendMode.srcATop,
+          ),
+      );
+      particles.paintHanabiOps(canvas, ops, atlas);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HanabiOpsPainter old) =>
+      old.ops != ops ||
+      old.atlas != atlas ||
+      old.sigmas != sigmas ||
+      old.bloomStrength != bloomStrength ||
+      old.glow != glow;
+}
+
+class _HanabiBlocksPainter extends CustomPainter {
+  const _HanabiBlocksPainter(this.specs);
+
+  final List<text_layout.HanabiBlockPainterSpec> specs;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    text_layout.paintHanabiBlocks(canvas, specs);
+  }
+
+  @override
+  bool shouldRepaint(_HanabiBlocksPainter old) => old.specs != specs;
+}
+
+class _HanabiDecorPainter extends CustomPainter {
+  const _HanabiDecorPainter(this.items, this.tSec);
+
+  final List<collage.HanabiDecorItem> items;
+  final double tSec;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    collage.paintHanabiDecor(canvas, items, tSec: tSec);
+  }
+
+  @override
+  bool shouldRepaint(_HanabiDecorPainter old) =>
+      old.items != items || old.tSec != tSec;
+}
+
+class _HanabiFramePainter extends CustomPainter {
+  const _HanabiFramePainter({
+    required this.ink,
+    required this.accent,
+  });
+
+  final Color ink;
+  final Color accent;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    collage.paintHanabiFrame(
+      canvas,
+      size,
+      ink: ink,
+      accent: accent,
+      textOnly: false,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HanabiFramePainter old) =>
+      old.ink != ink || old.accent != accent;
 }
 
 class _HanabiParticlePainter extends CustomPainter {

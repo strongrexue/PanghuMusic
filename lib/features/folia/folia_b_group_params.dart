@@ -138,6 +138,9 @@ final Map<String, List<FoliaParamSpec>> kBGroupParamSpecs = {
         ['长方形', '正方形']),
     _s('backgroundOverlayOpacity', '主题叠色强度', 0.74, 0, 1),
   ],
+  // 花火 (hanabi) — 蓝本 A 类参与渲染字段。
+  // 9 项基础 + 8 项增强（ornamentAmount/riseSpeed/spin/ambient/launches/
+  // overlayFrame/collage/renderQuality），全部在增强模块中有真实消费点。
   'hanabi': [
     _o('colorMode', '配色', 'mixed', ['mixed', 'vivid', 'theme'],
         ['混合', '鲜艳', '主题']),
@@ -149,6 +152,15 @@ final Map<String, List<FoliaParamSpec>> kBGroupParamSpecs = {
     _s('chorusBloom', '副歌辉光', 1.3, 0, 2),
     _b('textOnly', '仅显示歌词文字', false),
     _s('sky', '夜空', 0.85, 0, 1),
+    _s('ornamentAmount', '装饰密度', 1.0, 0, 2),
+    _s('riseSpeed', '镜头上浮', 1.0, 0, 2),
+    _s('spin', '世界旋转', 1.0, 0, 2),
+    _s('ambient', '夜空环境', 1.0, 0, 2),
+    _b('launches', '升空弹', true),
+    _b('overlayFrame', '画面边框', true),
+    _s('collage', '拼贴贴纸', 1.0, 0, 2),
+    _o('renderQuality', '画质档', 'full', ['full', 'balanced', 'low'],
+        ['高', '均衡', '低']),
   ],
   // 凝彩 (tempera) — 蓝本 DEFAULT_TEMPERA_TUNING 全部 A 类参与渲染字段
   // (src/types.ts:888-914 / TemperaSettingsPanel.tsx:103-228)。
