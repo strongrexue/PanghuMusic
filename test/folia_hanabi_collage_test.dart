@@ -398,4 +398,199 @@ void main() {
       );
     });
   });
+
+  group('hanabi collage — blueprint fidelity', () {
+    test('family recipe preference is weighted and de-duplicated', () {
+      expect(
+        chooseHanabiCollageRecipe('uchiage', false, null, 0),
+        HanabiCollageRecipe.strips,
+      );
+      expect(
+        chooseHanabiCollageRecipe('uchiage', false, null, 0.99),
+        HanabiCollageRecipe.stickerbomb,
+      );
+      expect(
+        chooseHanabiCollageRecipe(
+          'uchiage',
+          false,
+          HanabiCollageRecipe.strips,
+          0,
+        ),
+        HanabiCollageRecipe.scrapbook,
+      );
+      expect(
+        chooseHanabiCollageRecipe('yanagi', true, null, 0),
+        HanabiCollageRecipe.bridge,
+      );
+    });
+
+    test('sticker material three passes and icon Path2D render', () {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      for (final shape in <String>[
+        'heart', 'star', 'sparkle', 'flower', 'cloud', 'ribbon', 'cat',
+      ]) {
+        expect(
+          () => paintHanabiStickerMaterial(
+            canvas,
+            shape: shape,
+            side: hanabiStickerBasePx.toDouble(),
+            color: hanabiCandyColors[0],
+            label: 'LOVE',
+          ),
+          returnsNormally,
+          reason: shape,
+        );
+      }
+      expect(hanabiStickerBorderRatio, 0.13);
+      expect(hanabiStickerShadowAlpha, 0.28);
+      expect(hanabiStickerShadowX, 0.035);
+      expect(hanabiStickerShadowY, 0.05);
+      final items = buildHanabiCredits(_credits());
+      final icon = items.firstWhere((item) => item.kind == 'icon');
+      expect(
+        () => paintHanabiDecor(canvas, <HanabiDecorItem>[icon], tSec: 1.3),
+        returnsNormally,
+      );
+      recorder.endRecording();
+    });
+
+    test('strip holes are baked into a cached ui.Image', () async {
+      final cache = HanabiStripTextureCache();
+      final rect = Rect.fromLTWH(0, 0, 24, 240);
+      expect(cache.peek('film', hanabiCandyColors[0], rect), isNull);
+      final first = await cache.image('film', hanabiCandyColors[0], rect);
+      final second = await cache.image('film', hanabiCandyColors[0], rect);
+      expect(identical(first, second), isTrue);
+      expect(first.width, 24);
+      expect(first.height, 240);
+      final lace = await cache.image('lace', hanabiCandyColors[3], rect);
+      expect(identical(lace, first), isFalse);
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      expect(
+        () => _drawStripForTest(canvas, rect, first),
+        returnsNormally,
+      );
+      recorder.endRecording();
+    });
+
+    test('unit collage always draws rising dots and vertical film rail', () {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      expect(hanabiDotAlpha, greaterThanOrEqualTo(0.05));
+      expect(hanabiDotAlpha, lessThanOrEqualTo(0.08));
+      expect(hanabiDotTilePx, 26);
+      expect(hanabiRailAlpha, 0.92);
+      for (final rise in <double>[0, 120, 400]) {
+        expect(
+          () => paintHanabiUnitCollage(
+            canvas,
+            _size,
+            tSec: rise / 100,
+            amount: 1,
+            seed: 42,
+            paper: _paper,
+            rise: rise,
+          ),
+          returnsNormally,
+        );
+      }
+      recorder.endRecording();
+    });
+
+    test('credits metadata overrides and frame timeline', () {
+      final spec = _credits(title: 'songId', artist: '', album: '');
+      final items = buildHanabiCredits(
+        spec,
+        title: '花火',
+        artist: ' artist ',
+        album: 'album',
+      );
+      final details = items
+          .where((item) => item.kind == 'creditDetail')
+          .map((item) => item.text)
+          .toList();
+      expect(details, <String>['ARTIST', 'album']);
+      final artistItem = items.firstWhere(
+        (item) => item.kind == 'creditDetail' && item.text == 'ARTIST',
+      );
+      final albumItem = items.firstWhere(
+        (item) => item.kind == 'creditDetail' && item.text == 'album',
+      );
+      expect(artistItem.rect.center.dy, closeTo(_size.height * 0.66, 1e-9));
+      expect(albumItem.rect.center.dy, closeTo(_size.height * 0.35, 1e-9));
+      expect(
+        items.where((item) => item.kind == 'headlineGlyph').length,
+        '花火'.runes.length,
+      );
+
+      final before = resolveHanabiCreditsFrame(-0.1);
+      expect(before.active, isFalse);
+      expect(before.posterAlpha, 0);
+      expect(before.lyricAlpha, 1);
+      expect(before.lyricBlur, 0);
+      final start = resolveHanabiCreditsFrame(0.3);
+      expect(start.posterAlpha, closeTo(0, 1e-9));
+      final done = resolveHanabiCreditsFrame(1.2);
+      expect(done.posterAlpha, 1);
+      expect(done.lyricAlpha, 0);
+      expect(done.lyricBlur, hanabiCreditsLyricBlurMax);
+      expect(hanabiCreditsTitleEnterAt, 1.0);
+      expect(hanabiCreditsLoopAfterSec, 8.0);
+      expect(hanabiCreditsLoopPeriodSec, 5.6);
+      expect(hanabiCreditsLoopBaseSec, 2.4);
+    });
+
+    test('credits bursts, stickers, floaters and glyph sing timeline', () {
+      final items = buildHanabiCredits(_credits());
+      final bursts = items
+          .where((item) => item.kind == 'fireworkBurst')
+          .toList();
+      expect(bursts.map((item) => item.at).toList(), hanabiCreditsBurstTimes);
+      expect(
+        bursts.map((item) => item.text).toList(),
+        <String>['kamuro', 'senrin', 'senrin', 'willow-ring'],
+      );
+      expect(items.where((item) => item.kind == 'fireworkLaunch').length, 4);
+      final strips = items.where((item) => item.kind == 'strip').toList();
+      expect(strips.map((item) => item.text).toList(), <String>['lace']);
+      expect(items.where((item) => item.kind == 'icon').length, 1);
+      final stickers = items.where((item) => item.kind == 'sticker').toList();
+      expect(stickers.length, 4);
+      for (var k = 0; k < stickers.length; k++) {
+        expect(
+          stickers[k].at,
+          closeTo(hanabiCreditsTitleStart + 0.5 + k * 0.12, 1e-9),
+        );
+      }
+      final floaters = items.where((item) => item.kind == 'balloon').toList();
+      expect(floaters.length, 6);
+      final timings = hanabiCreditsGlyphTimings('HANABI');
+      expect(timings.length, 6);
+      for (var k = 0; k < timings.length; k++) {
+        expect(
+          timings[k].startSec,
+          closeTo(hanabiCreditsTitleStart + k * hanabiCreditsTitleStep, 1e-9),
+        );
+        expect(
+          timings[k].endSec,
+          closeTo(
+            hanabiCreditsTitleStart + (k + 1) * hanabiCreditsTitleStep,
+            1e-9,
+          ),
+        );
+      }
+    });
+  });
+}
+
+void _drawStripForTest(Canvas canvas, Rect rect, ui.Image image) {
+  final paint = Paint();
+  canvas.drawImageRect(
+    image,
+    Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+    rect,
+    paint,
+  );
 }

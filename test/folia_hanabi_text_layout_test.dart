@@ -388,4 +388,158 @@ void main() {
       );
     });
   });
+  _poseTests();
+}
+
+HanabiGlyphPlacement _poseGlyph({
+  String char = '花',
+  double scaleX = 1,
+  double scaleY = 1,
+  int scrambleFrame = -1,
+  double rgbSplit = 0,
+  double split = 0,
+  bool backside = false,
+  double reveal = 1,
+  double glow = 0,
+  double shadowAlpha = 0,
+  Offset? shadowPosition,
+  Offset? position,
+  double poseAlpha = 1,
+}) {
+  return HanabiGlyphPlacement(
+    char: char,
+    position: position ?? const Offset(100, 100),
+    size: 40,
+    rotation: 0,
+    alpha: poseAlpha,
+    color: const Color(0xffffffff),
+    boxW: 40,
+    boxH: 40,
+    row: 0,
+    word: 0,
+    blank: false,
+    reveal: reveal,
+    scrambleFrame: scrambleFrame,
+    blur: 0,
+    hasPoseTimeline: true,
+    basePosition: const Offset(100, 100),
+    baseSize: 40,
+    dx: 0,
+    dy: 0,
+    scaleX: scaleX,
+    scaleY: scaleY,
+    poseScrambleFrame: scrambleFrame,
+    rgbSplit: rgbSplit,
+    split: split,
+    backside: backside,
+    poseReveal: reveal,
+    glow: glow,
+    shadowAlpha: shadowAlpha,
+    shadowPosition: shadowPosition ??
+        const Offset(102.8, 103.4), // +.07/.085 size from rig
+  );
+}
+
+List<HanabiGlyphDrawOp> _draw([HanabiGlyphPlacement? glyph]) {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  addTearDown(() => recorder.endRecording().dispose());
+  final ops = <HanabiGlyphDrawOp>[];
+  paintHanabiGlyphs(
+    canvas,
+    glyphs: <HanabiGlyphPlacement>[
+      glyph ?? _poseGlyph(),
+    ],
+    recorder: ops.add,
+  );
+  return ops;
+}
+
+void _poseTests() {
+  test('layout exposes independent scaleX/scaleY without averaging', () {
+    final glyphs = _layout(
+      layout: HanabiLayout.center,
+      enter: HanabiEnterFx.stamp,
+      nowMs: 1050,
+    );
+    expect(glyphs, isNotEmpty);
+    final g = glyphs.first;
+    expect(g.hasPoseTimeline, isTrue);
+    expect(g.baseSize, greaterThan(0));
+    expect(g.scaleX, isA<double>());
+    expect(g.scaleY, isA<double>());
+    expect(g.rigSize, closeTo(g.baseSize, 1e-6));
+    expect(g.basePosition, isNotNull);
+    expect(g.basePosition!.dx, closeTo(g.position.dx - g.dx * g.size, 1e-6));
+    expect(g.basePosition!.dy, closeTo(g.position.dy - g.dy * g.size, 1e-6));
+  });
+
+  test('painter preserves non-uniform scale on main draw', () {
+    final ops = _draw(_poseGlyph(scaleX: .35, scaleY: 1.6));
+    final main = ops.firstWhere((o) => o.layer == 'main');
+    expect(main.scaleX, closeTo(.35, 1e-6));
+    expect(main.scaleY, closeTo(1.6, 1e-6));
+  });
+
+  test('scramble frame renders substitute glyph', () {
+    final ops = _draw(_poseGlyph(char: '花', scrambleFrame: 2));
+    final main = ops.firstWhere((o) => o.layer == 'main');
+    expect(main.text, isNot('花'));
+    expect(main.text.length, 1);
+  });
+
+  test('rgbSplit emits two additive R/G copies', () {
+    final ops = _draw(_poseGlyph(rgbSplit: .25));
+    final a = ops.firstWhere((o) => o.layer == 'fxA');
+    final b = ops.firstWhere((o) => o.layer == 'fxB');
+    expect(a.blendMode, BlendMode.plus);
+    expect(b.blendMode, BlendMode.plus);
+    expect(a.position.dx, lessThan(100));
+    expect(b.position.dx, greaterThan(100));
+    expect(a.color, isNot(b.color));
+  });
+
+  test('split hides main and draws two clipped halves', () {
+    final ops = _draw(_poseGlyph(split: .5, shadowAlpha: .8, reveal: .4));
+    expect(
+      ops.where((o) => o.layer == 'main').every((o) => o.alpha <= .004),
+      isTrue,
+    );
+    final a = ops.firstWhere((o) => o.layer == 'fxA');
+    final b = ops.firstWhere((o) => o.layer == 'fxB');
+    expect(a.splitSide, 1);
+    expect(b.splitSide, 2);
+    expect(a.clip, isNotNull);
+    expect(b.clip, isNotNull);
+    expect(a.position, isNot(b.position));
+  });
+
+  test('backside mirrors glyph transform', () {
+    final ops = _draw(_poseGlyph(backside: true));
+    final main = ops.firstWhere((o) => o.layer == 'main');
+    expect(main.alpha, greaterThan(0));
+    expect(main.backside, isTrue);
+  });
+
+  test('reveal clips the visible glyph portion', () {
+    final ops = _draw(_poseGlyph(reveal: .4));
+    final main = ops.firstWhere((o) => o.layer == 'main');
+    expect(main.clip, isNotNull);
+    expect(main.clip!.width, lessThan(40));
+  });
+
+  test('shadow uses lagged offset pose', () {
+    final ops = _draw(_poseGlyph(shadowAlpha: .8));
+    final shadow = ops.firstWhere((o) => o.layer == 'shadow');
+    expect(shadow.position.dx, closeTo(102.8, 1e-6));
+    expect(shadow.position.dy, closeTo(103.4, 1e-6));
+    expect(shadow.alpha, lessThanOrEqualTo(1));
+  });
+
+  test('halo glows additively while blur ghost doubles fx layers', () {
+    final ops = _draw(_poseGlyph(glow: .5, rgbSplit: .2, shadowAlpha: .5));
+    final halo = ops.firstWhere((o) => o.layer == 'halo');
+    expect(halo.blendMode, BlendMode.plus);
+    expect(halo.alpha, closeTo(1 * .5 * .95, 1e-6));
+  });
 }

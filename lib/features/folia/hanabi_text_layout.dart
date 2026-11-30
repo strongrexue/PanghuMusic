@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:panghu_music/features/player/lyric_parser.dart';
@@ -97,6 +99,42 @@ class HanabiGlyphPlacement {
     this.endMs = 0,
     this.advance = 0,
     this.glyphIndex = 0,
+
+    // Full blueprint glyph pose. All new parameters are optional/defaulted so
+    // the original 19 call sites and tests keep compiling unchanged.
+    this.hasPoseTimeline = false,
+    this.basePosition,
+    this.baseSize = 0,
+    this.dx = 0,
+    this.dy = 0,
+    this.scaleX = 1,
+    this.scaleY = 1,
+    this.poseRotation = 0,
+    this.layoutRotation = 0,
+    this.poseAlpha = 1,
+    this.skew = 0,
+    this.poseScrambleFrame = -1,
+    this.rgbSplit = 0,
+    this.poseBlur = 0,
+    this.split = 0,
+    this.splitVertical = true,
+    this.backside = false,
+    this.poseReveal = 1,
+    this.glow = 0,
+    this.paintColor,
+    this.backColor,
+    this.shadowPosition,
+    this.shadowRotation = 0,
+    this.shadowScaleX = 1,
+    this.shadowScaleY = 1,
+    this.shadowAlpha = 0,
+    this.layoutAngle = 0,
+    this.enterStartMs = 0,
+    this.landedMs = 0,
+    this.exitStartMs = 0,
+    this.exitEndMs = 0,
+    this.sungStartMs = 0,
+    this.sungEndMs = 0,
   });
 
   final String char;
@@ -119,6 +157,67 @@ class HanabiGlyphPlacement {
   final int endMs;
   final double advance;
   final int glyphIndex;
+
+  /// True when the placement carries the full continuously-solved pose below.
+  /// Legacy placements keep their original baked fields and fall back to them.
+  final bool hasPoseTimeline;
+
+  /// Rig anchor (before pose displacement) and unscaled font size in pixels.
+  final Offset? basePosition;
+  final double baseSize;
+
+  /// 13 blueprint pose channels, in font-size / radian units.
+  final double dx;
+  final double dy;
+  final double scaleX;
+  final double scaleY;
+  final double poseRotation;
+  final double layoutRotation;
+  final double poseAlpha;
+  final double skew;
+  final int poseScrambleFrame;
+  final double rgbSplit;
+  final double poseBlur;
+  final double split;
+  final bool splitVertical;
+  final bool backside;
+  final double poseReveal;
+
+  /// Singing channels that drive the extra layers/color chain.
+  final double glow;
+  final Color? paintColor;
+  final Color? backColor;
+
+  /// Lagged (0.045s) hard-shadow pose, already offset by +.07/+0.085 sizes.
+  final Offset? shadowPosition;
+  final double shadowRotation;
+  final double shadowScaleX;
+  final double shadowScaleY;
+  final double shadowAlpha;
+
+  /// Layout direction / per-glyph absolute timing used by reveal and tests.
+  final double layoutAngle;
+  final int enterStartMs;
+  final int landedMs;
+  final int exitStartMs;
+  final int exitEndMs;
+  final int sungStartMs;
+  final int sungEndMs;
+
+  Offset get rigPosition => hasPoseTimeline ? (basePosition ?? position) : position;
+  double get rigSize => hasPoseTimeline && baseSize > 0 ? baseSize : size;
+  double get effectiveRotation =>
+      hasPoseTimeline ? layoutRotation + poseRotation : rotation;
+  double get effectiveAlpha =>
+      _clamp01(hasPoseTimeline ? poseAlpha : alpha);
+  int get effectiveScrambleFrame =>
+      hasPoseTimeline ? poseScrambleFrame : scrambleFrame;
+  double get effectiveBlur => _clamp01(hasPoseTimeline ? poseBlur : blur);
+  double get effectiveReveal => _clamp01(hasPoseTimeline ? poseReveal : reveal);
+  Color get effectiveColor => hasPoseTimeline ? (paintColor ?? color) : color;
+  Offset get effectiveShadowPosition =>
+      shadowPosition ??
+      rigPosition + Offset(0.07 * rigSize, 0.085 * rigSize);
 }
 
 /// One drawable word/row/word color block.
@@ -914,7 +1013,7 @@ const Map<HanabiEnterFx, double> kHanabiEnterArrival = <HanabiEnterFx, double>{
 
 _Pose _enterPose(HanabiEnterFx fx, double progress, _FxContext c) {
   final p = _Pose();
-  if (progress >= 1) return p;
+  if (progress.isNaN) return p;
   final q = _clamp01(progress);
   final r0 = c.rand[0];
   final r1 = c.rand[1];
@@ -1200,7 +1299,7 @@ _SingPose _singPose(HanabiSingFx fx, double u, double rand, double hold) {
 
 _Pose _exitPose(HanabiExitFx fx, double progress, _FxContext c) {
   final p = _Pose();
-  if (progress <= 0) return p;
+  if (progress.isNaN || progress <= 0) return p;
   final q = _clamp01(progress);
   final r0 = c.rand[0];
   final r1 = c.rand[1];
@@ -1750,24 +1849,43 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   final shiftY = -(minY + maxY) / 2;
 
   // --- timing / poses --------------------------------------------------------
+  // Camera boundaries are not part of KaraokeWordTiming; the word boundary is
+  // the only available camera proxy (deep_hanabi2_lyric_motion.md §2.1).
   final times = words.map((w) => w.startMs / 1000.0).toList();
   final ends = words.map((w) => w.endMs / 1000.0).toList();
   final nowSec = nowMs / 1000.0;
-  final enterDur = kHanabiEnterDuration[enter] ?? .5;
-  final enterAt = times.reduce(math.min) - .4;
-  final enterStep = .035 * _staggerFactor(enter);
   final ranks = _enterOrder(enter, glyphs.length, seed);
+  final firstSung = times.reduce(math.min);
+  final lastSungEnd = ends.reduce(math.max);
+  final enterDur = kHanabiEnterDuration[enter] ?? .5;
+  final boundary = math.min(firstSung, lastSungEnd);
+  var enterAt = boundary - .4;
   final maxRank = ranks.isEmpty ? 0 : ranks.reduce(math.max);
-  final exitAt = ends.reduce(math.max) + .12;
+  // Compress stagger against the first sung deadline (animations.ts:572-595).
+  var enterStep = .035 * _staggerFactor(enter);
+  final available = math.max(0.0, firstSung - enterAt);
+  if (enterStep * maxRank + enterDur > available) {
+    enterStep = maxRank > 0
+        ? _clamp(enterStep, 0, math.max(0, available - enterDur) / maxRank)
+        : 0;
+    if (enterStep * maxRank + enterDur > available && available > 0) {
+      final ratio = math.max(0, available) /
+          math.max(enterStep * maxRank + enterDur, 1e-6);
+      enterStep *= ratio;
+    }
+  }
+  final exitAt = lastSungEnd + .12;
   const exitTotal = .5;
   final exitStep = maxRank > 0 ? math.min(.05, exitTotal * .4 / maxRank) : 0.0;
   final exitEach = math.max(.05, exitTotal - exitStep * maxRank);
+  final exitEnd = exitAt + exitStep * maxRank + exitEach;
   final under = palette.blocks.isEmpty
       ? const Color(0xFF0B0D24)
       : palette.blocks.first;
   final sung = _sungColor(palette, under);
   final flashColor = palette.glow;
   final baseColor = palette.paper;
+  const shadowLagSec = .045;
 
   final out = <HanabiGlyphPlacement>[];
   for (final g in glyphs) {
@@ -1794,46 +1912,64 @@ List<HanabiGlyphPlacement> layoutHanabiText({
     );
 
     final startI = enterAt + ranks[g.glyphIndex] * enterStep;
-    final qEnter = (nowSec - startI) / enterDur;
-    final pose = qEnter < 0
-        ? (_Pose()..alpha = 0)
-        : _enterPose(enter, qEnter, ctx);
-
+    final exitStart = exitAt + ranks[g.glyphIndex] * exitStep;
+    final landedI = startI + enterDur;
     final wStart = times[g.wordIndex];
     final wEnd = ends[g.wordIndex];
 
-    final exitStart = exitAt + ranks[g.glyphIndex] * exitStep;
-    if (nowSec >= exitStart) {
-      final qExit = (nowSec - exitStart) / exitEach;
-      final ep = _exitPose(exit, qExit, ctx);
-      pose.dx += ep.dx;
-      pose.dy += ep.dy;
-      pose.rotation += ep.rotation;
-      pose.scaleX *= ep.scaleX;
-      pose.scaleY *= ep.scaleY;
-      pose.blur = math.max(pose.blur, ep.blur);
-      pose.reveal = math.min(pose.reveal, ep.reveal);
-      pose.alpha = _clamp01(pose.alpha * ep.alpha);
+    _Pose poseFor(double t, {bool includeSing = true}) {
+      // REST outside [enterStart, exitEnd); no state machine (§2.3).
+      final qEnter = (t - startI) / math.max(1e-3, enterDur);
+      if (qEnter < 0 || t >= exitEnd) return _Pose()..alpha = 0;
+      final p = _enterPose(enter, qEnter, ctx);
+      if (t >= exitStart) {
+        final ep = _exitPose(exit, (t - exitStart) / math.max(1e-3, exitEach), ctx);
+        p.dx += ep.dx;
+        p.dy += ep.dy;
+        p.rotation += ep.rotation;
+        p.scaleX *= ep.scaleX;
+        p.scaleY *= ep.scaleY;
+        p.skew += ep.skew;
+        p.rgbSplit += ep.rgbSplit;
+        p.blur = math.max(p.blur, ep.blur);
+        p.split = math.max(p.split, ep.split);
+        p.backside = p.backside || ep.backside;
+        p.reveal = math.min(p.reveal, ep.reveal);
+        p.alpha = _clamp01(p.alpha * ep.alpha);
+      }
+      _applyMotion(p, textMotion);
+      // Singing only joins once the glyph has landed (lyricText.ts:401).
+      if (includeSing && t >= landedI && sing != HanabiSingFx.none) {
+        final sp = _singPose(
+          sing,
+          t - wStart,
+          r0,
+          math.max(wEnd - wStart, .12),
+        );
+        p.dx += sp.dx * textMotion;
+        p.dy += sp.dy * textMotion;
+        p.rotation += sp.rotation * textMotion;
+        p.scaleX *= 1 + (sp.scale * sp.scaleX - 1) * textMotion;
+        p.scaleY *= 1 + (sp.scale * sp.scaleY - 1) * textMotion;
+      }
+      return p;
     }
-    _applyMotion(pose, textMotion);
 
-    // Sing gesture geometry is combined after base motion so textMotion scales
-    // every displacement/rotation exactly once. Color mixes are not scaled.
-    final sp = (nowSec >= wStart && sing != HanabiSingFx.none)
+    final pose = poseFor(nowSec);
+    final lagged = poseFor(nowSec - shadowLagSec, includeSing: false);
+    final currentSing = (nowSec >= landedI && sing != HanabiSingFx.none)
         ? _singPose(sing, nowSec - wStart, r0, math.max(wEnd - wStart, .12))
         : _SingPose();
-    pose.dx += sp.dx * textMotion;
-    pose.dy += sp.dy * textMotion;
-    pose.rotation += sp.rotation * textMotion;
-    pose.scaleX *= 1 + (sp.scale * sp.scaleX - 1) * textMotion;
-    pose.scaleY *= 1 + (sp.scale * sp.scaleY - 1) * textMotion;
+    final backColor = pose.backside
+        ? _ensureContrast(palette.accent, baseColor, 1.3)
+        : null;
 
     Color color = baseColor;
-    if (sp.color > 0) {
-      color = Color.lerp(color, sung, sp.color)!;
-    }
-    if (sp.flash > 0) {
-      color = Color.lerp(color, flashColor, _clamp01(sp.flash))!;
+    if (g.blank) color = palette.paper;
+    if (!g.blank) {
+      color = Color.lerp(color, sung, _clamp01(currentSing.color))!;
+      color = Color.lerp(color, flashColor, _clamp01(currentSing.flash))!;
+      if (pose.backside) color = backColor ?? color;
     }
 
     final sx = pose.scaleX;
@@ -1847,8 +1983,8 @@ List<HanabiGlyphPlacement> layoutHanabiText({
         rotation: g.rotation + pose.rotation,
         alpha: _clamp01(pose.alpha),
         color: color,
-        boxW: math.max(0.01, g.boxW * sx),
-        boxH: math.max(0.01, g.boxH * sy),
+        boxW: math.max(0.01, g.boxW * sx.abs()),
+        boxH: math.max(0.01, g.boxH * sy.abs()),
         row: g.row,
         word: g.wordIndex,
         blank: g.blank,
@@ -1859,6 +1995,47 @@ List<HanabiGlyphPlacement> layoutHanabiText({
         endMs: g.endMs,
         advance: g.advancePx,
         glyphIndex: g.glyphIndex,
+
+        hasPoseTimeline: true,
+        basePosition: Offset(baseX, baseY),
+        baseSize: g.size,
+        dx: pose.dx,
+        dy: pose.dy,
+        scaleX: sx,
+        scaleY: sy,
+        poseRotation: pose.rotation,
+        layoutRotation: g.rotation,
+        poseAlpha: pose.alpha,
+        skew: pose.skew,
+        poseScrambleFrame: pose.scramble,
+        rgbSplit: pose.rgbSplit,
+        poseBlur: pose.blur,
+        split: pose.split,
+        splitVertical: vertical,
+        backside: pose.backside,
+        poseReveal: pose.reveal,
+        glow: _clamp01(currentSing.glow),
+        paintColor: color,
+        backColor: backColor,
+        shadowPosition: Offset(
+          baseX + (lagged.dx + currentSing.dx) * g.size + .07 * g.size,
+          baseY + (lagged.dy + currentSing.dy) * g.size + .085 * g.size,
+        ),
+        shadowRotation: g.rotation +
+            lagged.rotation +
+            currentSing.rotation * textMotion,
+        shadowScaleX: lagged.scaleX *
+            (1 + (currentSing.scale * currentSing.scaleX - 1) * textMotion),
+        shadowScaleY: lagged.scaleY *
+            (1 + (currentSing.scale * currentSing.scaleY - 1) * textMotion),
+        shadowAlpha: math.min(_clamp01(pose.alpha), _clamp01(lagged.alpha)),
+        layoutAngle: g.angle,
+        enterStartMs: (startI * 1000).round(),
+        landedMs: (landedI * 1000).round(),
+        exitStartMs: (exitStart * 1000).round(),
+        exitEndMs: (exitEnd * 1000).round(),
+        sungStartMs: g.startMs,
+        sungEndMs: g.endMs,
       ),
     );
   }
@@ -2013,6 +2190,369 @@ List<HanabiBlockPainterSpec> hanabiBlockSpecs(
     ordinal++;
   }
   return specs;
+}
+
+/// Immutable record of one low-level glyph draw produced by [paintHanabiGlyphs].
+/// Exposed so tests can assert the six blueprint layers without decoding pixels.
+@immutable
+class HanabiGlyphDrawOp {
+  const HanabiGlyphDrawOp({
+    required this.layer,
+    required this.glyphIndex,
+    required this.text,
+    required this.position,
+    required this.size,
+    required this.scaleX,
+    required this.scaleY,
+    required this.rotation,
+    required this.skew,
+    required this.alpha,
+    required this.color,
+    required this.blendMode,
+    required this.backside,
+    required this.splitVertical,
+    required this.splitSide,
+    required this.clip,
+  });
+
+  final String layer;
+  final int glyphIndex;
+  final String text;
+  final Offset position;
+  final double size;
+  final double scaleX;
+  final double scaleY;
+  final double rotation;
+  final double skew;
+  final double alpha;
+  final Color color;
+  final BlendMode blendMode;
+  final bool backside;
+  final bool splitVertical;
+  final int splitSide;
+  final Rect? clip;
+}
+
+/// Optional recorder used by [paintHanabiGlyphs]; production painters pass null.
+typedef HanabiGlyphDrawRecorder = void Function(HanabiGlyphDrawOp op);
+
+String _scrambleGlyph(String char, int frame) {
+  if (frame < 0 || char.isEmpty) return char;
+  const swaps = 'K7XR3Q9Z2M5W1V4Y8N6P0';
+  final candidate = swaps[frame % swaps.length];
+  return candidate == char ? swaps[(frame + 1) % swaps.length] : candidate;
+}
+
+Color _rgbSplitColor(Color base, int channel) {
+  const r = Color(0xFFff2850);
+  const g = Color(0xFF20e8ff);
+  final c = channel == 0 ? r : g;
+  return Color.fromARGB(
+    (base.a * .9).round(),
+    (c.r * 255.0).round().clamp(0, 255),
+    (c.g * 255.0).round().clamp(0, 255),
+    (c.b * 255.0).round().clamp(0, 255),
+  );
+}
+
+Offset _rotateOffset(Offset o, double angle) {
+  final c = math.cos(angle);
+  final s = math.sin(angle);
+  return Offset(o.dx * c - o.dy * s, o.dx * s + o.dy * c);
+}
+
+void _drawGlyphLayer(
+  ui.Canvas canvas, {
+  required HanabiGlyphDrawRecorder? recorder,
+  required String layer,
+  required HanabiGlyphPlacement g,
+  required String text,
+  required Offset position,
+  required double size,
+  required double scaleX,
+  required double scaleY,
+  required double rotation,
+  required double skew,
+  required double alpha,
+  required Color color,
+  required BlendMode blendMode,
+  int splitSide = 0,
+  Rect? clip,
+  bool outline = false,
+}) {
+  if (alpha <= .004 || size <= 0) return;
+  final a = _clamp01(alpha);
+  if (recorder != null) {
+    recorder(HanabiGlyphDrawOp(
+      layer: layer,
+      glyphIndex: g.glyphIndex,
+      text: text,
+      position: position,
+      size: size,
+      scaleX: scaleX,
+      scaleY: scaleY,
+      rotation: rotation,
+      skew: skew,
+      alpha: a,
+      color: color,
+      blendMode: blendMode,
+      backside: g.backside,
+      splitVertical: g.splitVertical,
+      splitSide: splitSide,
+      clip: clip,
+    ));
+  }
+  final style = ui.ParagraphStyle(
+    fontSize: size,
+    height: 1,
+  );
+  final builder = ui.ParagraphBuilder(style)
+    ..pushStyle(ui.TextStyle(
+      color: color,
+      fontSize: size,
+    ))
+    ..addText(text);
+  final paragraph = builder.build();
+  paragraph.layout(const ui.ParagraphConstraints(width: 1e6));
+
+  canvas.save();
+  canvas.translate(position.dx, position.dy);
+  canvas.rotate(rotation);
+  if (skew != 0) {
+    canvas.transform(Float64List.fromList(<double>[
+      1, skew, 0, 0,
+      0, 1, 0, 0,
+      0, 0, 1, 0,
+      0, 0, 0, 1,
+    ]));
+  }
+  if (g.backside) canvas.scale(-1, 1);
+  canvas.scale(scaleX, scaleY);
+  if (clip != null) canvas.clipRect(clip);
+  if (outline) {
+    canvas.drawParagraph(paragraph,
+        const Offset(-.045, 0)); // outline layer uses fat glyph approximation
+    canvas.drawParagraph(paragraph, const Offset(.045, 0));
+  }
+  canvas.drawParagraph(paragraph, Offset(-paragraph.maxIntrinsicWidth / 2, -size / 2));
+  canvas.restore();
+}
+
+/// Paint every glyph's full 13-channel pose onto [canvas].
+///
+/// Six slots are emitted per glyph where applicable: shadow, outline, main,
+/// halo, fxA and fxB. [recorder] is optional and observes the exact draws for
+/// verification; it has no effect on the raster output.
+void paintHanabiGlyphs(
+  ui.Canvas canvas, {
+  required List<HanabiGlyphPlacement> glyphs,
+  HanabiGlyphDrawRecorder? recorder,
+  Color? shadowColor,
+  Color? outlineColor,
+  Color? glowColor,
+}) {
+  for (final g in glyphs) {
+    if (g.blank) continue;
+    final a = g.effectiveAlpha;
+    if (a <= .004) continue;
+    final size = g.rigSize;
+    final poseRot = g.effectiveRotation;
+    final splitAmount = g.hasPoseTimeline ? g.split : (g.reveal < 1 ? 1.0 : 0.0);
+    final attach = splitAmount > .001
+        ? 1.0 - _clamp01(splitAmount * 3)
+        : 1.0;
+    final scramble = g.effectiveScrambleFrame;
+    final text = scramble >= 0 ? _scrambleGlyph(g.char, scramble) : g.char;
+
+    // Layer 1: lagged hard shadow with rig + lagged pose + current singing.
+    final shadowA = g.hasPoseTimeline ? g.shadowAlpha : 0.0;
+    if (shadowA > .004) {
+      _drawGlyphLayer(
+        canvas,
+        recorder: recorder,
+        layer: 'shadow',
+        g: g,
+        text: text,
+        position: g.effectiveShadowPosition,
+        size: size,
+        scaleX: g.hasPoseTimeline ? g.shadowScaleX : g.scaleX,
+        scaleY: g.hasPoseTimeline ? g.shadowScaleY : g.scaleY,
+        rotation: g.hasPoseTimeline ? g.shadowRotation : poseRot,
+        skew: g.skew,
+        alpha: math.min(a, _clamp01(shadowA)) * attach,
+        color: shadowColor ?? _darken(g.effectiveColor, .42),
+        blendMode: BlendMode.srcOver,
+      );
+    }
+    if (attach > .004) {
+      _drawGlyphLayer(
+        canvas,
+        recorder: recorder,
+        layer: 'outline',
+        g: g,
+        text: text,
+        position: g.rigPosition + Offset(g.dx * size, g.dy * size),
+        size: size,
+        scaleX: g.scaleX,
+        scaleY: g.scaleY,
+        rotation: poseRot,
+        skew: g.skew,
+        alpha: a * attach * .55,
+        color: outlineColor ?? g.effectiveColor,
+        blendMode: BlendMode.srcOver,
+        outline: true,
+      );
+    }
+
+    final mainPos = g.rigPosition + Offset((g.dx) * size, (g.dy) * size);
+    final splitting = splitAmount > .001;
+    final baseAlpha = splitting ? 0.0 : a;
+
+    // Layer 3: main glyph (or hidden when split halves take over).
+    _drawGlyphLayer(
+      canvas,
+      recorder: recorder,
+      layer: 'main',
+      g: g,
+      text: text,
+      position: mainPos,
+      size: size,
+      scaleX: g.scaleX,
+      scaleY: g.scaleY,
+      rotation: poseRot,
+      skew: g.skew,
+      alpha: baseAlpha,
+      color: g.effectiveColor,
+      blendMode: BlendMode.srcOver,
+      clip: g.effectiveReveal < .999
+          ? Rect.fromLTWH(
+              -size * .5,
+              -size * .85,
+              math.max(0, (g.boxW + size * .4) * g.effectiveReveal),
+              size * 1.7,
+            )
+          : null,
+    );
+
+    // Layer 4: glow halo with additive blending.
+    if (g.glow > .004) {
+      final k = 1 + .14 * g.glow;
+      _drawGlyphLayer(
+        canvas,
+        recorder: recorder,
+        layer: 'halo',
+        g: g,
+        text: text,
+        position: mainPos,
+        size: size,
+        scaleX: g.scaleX * k,
+        scaleY: g.scaleY * k,
+        rotation: poseRot,
+        skew: 0,
+        alpha: a * g.glow * .95,
+        color: glowColor ?? g.effectiveColor,
+        blendMode: BlendMode.plus,
+      );
+    }
+
+    // Layers 5/6: fxA/fxB switch role between rgbSplit, split halves and blur.
+    final d = g.rgbSplit * size;
+    if (d > .01) {
+      _drawGlyphLayer(
+        canvas,
+        recorder: recorder,
+        layer: 'fxA',
+        g: g,
+        text: text,
+        position: mainPos + Offset(-d, 0),
+        size: size,
+        scaleX: g.scaleX,
+        scaleY: g.scaleY,
+        rotation: poseRot,
+        skew: g.skew,
+        alpha: a * .9,
+        color: _rgbSplitColor(g.effectiveColor, 0),
+        blendMode: BlendMode.plus,
+      );
+      _drawGlyphLayer(
+        canvas,
+        recorder: recorder,
+        layer: 'fxB',
+        g: g,
+        text: text,
+        position: mainPos + Offset(d, d * .2),
+        size: size,
+        scaleX: g.scaleX,
+        scaleY: g.scaleY,
+        rotation: poseRot,
+        skew: g.skew,
+        alpha: a * .9,
+        color: _rgbSplitColor(g.effectiveColor, 1),
+        blendMode: BlendMode.plus,
+      );
+    } else if (splitting) {
+      final raw = g.splitVertical
+          ? const Offset(-.45, -1.3)
+          : const Offset(-1.3, -.45);
+      final off = _rotateOffset(raw, poseRot) * size;
+      for (var i = 0; i < 2; i++) {
+        final sign = i == 0 ? 1.0 : -1.0;
+        final clip = g.splitVertical
+            ? Rect.fromLTWH(
+                -size * .5,
+                sign > 0 ? -size * .6 : 0,
+                size,
+                size * .6,
+              )
+            : Rect.fromLTWH(
+                sign > 0 ? -size * .6 : 0,
+                -size * .5,
+                size * .6,
+                size,
+              );
+        _drawGlyphLayer(
+          canvas,
+          recorder: recorder,
+          layer: i == 0 ? 'fxA' : 'fxB',
+          g: g,
+          text: text,
+          position: mainPos + off * sign,
+          size: size,
+          scaleX: g.scaleX,
+          scaleY: g.scaleY,
+          rotation: poseRot,
+          skew: g.skew,
+          alpha: a,
+          color: g.effectiveColor,
+          blendMode: BlendMode.srcOver,
+          splitSide: i + 1,
+          clip: clip,
+        );
+      }
+    } else if (g.effectiveBlur > .01) {
+      final blur = g.effectiveBlur;
+      final ks = <double>[1 + .16 * blur, 1 + .38 * blur];
+      final als = <double>[a * .4 * blur, a * .22 * blur];
+      for (var i = 0; i < 2; i++) {
+        _drawGlyphLayer(
+          canvas,
+          recorder: recorder,
+          layer: i == 0 ? 'fxA' : 'fxB',
+          g: g,
+          text: text,
+          position: mainPos,
+          size: size,
+          scaleX: g.scaleX * ks[i],
+          scaleY: g.scaleY * ks[i],
+          rotation: poseRot,
+          skew: g.skew,
+          alpha: als[i],
+          color: g.effectiveColor,
+          blendMode: BlendMode.srcOver,
+        );
+      }
+    }
+  }
 }
 
 void paintHanabiBlocks(Canvas canvas, List<HanabiBlockPainterSpec> specs) {

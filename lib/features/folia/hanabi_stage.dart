@@ -900,9 +900,11 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     if (lines.isNotEmpty) {
       final last = lines.last;
       credits.addAll(collage.buildHanabiCredits(collage.HanabiCreditsSpec(
-        title: widget.stage.songId,
-        artist: '',
-        album: '',
+        title: widget.stage.songTitle.isNotEmpty
+            ? widget.stage.songTitle
+            : widget.stage.songId,
+        artist: widget.stage.songArtist,
+        album: widget.stage.songAlbum,
         elapsedSec: last.endMs / 1000.0,
         seed: seed,
         size: size,
@@ -1150,70 +1152,35 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
       }
     }
 
-    final font = widget.stage.lyricsFont;
-    final families = <String>[
-      if (font.customFontFamily != null) font.customFontFamily!,
-      if (font.fontStyle == 'serif') 'serif',
-      if (font.fontStyle == 'mono') 'monospace',
-      ...font.fallbackFamilies,
-      'sans-serif',
-    ];
-    final glyphWidgets = <Widget>[];
-    for (final glyph in glyphs) {
-      if (glyph.blank || glyph.alpha <= 0.01) continue;
-      final blurred = glyph.blur > 0.5 && bloomStrength > 0.01;
-      glyphWidgets.add(Positioned(
-        left: glyph.position.dx - glyph.boxW / 2,
-        top: glyph.position.dy - glyph.boxH / 2,
-        child: Transform.rotate(
-          angle: glyph.rotation * math.pi / 180,
-          alignment: Alignment.center,
-          child: Opacity(
-            opacity: _hanabiClamp(glyph.alpha, 0, 1),
-            child: Text(
-              glyph.char,
-              style: TextStyle(
-                fontSize: glyph.size,
-                fontWeight: FontWeight.w700,
-                color: glyph.color,
-                fontFamilyFallback: families,
-                decoration: glyph.reveal < 1 ? TextDecoration.none : null,
-              ),
-            ),
-          ),
-        ),
-      ));
-      if (blurred) {
-        glyphWidgets.add(Positioned(
-          left: glyph.position.dx - glyph.boxW / 2,
-          top: glyph.position.dy - glyph.boxH / 2,
-          child: IgnorePointer(
-            child: Opacity(
-              opacity: _hanabiClamp(glyph.alpha * bloomStrength * 0.22, 0, 1),
-              child: Text(
-                glyph.char,
-                style: TextStyle(
-                  fontSize: glyph.size,
-                  fontWeight: FontWeight.w700,
-                  color: palette.glow,
-                  fontFamilyFallback: families,
-                  shadows: <Shadow>[
-                    Shadow(
-                      color: palette.glow.withValues(alpha: 0.8),
-                      blurRadius: glyph.blur * quality.glowScale,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ));
-      }
-    }
+    // 逐字姿态 painter：蓝本每个字形是独立 Text + 13 通道连续姿态
+    // （scaleX/scaleY 挤压、skew、scramble、rgbSplit、split、backside、
+    // reveal、滞后阴影、halo）——旧 Transform.rotate+Opacity+Text 把这些
+    // 全丢了，正是「歌词出现方式不对」的根因。走 paintHanabiGlyphs。
+    final glyphPainter = _HanabiGlyphPainter(
+      glyphs: glyphs,
+      shadowColor: palette.ink,
+      outlineColor: palette.ink,
+      glowColor: palette.glow,
+    );
 
     Widget sceneLayer({required bool textOnly}) {
       final children = <Widget>[];
       if (!textOnly) {
+        // 单元级满屏网点 + 左缘竖排胶片：蓝本里画面「空着也一直上升」
+        // 的来源（compose 报告：网点 alpha .05~.08 / 竖排胶片 .92）。
+        if (rt.collage > 0.01) {
+          children.add(CustomPaint(
+            painter: _HanabiUnitCollagePainter(
+              tSec: tSec,
+              amount: rt.collage,
+              seed: seed,
+              paper: palette.paper,
+              rise: beat.scale - 1,
+            ),
+            size: Size.infinite,
+            isComplex: true,
+          ));
+        }
         children.add(CustomPaint(
           painter: _HanabiOpsPainter(
             ops: ops,
@@ -1238,7 +1205,12 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
           ));
         }
       }
-      children.addAll(glyphWidgets);
+      // 逐字全 13 通道姿态（阴影/描边/main/reveal/halo/rgbSplit/split）。
+      children.add(CustomPaint(
+        painter: glyphPainter,
+        size: Size.infinite,
+        isComplex: true,
+      ));
       if (!textOnly && decorFront.isNotEmpty) {
         children.add(CustomPaint(
           painter: _HanabiDecorPainter(decorFront, tSec),
@@ -1361,6 +1333,79 @@ class _HanabiSkyGradientPainter extends CustomPainter {
       old.gradient != gradient ||
       old.opacity != opacity ||
       old.legacyColors != legacyColors;
+}
+
+/// 逐字全姿态绘制：走 text_layout.paintHanabiGlyphs 的 6 槽合成，
+/// 替代旧 Transform.rotate + Text（丢了 scaleX/Y、skew、scramble、
+/// rgbSplit、split、backside、reveal、滞后阴影）。
+class _HanabiGlyphPainter extends CustomPainter {
+  const _HanabiGlyphPainter({
+    required this.glyphs,
+    this.shadowColor,
+    this.outlineColor,
+    this.glowColor,
+  });
+
+  final List<text_layout.HanabiGlyphPlacement> glyphs;
+  final Color? shadowColor;
+  final Color? outlineColor;
+  final Color? glowColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    text_layout.paintHanabiGlyphs(
+      canvas,
+      glyphs: glyphs,
+      shadowColor: shadowColor,
+      outlineColor: outlineColor,
+      glowColor: glowColor,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HanabiGlyphPainter old) =>
+      old.glyphs != glyphs ||
+      old.shadowColor != shadowColor ||
+      old.outlineColor != outlineColor ||
+      old.glowColor != glowColor;
+}
+
+/// 单元级满屏网点 + 左缘竖排胶片（蓝本 compose：画面空着也一直上升）。
+class _HanabiUnitCollagePainter extends CustomPainter {
+  const _HanabiUnitCollagePainter({
+    required this.tSec,
+    required this.amount,
+    required this.seed,
+    required this.paper,
+    required this.rise,
+  });
+
+  final double tSec;
+  final double amount;
+  final int seed;
+  final Color paper;
+  final double rise;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    collage.paintHanabiUnitCollage(
+      canvas,
+      size,
+      tSec: tSec,
+      amount: amount,
+      seed: seed,
+      paper: paper,
+      rise: rise,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HanabiUnitCollagePainter old) =>
+      old.tSec != tSec ||
+      old.amount != amount ||
+      old.seed != seed ||
+      old.paper != paper ||
+      old.rise != rise;
 }
 
 class _HanabiOpsPainter extends CustomPainter {

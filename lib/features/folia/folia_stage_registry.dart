@@ -54,6 +54,9 @@ class FoliaStageContext {
     FoliaBGroupTunings? bGroupTunings,
     this.coverImage,
     this.envelopeSource,
+    this.songTitle = '',
+    this.songArtist = '',
+    this.songAlbum = '',
   }) : bGroupTunings = bGroupTunings ?? const FoliaBGroupTunings();
 
   final KaraokeLyrics lyrics;
@@ -117,6 +120,12 @@ class FoliaStageContext {
   /// 未来真分轨（预分析 JSON / SCNet 四轨）实现同一接口即可替换，
   /// 样式消费方无需改动。可空以便测试/旧构造不传。
   final FoliaEnvelopeSource? envelopeSource;
+
+  /// 当前曲目元信息（花火片尾卡用 artist/album/title）。
+  /// 舞台页从 PlayerTrack 取真实值传入；默认空串不影响其它样式。
+  final String songTitle;
+  final String songArtist;
+  final String songAlbum;
 }
 
 /// One registered stage style: an id, the display label shown in the

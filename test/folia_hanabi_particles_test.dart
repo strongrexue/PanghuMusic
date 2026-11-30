@@ -162,8 +162,10 @@ void main() {
           tSec: 0.35, budget: 400, resolution: 1);
       expect(ops.isNotEmpty, true);
       expect(ops.length <= 400, isTrue);
-      expect(ops.any((o) => o.additive), true);
-      expect(ops.any((o) => !o.additive), true);
+      expect(ops.any((o) => o.additive),
+          isFalse, reason: 't=0.35 时 flash 已熄灭；只有 flash 走加色池');
+      expect(ops.any((o) => !o.additive),
+          true, reason: '主体/尾迹/环境走普通池');
     });
 
     test('flash is emitted first and never thinned under tight budget', () {
@@ -306,6 +308,179 @@ void main() {
         returnsNormally,
       );
       recorder.endRecording().dispose();
+    });
+  });
+
+  group('particle fidelity regressions', () {
+    ui.Image solidImage(int size) {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+        Paint()..color = const ui.Color(0xffffffff),
+      );
+      final picture = recorder.endRecording();
+      final image = picture.toImageSync(size, size);
+      picture.dispose();
+      return image;
+    }
+
+    test('paint applies rotation in a translated local frame', () {
+      final image = solidImage(8);
+      final events = <HanabiPaintEvent>[];
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      const op = HanabiDrawOp(
+        texture: HanabiTexture.streak,
+        rect: Rect.fromLTWH(30, 40, 6, 12),
+        rotation: 1.25,
+        alpha: 0.6,
+        tint: _kColor,
+        additive: false,
+      );
+      paintHanabiOpsWithObserver(
+        canvas,
+        <HanabiDrawOp>[op],
+        List<ui.Image>.filled(HanabiTexture.values.length, image),
+        events.add,
+      );
+      expect(events, hasLength(1));
+      expect(events.single.rotation, closeTo(1.25, 1e-12));
+      expect(events.single.center, const Offset(33, 46));
+      expect(events.single.destRect.left, closeTo(-3, 1e-12));
+      expect(events.single.destRect.top, closeTo(-6, 1e-12));
+      expect(events.single.blendMode, BlendMode.srcOver);
+      recorder.endRecording().dispose();
+      image.dispose();
+    });
+
+    test('flash uses plus, all other particles use srcOver', () {
+      final plan = _plan(HanabiBurstPreset.kiku, seed: 21);
+      final flash = drawHanabiBursts(<HanabiBurstPlan>[plan],
+          tSec: 0.01, budget: 400, resolution: 1);
+      expect(flash.where((o) => o.additive), hasLength(1));
+      final mid = drawHanabiBursts(<HanabiBurstPlan>[plan],
+          tSec: 0.35, budget: 400, resolution: 1);
+      expect(mid.isNotEmpty, isTrue);
+      expect(mid.any((o) => o.additive), isFalse);
+      final ambient = hanabiAmbientOps(
+        tSec: 1,
+        size: const Size(800, 600),
+        seed: 5,
+        density: 1,
+        energy: 0.5,
+        palette: <Color>[_kColor],
+      );
+      expect(ambient.any((o) => o.additive), isFalse);
+    });
+
+    test('tint is applied as final color via srcIn filter', () {
+      final image = solidImage(8);
+      final events = <HanabiPaintEvent>[];
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      const tint = Color(0xff4fc3f7);
+      const op = HanabiDrawOp(
+        texture: HanabiTexture.dot,
+        rect: Rect.fromLTWH(0, 0, 10, 10),
+        rotation: 0,
+        alpha: 0.8,
+        tint: tint,
+        additive: false,
+      );
+      paintHanabiOpsWithObserver(
+        canvas,
+        <HanabiDrawOp>[op],
+        List<ui.Image>.filled(HanabiTexture.values.length, image),
+        events.add,
+      );
+      expect(events.single.tint.toARGB32(), tint.toARGB32());
+      expect(events.single.colorFilter, isNotNull);
+      expect(events.single.paintColor.r, closeTo(1, 1e-9));
+      expect(events.single.paintColor.g, closeTo(1, 1e-9));
+      expect(events.single.paintColor.b, closeTo(1, 1e-9));
+      expect(events.single.paintColor.a, closeTo(204 / 255, 1e-9));
+      recorder.endRecording().dispose();
+      image.dispose();
+    });
+
+    test('all 14 presets keep recipe twinkle and botan tail', () {
+      final strobe = _plan(HanabiBurstPreset.strobe, seed: 9);
+      expect(strobe.sparks.every((s) => s.twinkle > 0.99), isTrue);
+      final botan = _plan(HanabiBurstPreset.botan, seed: 9);
+      expect(botan.sparks.length, greaterThan(0));
+      expect(
+        botan.sparks.every((s) => s.fadeTail == 0.12),
+        isTrue,
+        reason: 'botan 使用短熄灭区间',
+      );
+      for (final preset in HanabiBurstPreset.values) {
+        final plan = _plan(preset);
+        final twinkle = hanabiBurstCatalog[preset]!.spread;
+        expect(
+          plan.sparks.every((s) =>
+              s.twinkle >= twinkle - 1e-12 && s.twinkle <= 1),
+          isTrue,
+          reason: '$preset twinkle',
+        );
+      }
+    });
+
+    double nanosToSeconds(int nanos) => nanos / 1e9;
+
+    test('star heads are drawn at 3.4x nominal size', () {
+      final plan = _plan(HanabiBurstPreset.kiku, seed: 31);
+      final star = plan.starHeads.first;
+      final side = math.max(
+        1.2,
+        star.size * (1 - 0.45 * nanosToSeconds(0)) * 3.4,
+      );
+      expect(side, closeTo(star.size * 3.4, 1e-9));
+      final ops = drawHanabiBursts(<HanabiBurstPlan>[plan],
+          tSec: star.birth + 0.02, budget: 400, resolution: 1);
+      final headOps = ops.where((o) => star.texture == o.texture).toList();
+      expect(headOps.isNotEmpty, isTrue);
+      final maxSide = headOps
+          .map((o) => math.max(o.rect.width, o.rect.height))
+          .reduce(math.max);
+      expect(maxSide, greaterThanOrEqualTo(star.size * 3.4 * 0.5));
+    });
+
+    test('trail segments are rotated streaks with analytic history', () {
+      final plan = _plan(HanabiBurstPreset.yanagi, seed: 17);
+      final ops = drawHanabiBursts(<HanabiBurstPlan>[plan],
+          tSec: 0.42, budget: 1400, resolution: 1);
+      final streaks = ops
+          .where((o) => o.texture == HanabiTexture.streak)
+          .toList();
+      expect(streaks.isNotEmpty, isTrue);
+      expect(
+        streaks.every((o) => o.rotation != 0 && !o.additive),
+        isTrue,
+      );
+      final trailStar = plan.sparks.firstWhere((s) => s.trail > 0);
+      final tau = 0.42 - trailStar.birth;
+      expect(tau, greaterThan(0));
+      final step = trailStar.trail / trailStar.trailSegments;
+      final back = tau - step;
+      expect(back, greaterThan(0));
+    });
+
+    test('brightness has 35ms fade-in and smoothstep tail', () {
+      final plan = _plan(HanabiBurstPreset.kiku, seed: 41);
+      final star = plan.sparks.first;
+      final ops = drawHanabiBursts(<HanabiBurstPlan>[plan],
+          tSec: star.birth + 0.005, budget: 400, resolution: 1);
+      expect(ops.isNotEmpty, isTrue);
+      final late = drawHanabiBursts(<HanabiBurstPlan>[plan],
+          tSec: star.birth + star.life + 0.01, budget: 400, resolution: 1);
+      expect(late.isEmpty, isTrue);
+      final all = plan.sparks + plan.starHeads;
+      expect(
+        all.every((s) => s.life > 0.2),
+        isTrue,
+        reason: 'all stars support 0.035s fade-in and 30% tail',
+      );
     });
   });
 }

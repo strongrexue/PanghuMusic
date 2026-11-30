@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+// ignore_for_file: prefer_const_constructors
+
 import 'package:flutter/material.dart';
 
 // Pure-Dart port of the read-only Folia blueprint hanabi collage / overlay /
@@ -88,6 +90,26 @@ class HanabiCreditsSpec {
       title.isNotEmpty || artist.isNotEmpty || album.isNotEmpty;
 }
 
+/// credits.ts:39-51 — the frame-level alphas/blur of the credits card.
+@immutable
+class HanabiCreditsFrame {
+  const HanabiCreditsFrame({
+    required this.active,
+    required this.posterAlpha,
+    required this.lyricAlpha,
+    required this.lyricBlur,
+  });
+
+  final bool active;
+  final double posterAlpha;
+  final double lyricAlpha;
+  final double lyricBlur;
+
+  @override
+  String toString() =>
+      'HanabiCreditsFrame(active=$active, poster=$posterAlpha, lyric=$lyricAlpha, blur=$lyricBlur)';
+}
+
 // ---------------------------------------------------------------------------
 // Blueprint constants (deep report §1.4 / §3 / §4 / §5)
 // ---------------------------------------------------------------------------
@@ -143,8 +165,92 @@ const List<String> _bubbleLabels = <String>[
   '♡', '!!', '♪', 'LOVE', 'yay!', '(≧▽≦)', '☆彡',
 ];
 const List<String> _windowTitles = <String>[
-  '♪ now playing', '♪ 花火', '♪ memories',
+  '♡ hanabi.exe', '♪ lyric.txt', '✦ night_sky.png', '☆ summer.mp3',
+  '♡ kirakira.app',
 ];
+
+/// collagePlan.ts:246-257 — family preferences, front-to-back weighted.
+/// `chooseHanabiCollageRecipe` reproduces `chooseCollageRecipe` exactly.
+const Map<String, List<HanabiCollageRecipe>> _hanabiFamilyRecipes =
+    <String, List<HanabiCollageRecipe>>{
+  'uchiage': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.strips,
+    HanabiCollageRecipe.scrapbook,
+    HanabiCollageRecipe.stickerbomb,
+  ],
+  'kiku': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.echo,
+    HanabiCollageRecipe.strips,
+    HanabiCollageRecipe.window,
+  ],
+  'botan': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.stickerbomb,
+    HanabiCollageRecipe.scrapbook,
+    HanabiCollageRecipe.window,
+  ],
+  'yanagi': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.quiet,
+    HanabiCollageRecipe.echo,
+  ],
+  'senrin': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.stickerbomb,
+    HanabiCollageRecipe.strips,
+    HanabiCollageRecipe.scrapbook,
+  ],
+  'hoshikuzu': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.window,
+    HanabiCollageRecipe.quiet,
+    HanabiCollageRecipe.stickerbomb,
+  ],
+  'obi': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.strips,
+    HanabiCollageRecipe.scrapbook,
+    HanabiCollageRecipe.echo,
+  ],
+  'senko': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.window,
+    HanabiCollageRecipe.echo,
+    HanabiCollageRecipe.strips,
+  ],
+  'senkohanabi': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.quiet,
+    HanabiCollageRecipe.scrapbook,
+  ],
+  'shakudama': <HanabiCollageRecipe>[
+    HanabiCollageRecipe.echo,
+    HanabiCollageRecipe.strips,
+    HanabiCollageRecipe.stickerbomb,
+  ],
+};
+
+const List<HanabiCollageRecipe> _hanabiDefaultRecipes =
+    <HanabiCollageRecipe>[
+  HanabiCollageRecipe.scrapbook,
+  HanabiCollageRecipe.strips,
+  HanabiCollageRecipe.stickerbomb,
+];
+
+/// collagePlan.ts:307-321 — weighted pick with the previous recipe removed
+/// when alternatives exist; bridge is always fixed.
+HanabiCollageRecipe chooseHanabiCollageRecipe(
+  String family,
+  bool isBridge,
+  HanabiCollageRecipe? previous,
+  double random,
+) {
+  if (isBridge) return HanabiCollageRecipe.bridge;
+  final preferred = _hanabiFamilyRecipes[family] ?? _hanabiDefaultRecipes;
+  final choices =
+      preferred.where((recipe) => recipe != previous).toList(growable: false);
+  final list = choices.isNotEmpty ? choices : preferred;
+  final total = (list.length * (list.length + 1)) / 2;
+  var roll = _clamp01(random) * total;
+  for (var index = 0; index < list.length; index++) {
+    roll -= list.length - index;
+    if (roll < 0) return list[index];
+  }
+  return list.first;
+}
 const List<String> _motifs = <String>['HANABI', '花火'];
 
 // ---------------------------------------------------------------------------
@@ -156,14 +262,211 @@ double _clamp(double v, double lo, double hi) =>
 
 double _clamp01(double v) => _clamp(v, 0, 1);
 
-double _easeOutCubic(double t) {
-  final v = 1 - _clamp01(t);
-  return 1 - v * v * v;
-}
-
 double _smooth(double t) {
   final v = _clamp01(t);
   return v * v * (3 - 2 * v);
+}
+
+/// collageViews.ts:26 / mgMath.ts:27 — `easeOutBack(t, 2.4)`, the pop-in used
+/// by every sticker and floater. Overshoots 1 before settling back.
+double _easeOutBack(double t, [double overshoot = 2.4]) {
+  final x = _clamp01(t) - 1;
+  return 1 + x * x * ((overshoot + 1) * x + overshoot);
+}
+
+/// STICKER_PX (collagePainters.ts:67): the texture side whose radius is
+/// `side * 0.34`; all three material passes are expressed against this side.
+const double hanabiStickerBasePx = 112;
+const double hanabiStickerShadowAlpha = 0.28;
+const double hanabiStickerBorderRatio = 0.13;
+const double hanabiStickerShadowX = 0.035;
+const double hanabiStickerShadowY = 0.05;
+
+/// credits.ts:28-63 / 133-182 — extra timeline anchors surfaced for the
+/// integration layer. `titleEnterAt=1.0` is the whole-title enter (never
+/// exits); the per-glyph stagger starts at `hanabiCreditsTitleStart`.
+const double hanabiCreditsTitleEnterAt = 1.0;
+const double hanabiCreditsLoopAfterSec = 8.0;
+const double hanabiCreditsLoopPeriodSec = 5.6;
+const double hanabiCreditsLoopBaseSec = 2.4;
+const double hanabiCreditsArtistY = 0.66;
+const double hanabiCreditsAlbumY = 0.35;
+const double hanabiCreditsLyricBlurMax = 6.0;
+
+/// unitCollage.ts — screen-space base tile and alphas that keep the picture
+/// rising even when a shot has no other decor.
+const double hanabiDotTilePx = 26;
+const double hanabiDotAlpha = 0.065;
+const double hanabiRailAlpha = 0.92;
+
+/// Lucide SVG icon bodies (24×24 viewBox) used by the collage icon pop. When
+/// the requested icon is not loaded, `Flower` is used, then a five-petal path
+/// fallback when even that has no entry. Values are read-only blueprint data.
+const Map<String, List<List<dynamic>>> _lucideIconNodes =
+    <String, List<List<dynamic>>>{
+  'Flower': <List<dynamic>>[
+    <dynamic>['circle', 'cx=12 cy=7 r=4'],
+    <dynamic>['circle', 'cx=16.535 cy=10 r=4'],
+    <dynamic>['circle', 'cx=14.832 cy=15.5 r=4'],
+    <dynamic>['circle', 'cx=9.168 cy=15.5 r=4'],
+    <dynamic>['circle', 'cx=7.465 cy=10 r=4'],
+    <dynamic>['circle', 'cx=12 cy=12 r=2'],
+  ],
+  'Sparkles': <List<dynamic>>[
+    <dynamic>['path', 'm12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z'],
+    <dynamic>['path', 'M5 3v4'],
+    <dynamic>['path', 'M3 5h4'],
+    <dynamic>['path', 'M19 17v4'],
+    <dynamic>['path', 'M17 19h4'],
+  ],
+  'Star': <List<dynamic>>[
+    <dynamic>['path', 'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6 20.36a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L1.986 9.284a.53.53 0 0 1 .294-.904l5.166-.756a2.123 2.123 0 0 0 1.595-1.16l2.31-4.679Z'],
+  ],
+  'Heart': <List<dynamic>>[
+    <dynamic>['path', 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z'],
+  ],
+  'Music2': <List<dynamic>>[
+    <dynamic>['circle', 'cx=8 cy=18 r=2'],
+    <dynamic>['path', 'M9 18V5l12-2v13'],
+    <dynamic>['circle', 'cx=20 cy=16 r=2'],
+  ],
+};
+
+/// Minimal SVG `d` → [Path] converter (Path2D equivalent used by lucide
+/// stickers). Supports the absolute/relative M/L/H/V/C/Q/Z commands lucide
+/// icons use; arcs fall back to their endpoint so painting never fails.
+Path _pathFromSvgData(String data) {
+  final path = Path();
+  final matches = RegExp(
+    r'[MmLlHhVvCcQqZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?',
+  ).allMatches(data);
+  final tokens = matches.map((m) => m.group(0)!).toList(growable: false);
+  var i = 0;
+  var x = 0.0;
+  var y = 0.0;
+  var startX = 0.0;
+  var startY = 0.0;
+  var cmd = '';
+  double num() => i < tokens.length ? (double.tryParse(tokens[i++]) ?? 0) : 0;
+  while (i < tokens.length) {
+    final token = tokens[i];
+    if (token.length == 1 && (token.codeUnitAt(0) | 0x20) >= 97 &&
+        (token.codeUnitAt(0) | 0x20) <= 122) {
+      cmd = token;
+      i++;
+      if (cmd.toUpperCase() == 'Z') {
+        path.close();
+        x = startX;
+        y = startY;
+        continue;
+      }
+    }
+    final relative = cmd.isNotEmpty && cmd == cmd.toLowerCase();
+    switch (cmd.toUpperCase()) {
+      case 'M':
+        final dx = num();
+        final dy = num();
+        x = relative ? x + dx : dx;
+        y = relative ? y + dy : dy;
+        path.moveTo(x, y);
+        startX = x;
+        startY = y;
+        cmd = relative ? 'l' : 'L';
+        break;
+      case 'L':
+        final dx = num();
+        final dy = num();
+        x = relative ? x + dx : dx;
+        y = relative ? y + dy : dy;
+        path.lineTo(x, y);
+        break;
+      case 'H':
+        final dx = num();
+        x = relative ? x + dx : dx;
+        path.lineTo(x, y);
+        break;
+      case 'V':
+        final dy = num();
+        y = relative ? y + dy : dy;
+        path.lineTo(x, y);
+        break;
+      case 'C':
+        final c1x = num();
+        final c1y = num();
+        final c2x = num();
+        final c2y = num();
+        final ex = num();
+        final ey = num();
+        if (relative) {
+          path.cubicTo(x + c1x, y + c1y, x + c2x, y + c2y, x + ex, y + ey);
+          x += ex;
+          y += ey;
+        } else {
+          path.cubicTo(c1x, c1y, c2x, c2y, ex, ey);
+          x = ex;
+          y = ey;
+        }
+        break;
+      case 'Q':
+        final cx = num();
+        final cy = num();
+        final ex = num();
+        final ey = num();
+        if (relative) {
+          path.quadraticBezierTo(x + cx, y + cy, x + ex, y + ey);
+          x += ex;
+          y += ey;
+        } else {
+          path.quadraticBezierTo(cx, cy, ex, ey);
+          x = ex;
+          y = ey;
+        }
+        break;
+      default:
+        // Unsupported command (e.g. A) — consume nothing and advance so the
+        // loop cannot stall; the next endpoint token becomes a no-op number.
+        if (i < tokens.length) i++;
+        break;
+    }
+  }
+  return path;
+}
+
+/// Builds the icon path in the lucide 24×24 viewBox. Unknown tags/names are
+/// skipped; when no node exists at all the five-petal flower is used as the
+/// fallback (collagePainters.ts:541-565).
+Path _lucideIconPath(String name) {
+  final path = Path();
+  var node = _lucideIconNodes[name];
+  node ??= _lucideIconNodes['Flower'];
+  if (node == null) {
+    for (var k = 0; k < 5; k++) {
+      final a = -math.pi / 2 + k * math.pi * 2 / 5;
+      path.addOval(Rect.fromCircle(
+        center: Offset(12 + math.cos(a) * 4.2, 12 + math.sin(a) * 4.2),
+        radius: 3.2,
+      ));
+    }
+    path.addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 2));
+    return path;
+  }
+  for (final entry in node) {
+    final tag = entry[0] as String;
+    if (tag == 'path') {
+      path.addPath(_pathFromSvgData(entry[1] as String), Offset.zero);
+    } else if (tag == 'circle') {
+      final attrs = <String, double>{};
+      for (final part in (entry[1] as String).split(' ')) {
+        final kv = part.split('=');
+        if (kv.length == 2) attrs[kv[0]] = double.tryParse(kv[1]) ?? 0;
+      }
+      final cx = attrs['cx'] ?? 0;
+      final cy = attrs['cy'] ?? 0;
+      final r = attrs['r'] ?? 0;
+      path.addOval(Rect.fromCircle(center: Offset(cx, cy), radius: r));
+    }
+  }
+  return path;
 }
 
 int _imul32(int a, int b) =>
@@ -1054,34 +1357,53 @@ Path _stickerPath(String shape, double r) {
   return path;
 }
 
-void _drawSticker(
-  Canvas canvas,
-  String shape,
-  double r,
-  Color color,
-  double alpha,
-  String label,
-) {
-  final path = _stickerPath(shape, r);
-  final strokeWidth = r * 0.26;
+/// Paints the die-cut material from collagePainters.ts:203-275 against a
+/// [side] × [side] texture. Radius is `side*0.34`, border width `side*0.13`,
+/// shadow offset `(side*0.035, side*0.05)` — all three passes use the same
+/// path: shadow stroke+fill, white stroke+fill, body fill, left-top highlight
+/// clipped inside the shape.
+void paintHanabiStickerMaterial(
+  Canvas canvas, {
+  required String shape,
+  required double side,
+  required Color color,
+  double alpha = 1,
+  String label = '',
+}) {
+  final path = _stickerPath(shape, side * 0.34);
+  final border = side * hanabiStickerBorderRatio;
+  final shadow = Color.fromARGB(
+    (255 * hanabiStickerShadowAlpha * alpha).round(),
+    30,
+    16,
+    48,
+  );
+  final shadowPaint = Paint()
+    ..color = shadow
+    ..strokeWidth = border
+    ..style = PaintingStyle.stroke
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round;
   canvas.save();
-  canvas.translate(r * 0.05, r * 0.06);
-  canvas.drawPath(
-    path,
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..color = const Color(0x47201030),
+  canvas.translate(
+    side * hanabiStickerShadowX,
+    side * hanabiStickerShadowY,
   );
+  canvas.drawPath(path, shadowPaint);
+  canvas.drawPath(path, shadowPaint..style = PaintingStyle.fill);
   canvas.restore();
-  canvas.drawPath(
-    path,
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..color = Color.fromARGB((255 * alpha).round(), 255, 255, 255),
-  );
+
+  final white = Paint()
+    ..color = Color.fromARGB((255 * alpha).round(), 255, 255, 255)
+    ..strokeWidth = border
+    ..style = PaintingStyle.stroke
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round;
+  canvas.drawPath(path, white);
+  canvas.drawPath(path, white..style = PaintingStyle.fill);
   canvas.drawPath(path, Paint()..color = color.withValues(alpha: alpha));
+
+  final r = side * 0.34;
   canvas.save();
   canvas.clipPath(path);
   canvas.drawOval(
@@ -1090,21 +1412,71 @@ void _drawSticker(
       width: r * 0.56,
       height: r * 0.32,
     ),
-    Paint()..color = const Color(0x66FFFFFF),
+    Paint()..color = Color.fromARGB((255 * 0.4 * alpha).round(), 255, 255, 255),
   );
+  if (shape == 'cat') {
+    final ink = hanabiCandyInk.withValues(alpha: alpha);
+    canvas.drawCircle(Offset(-r * 0.3, r * 0.08), r * 0.08, Paint()..color = ink);
+    canvas.drawCircle(Offset(r * 0.3, r * 0.08), r * 0.08, Paint()..color = ink);
+    canvas.drawArc(
+      Rect.fromCenter(center: Offset(-r * 0.09, r * 0.28), width: r * 0.18, height: r * 0.18),
+      0.1,
+      math.pi - 0.2,
+      false,
+      Paint()..color = ink..style = PaintingStyle.stroke..strokeWidth = r * 0.07,
+    );
+    canvas.drawArc(
+      Rect.fromCenter(center: Offset(r * 0.09, r * 0.28), width: r * 0.18, height: r * 0.18),
+      0.1,
+      math.pi - 0.2,
+      false,
+      Paint()..color = ink..style = PaintingStyle.stroke..strokeWidth = r * 0.07,
+    );
+    final blush = const Color(0x8CFF78A0).withValues(alpha: alpha);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(-r * 0.5, r * 0.3), width: r * 0.24, height: r * 0.14),
+      Paint()..color = blush,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(r * 0.5, r * 0.3), width: r * 0.24, height: r * 0.14),
+      Paint()..color = blush,
+    );
+  }
   canvas.restore();
   if (label.isNotEmpty) {
+    var px = r * 0.62;
+    while (px > 8 && label.length * px * 0.62 > r * 1.7) {
+      px -= 1;
+    }
     _drawTextCentered(
       canvas,
       label,
-      Offset(0, -r * 0.12),
+      Offset(0, -r * 0.08),
       TextStyle(
-        fontSize: r * (label.length > 3 ? 0.36 : 0.62),
+        fontSize: px,
         fontWeight: FontWeight.w800,
         color: hanabiCandyInk.withValues(alpha: alpha),
       ),
     );
   }
+}
+
+void _drawSticker(
+  Canvas canvas,
+  String shape,
+  double r,
+  Color color,
+  double alpha,
+  String label,
+) {
+  paintHanabiStickerMaterial(
+    canvas,
+    shape: shape,
+    side: r / 0.34,
+    color: color,
+    alpha: alpha,
+    label: label,
+  );
 }
 
 void _drawTape(Canvas canvas, Rect rect, Color color, double alpha, String pattern) {
@@ -1164,18 +1536,77 @@ void _drawPatch(Canvas canvas, Rect rect, Color color, double alpha, String patt
   }
 }
 
-void _drawStrip(Canvas canvas, Rect rect, Color color, double alpha, String style) {
+/// Caches the baked strip textures (film perforations / lace eyelets) as
+/// [ui.Image] — `collagePainters.ts:174-196` bakes each strip style into a
+/// texture once per size/color instead of rebuilding holes every frame.
+class HanabiStripTextureCache {
+  final Map<String, ui.Image> _images = <String, ui.Image>{};
+  final Set<String> _pending = <String>{};
+
+  ui.Image? peek(String style, Color color, Rect rect) =>
+      _images[_key(style, color, rect)];
+
+  String _key(String style, Color color, Rect rect) =>
+      '$style:${color.withValues(alpha: 1).toARGB32().toRadixString(16)}:'
+      '${rect.width.round()}x${rect.height.round()}';
+
+  /// Builds the image asynchronously (Canvas.toImage) and stores it. Calling
+  /// again for the same key returns the already-baked image.
+  Future<ui.Image> image(String style, Color color, Rect rect) async {
+    final key = _key(style, color, rect);
+    final cached = _images[key];
+    if (cached != null) return cached;
+    final existing = _pending.firstWhere((k) => k == key, orElse: () => '');
+    if (existing.isNotEmpty) {
+      while (!_images.containsKey(key)) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      return _images[key]!;
+    }
+    _pending.add(key);
+    final recorder = ui.PictureRecorder();
+    _drawStripVector(Canvas(recorder), rect, color, 1, style);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(
+      math.max(1, rect.width.round()),
+      math.max(1, rect.height.round()),
+    );
+    _images[key] = image;
+    _pending.remove(key);
+    return image;
+  }
+
+  /// Drops baked textures; useful when the palette changes.
+  void clear() => _images.clear();
+}
+
+/// Default strip texture cache used by [paintHanabiDecor].
+final HanabiStripTextureCache hanabiStripCache = HanabiStripTextureCache();
+
+/// Draws one strip with real punched holes (`Path.combine(difference)`), no
+/// blend tricks. Accepts horizontal rects by rotating the local canvas so the
+/// long axis is always vertical, matching the blueprint's TilingSprite.
+void _drawStripVector(
+  Canvas canvas,
+  Rect rect,
+  Color color,
+  double alpha,
+  String style, {
+  double reveal = 1,
+}) {
   if (style == 'cut') {
     final paint = Paint()
       ..color = hanabiCandyInk.withValues(alpha: alpha * 0.35)
       ..strokeWidth = math.max(2, rect.shortestSide * 0.11)
       ..strokeCap = StrokeCap.round;
-    for (var y = rect.top; y < rect.bottom; y += rect.shortestSide * 0.9) {
-      final end = math.min(rect.bottom, y + rect.shortestSide * 0.5);
-      canvas.drawLine(Offset(0, y), Offset(0, end), paint);
+    final endY = rect.top + rect.height * _clamp01(reveal);
+    for (var y = rect.top; y < endY; y += rect.shortestSide * 0.9) {
+      final end = math.min(endY, y + rect.shortestSide * 0.5);
+      canvas.drawLine(Offset(rect.center.dx, y), Offset(rect.center.dx, end), paint);
     }
     canvas.drawLine(
-      Offset(0, rect.top), Offset(0, rect.bottom),
+      Offset(rect.center.dx, rect.top),
+      Offset(rect.center.dx, endY),
       Paint()
         ..color = color.withValues(alpha: alpha)
         ..strokeWidth = math.max(2, rect.shortestSide * 0.08)
@@ -1183,65 +1614,177 @@ void _drawStrip(Canvas canvas, Rect rect, Color color, double alpha, String styl
     );
     return;
   }
+
   if (style == 'lace') {
-    final scallop = math.max(3.0, rect.shortestSide * 0.21);
-    canvas.drawRect(
-      rect,
+    final short = rect.shortestSide;
+    final scallop = math.max(3.0, short * 0.21);
+    final top = short * 0.25;
+    final bottom = short * 0.75;
+    final centers = <double>[scallop, scallop * 3];
+    Path shape(double dy) {
+      final p = Path()
+        ..addRect(Rect.fromLTWH(rect.left, top + dy, rect.width, bottom - top));
+      for (final cx in centers) {
+        final x = rect.left + cx;
+        p
+          ..addArc(
+            Rect.fromCircle(center: Offset(x, top + dy), radius: scallop),
+            math.pi,
+            math.pi,
+          )
+          ..addArc(
+            Rect.fromCircle(center: Offset(x, bottom + dy), radius: scallop),
+            0,
+            math.pi,
+          );
+      }
+      return p;
+    }
+
+    final holes = Path();
+    for (final cx in centers) {
+      final x = rect.left + cx;
+      for (final spec in <List<double>>[
+        <double>[top - scallop * 0.45, scallop * 0.3],
+        <double>[bottom + scallop * 0.45, scallop * 0.3],
+        <double>[top + short * 0.075, short * 0.035],
+        <double>[bottom - short * 0.075, short * 0.035],
+      ]) {
+        holes.addOval(Rect.fromCircle(
+          center: Offset(x, spec[0]),
+          radius: math.max(0.8, spec[1]),
+        ));
+      }
+    }
+    final combined = Path.combine(
+      PathOperation.difference,
+      shape(short * 0.05),
+      holes.shift(Offset(0, short * 0.05)),
+    );
+    canvas.drawPath(
+      combined,
+      Paint()..color = const Color(0x471E1030).withValues(alpha: alpha),
+    );
+    canvas.drawPath(
+      Path.combine(PathOperation.difference, shape(0), holes),
       Paint()..color = Color.fromARGB((255 * alpha * 0.96).round(), 255, 255, 255),
     );
-    for (var y = rect.top; y < rect.bottom; y += scallop) {
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(0, y),
-          width: rect.width,
-          height: scallop,
-        ),
-        Paint()..color = Color.fromARGB((255 * alpha * 0.96).round(), 255, 255, 255),
-      );
-    }
     canvas.drawRect(
-      Rect.fromLTWH(rect.left, rect.center.dy - rect.height * 0.1,
-          rect.width, rect.height * 0.2),
-      Paint()
-        ..color = color.withValues(alpha: alpha * 0.45)
-        ..strokeWidth = 1,
+      Rect.fromLTWH(rect.left, rect.center.dy - short * 0.1,
+          rect.width, short * 0.2),
+      Paint()..color = color.withValues(alpha: alpha * 0.45),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(rect.left, rect.center.dy - short * 0.06,
+          rect.width, math.max(1, short * 0.035)),
+      Paint()..color = Color.fromARGB((255 * alpha * 0.45).round(), 255, 255, 255),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(rect.left, rect.center.dy + short * 0.065,
+          rect.width, math.max(1, short * 0.028)),
+      Paint()..color = const Color(0x2B2B1F3D).withValues(alpha: alpha),
     );
     return;
   }
-  // film — holes drawn as dark insets (§6: no direct destination-out).
-  canvas.drawRect(
-    rect,
+
+  // film — dark base with two rows of punched perforations and three frames.
+  final short = rect.shortestSide;
+  final frame = short * 1.18;
+  final pitch = frame / 4;
+  final holeW = pitch * 0.48;
+  final holeH = short * 0.11;
+  final base = Path()..addRect(rect);
+  final holes = Path();
+  final holeCount = math.max(1, (rect.height / pitch).floor());
+  for (var k = 0; k < holeCount; k++) {
+    final x = rect.left + k * pitch + (pitch - holeW) / 2;
+    for (final y in <double>[short * 0.07, short * 0.93 - holeH]) {
+      holes.addRRect(RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, y, holeW, holeH),
+        Radius.circular(holeH * 0.3),
+      ));
+    }
+  }
+  canvas.drawPath(
+    Path.combine(PathOperation.difference, base, holes),
     Paint()..color = hanabiCandyInk.withValues(alpha: alpha * 0.92),
   );
-  final pitch = rect.shortestSide * 0.42;
-  final holeH = rect.shortestSide * 0.11;
-  for (var y = rect.top + pitch * 0.5; y < rect.bottom; y += pitch) {
+  final baseIndex = math.max(0, hanabiCandyColors.indexOf(color));
+  final colors = <Color>[
+    color,
+    hanabiCandyColors[(baseIndex + 2) % hanabiCandyColors.length],
+    hanabiCandyColors[(baseIndex + 4) % hanabiCandyColors.length],
+  ];
+  final icons = <String>['heart', 'star', 'sparkle'];
+  final visibleFrames = (rect.height / frame).ceil();
+  for (var k = 0; k < visibleFrames; k++) {
+    final x = rect.left + k * frame + frame * 0.07;
+    final y = short * 0.25;
+    final fw = frame * 0.86;
+    final fh = short * 0.5;
+    if (x >= rect.right) break;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(-rect.width / 2, y - holeH / 2, rect.width, holeH),
-        Radius.circular(holeH * 0.3),
+        Rect.fromLTWH(x, y, fw, fh),
+        Radius.circular(fh * 0.12),
       ),
-      Paint()..color = const Color(0xFF0E0A1C),
+      Paint()..color = colors[k % colors.length].withValues(alpha: alpha * 0.92),
     );
-  }
-  for (var k = 0; k < 3; k++) {
-    final cy = rect.top + pitch * (k + 1);
-    final frameH = math.min(pitch * 0.8, rect.bottom - cy - 2);
-    if (frameH <= 1) break;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(-rect.width / 2, cy - frameH / 2, rect.width, frameH),
-        Radius.circular(frameH * 0.12),
+        Rect.fromLTWH(x + fw * 0.06, y + fh * 0.1, fw * 0.4, fh * 0.16),
+        Radius.circular(fh * 0.08),
       ),
-      Paint()..color = hanabiCandyColors[(k + 2) % hanabiCandyColors.length].withValues(alpha: alpha * 0.92),
+      Paint()..color = Color.fromARGB((255 * alpha * 0.28).round(), 255, 255, 255),
     );
-    _drawTextCentered(
-      canvas,
-      k.isEven ? '♡' : '✦',
-      Offset(0, cy),
-      TextStyle(fontSize: frameH * 0.5, color: Colors.white.withValues(alpha: alpha)),
+    canvas.save();
+    final iconPath = _stickerPath(icons[k % icons.length], fh * 0.24);
+    canvas.translate(x + fw / 2, y + fh / 2);
+    canvas.drawPath(
+      iconPath,
+      Paint()..color = Color.fromARGB((255 * alpha * 0.9).round(), 255, 255, 255),
     );
+    canvas.restore();
   }
+}
+
+void _drawStrip(
+  Canvas canvas,
+  Rect rect,
+  Color color,
+  double alpha,
+  String style, {
+  double reveal = 1,
+  ui.Image? baked,
+}) {
+  if (reveal <= 0.001) return;
+  final horizontal = rect.width > rect.height;
+  canvas.save();
+  if (horizontal) {
+    canvas.translate(rect.center.dx, rect.center.dy);
+    canvas.rotate(math.pi / 2);
+    canvas.translate(-rect.center.dx, -rect.center.dy);
+  }
+  final local = horizontal
+      ? Rect.fromCenter(
+          center: rect.center,
+          width: rect.height,
+          height: rect.width,
+        )
+      : rect;
+  if (baked != null) {
+    final paint = Paint()..color = Color.fromARGB((255 * alpha).round(), 255, 255, 255);
+    final visible = local.height * _clamp01(reveal);
+    canvas.drawImageRect(
+      baked,
+      Rect.fromLTWH(0, 0, baked.width.toDouble(), baked.height.toDouble()),
+      Rect.fromLTWH(local.left, local.top, local.width, visible),
+      paint,
+    );
+  } else {
+    _drawStripVector(canvas, local, color, alpha, style, reveal: reveal);
+  }
+  canvas.restore();
 }
 
 void _drawEcho(Canvas canvas, Rect rect, Color color, double alpha, String text) {
@@ -1352,24 +1895,34 @@ void _drawHeadline(Canvas canvas, Rect rect, Color color, double alpha, String t
   );
 }
 
+/// collagePainters.ts:541-573 — the lucide icon is a stroked Path2D inside a
+/// 24-unit viewBox with `pad=side*0.16`. Three passes: shadow 7.2, white 7.2,
+/// ink 2.8. No icon resources -> five-petal flower fallback.
 void _drawIcon(Canvas canvas, Rect rect, Color color, double alpha, String name) {
-  final r = rect.shortestSide * 0.42;
-  final path = _stickerPath(name == 'Flower' ? 'flower' : 'sparkle', r);
-  for (var i = 0; i < 3; i++) {
-    final width = i == 2 ? 2.8 : 7.2;
-    final strokeColor = i == 0
-        ? const Color(0x4D1E1030)
-        : i == 1
-            ? const Color(0xFFFFFFFF)
-            : color.withValues(alpha: alpha);
+  final side = rect.shortestSide;
+  final pad = side * 0.16;
+  final scale = (side - pad * 2) / 24;
+  final path = _lucideIconPath(name);
+  final shadow = Color.fromARGB(
+    (255 * 0.3 * alpha).round(), 30, 16, 48,
+  );
+  final white = Color.fromARGB((255 * alpha).round(), 255, 255, 255);
+  final ink = color.withValues(alpha: alpha);
+  for (var pass = 0; pass < 3; pass++) {
     canvas.save();
-    if (i == 0) canvas.translate(0.7, 1);
+    canvas.translate(
+      rect.left + pad + (pass == 0 ? 0.7 : 0),
+      rect.top + pad + (pass == 0 ? 1.0 : 0),
+    );
+    canvas.scale(scale, scale);
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = width
-        ..color = strokeColor,
+        ..strokeWidth = pass == 2 ? 2.8 : 7.2
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round
+        ..color = pass == 0 ? shadow : pass == 1 ? white : ink,
     );
     canvas.restore();
   }
@@ -1380,8 +1933,10 @@ void _paintOne(
   HanabiDecorItem item,
   Rect rect,
   double alpha,
-  double tSec,
-) {
+  double tSec, {
+  double reveal = 1,
+  ui.Image? baked,
+}) {
   final r = rect.shortestSide / 2;
   switch (item.kind) {
     case 'patch':
@@ -1403,10 +1958,12 @@ void _paintOne(
       _drawSticker(canvas, item.kind, r, item.color, alpha, '');
       break;
     case 'strip':
-      _drawStrip(canvas, rect, item.color, alpha, item.text);
+      _drawStrip(canvas, rect, item.color, alpha, item.text,
+          reveal: reveal, baked: baked);
       break;
     case 'film':
-      _drawStrip(canvas, rect, item.color, alpha, 'film');
+      _drawStrip(canvas, rect, item.color, alpha, 'film',
+          reveal: reveal, baked: baked);
       break;
     case 'echo':
       _drawEcho(canvas, rect, item.color, alpha, item.text);
@@ -1456,7 +2013,77 @@ void _paintOne(
         Paint()..color = item.color.withValues(alpha: alpha * 0.9),
       );
       break;
+    case 'fireworkBurst':
+      // Declarative marker: the stage's fireworks engine owns the particles.
+      // Visual stand-in for tests / previews that paint decor directly.
+      _drawIcon(canvas, rect, item.color, alpha * 0.8, 'Sparkles');
+      break;
+    case 'fireworkLaunch':
+      canvas.drawCircle(
+        rect.center,
+        math.max(1.0, rect.shortestSide / 2),
+        Paint()..color = item.color.withValues(alpha: alpha * 0.7),
+      );
+      break;
   }
+}
+
+/// unitCollage.ts:22-90 — screen-space base layers that keep the picture
+/// rising even when a shot has no other decor: a full-screen two-dot tile at
+/// alpha `0.05 + 0.03 * amount` scrolling at `rise*0.35`, plus a left-edge
+/// vertical film strip at alpha `0.92` scrolling with `rise + drift*t`.
+/// No mask / blend trick: the wipe is a translated draw of a repeated tile.
+void paintHanabiUnitCollage(
+  Canvas canvas,
+  Size size, {
+  required double tSec,
+  required double amount,
+  required int seed,
+  required Color paper,
+  double rise = 0,
+}) {
+  if (size.isEmpty) return;
+  final unit = math.min(size.width, size.height);
+  final tile = hanabiDotTilePx;
+  final dotAlpha = 0.05 + 0.03 * _clamp01(amount);
+  final offsetY = rise * 0.35;
+  final dots = Path();
+  final phase = ((offsetY % tile) + tile) % tile;
+  for (var x = -tile; x < size.width + tile; x += tile) {
+    for (var y = -tile + phase; y < size.height + tile; y += tile) {
+      dots
+        ..addOval(Rect.fromCircle(center: Offset(x + tile / 4, y + tile / 4), radius: 1.6))
+        ..addOval(Rect.fromCircle(
+          center: Offset(x + tile * 3 / 4, y + tile * 3 / 4),
+          radius: 1.6,
+        ));
+    }
+  }
+  canvas.drawPath(
+    dots,
+    Paint()
+      ..color = paper.withValues(alpha: dotAlpha)
+      ..style = PaintingStyle.fill,
+  );
+
+  final thickness = math.max(20.0, unit * 0.055);
+  final railX = math.max(thickness * 0.9, size.width * 0.022);
+  final rng = _Rng(_fnv1a('$seed:unit-collage'));
+  final railColor = hanabiCandyColors[(rng.next() * hanabiCandyColors.length).floor() %
+      hanabiCandyColors.length];
+  final drift = unit * 0.03;
+  final railTile = math.max(1.0, thickness * 1.18);
+  // Local +y is the strip's advance direction; the drawn rail spans beyond
+  // the screen so no blank gap appears at the seam.
+  final railY = -size.height * 0.15 +
+      (((-(rise + drift * tSec)) % railTile + railTile) % railTile);
+  _drawStrip(
+    canvas,
+    Rect.fromLTWH(railX - thickness / 2, railY, thickness, size.height * 1.3),
+    railColor,
+    hanabiRailAlpha,
+    'film',
+  );
 }
 
 /// Stateless painter: frame `tSec` fully determines every item's pose.
@@ -1471,26 +2098,55 @@ void paintHanabiDecor(
   for (final item in items) {
     final age = tSec - item.at;
     if (age < 0 || item.duration <= 0) continue;
-    final enter = _easeOutCubic(age / 0.32);
+    // collageViews.ts:26 — popIn = easeOutBack(age/0.32, 2.4): the sprite
+    // overshoots its final size before settling; exit stays smooth.
+    final enter = _easeOutBack(age / 0.32);
     final exitStart = math.max(0, item.duration - 0.4);
     final exit = item.duration > 1e5 ? 0.0 : _smooth((age - exitStart) / 0.4);
     final alpha = item.alpha * enter * (1 - exit);
     if (alpha <= 0.002) continue;
 
     final c = item.rect.center;
-    final scale = item.kind == 'sticker'
-        ? (0.7 + 0.3 * enter) * (1 - 0.1 * exit)
-        : (0.86 + 0.14 * enter) * (1 - 0.08 * exit);
+    final scale = (0.7 + 0.3 * enter) * (1 - 0.1 * exit);
+    // collageViews.ts:112-120 — stickers wobble forever after pop-in.
+    final wobble = (item.kind == 'sticker' ||
+            item.kind == 'bubble' ||
+            item.kind == 'sparkle' ||
+            item.kind == 'star' ||
+            item.kind == 'icon' ||
+            item.kind == 'balloon')
+        ? age
+        : 0.0;
+    final itemSeed = _fnv1a('${item.kind}:${item.text}:${item.rect.left}');
+    final phase = (itemSeed % 628) / 100.0;
+    final spin = math.sin(age * 2.6 + phase) * 0.07;
+    final bob = math.sin(age * 1.9 + phase) * item.rect.shortestSide * 0.05;
     canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.rotate(item.angle + (1 - enter) * 0.12);
+    canvas.translate(c.dx, c.dy + bob);
+    canvas.rotate(item.angle + (1 - enter) * 0.12 + (wobble > 0 ? spin : 0));
     canvas.scale(scale, scale);
     final localRect = Rect.fromCenter(
       center: Offset.zero,
       width: item.rect.width,
       height: item.rect.height,
     );
-    _paintOne(canvas, item, localRect, alpha, tSec);
+    // B5: when the caller supplies the atlas, use it as the baked strip /
+    // sticker texture instead of regenerating the vector each frame.
+    final baked = atlas != null && (item.kind == 'strip' || item.kind == 'film')
+        ? atlas
+        : null;
+    final reveal = (item.kind == 'strip' || item.kind == 'film')
+        ? _clamp01(age / 0.5)
+        : 1.0;
+    _paintOne(
+      canvas,
+      item,
+      localRect,
+      alpha,
+      tSec,
+      reveal: reveal,
+      baked: baked,
+    );
     canvas.restore();
   }
 }
@@ -1506,18 +2162,106 @@ double hanabiCreditsTitleDone(String title) =>
       hanabiCreditsTitleStep * title.runes.length,
     );
 
-List<HanabiDecorItem> buildHanabiCredits(HanabiCreditsSpec spec) {
-  if (!spec.enabled || spec.size.isEmpty) return const <HanabiDecorItem>[];
-  final w = spec.size.width;
-  final h = spec.size.height;
+/// credits.ts:39-51 — `elapsedSec = time - finalEndTime`. Before the end the
+/// card is inactive, lyrics remain at alpha 1 and blur 0; after it the lyric
+/// fades over 1.2s with `blur=exit*6` while the poster fades in from 0.3s.
+HanabiCreditsFrame resolveHanabiCreditsFrame(
+  double elapsedSec, {
+  double lyricEndTime = 0,
+  double timeSec = 0,
+}) {
+  final elapsed = elapsedSec != 0 || lyricEndTime == 0
+      ? elapsedSec
+      : timeSec - lyricEndTime;
+  if (elapsed <= 0) {
+    return const HanabiCreditsFrame(
+      active: false,
+      posterAlpha: 0,
+      lyricAlpha: 1,
+      lyricBlur: 0,
+    );
+  }
+  final exit = _smooth(elapsed / hanabiCreditsLyricFadeSec);
+  return HanabiCreditsFrame(
+    active: true,
+    posterAlpha: _smooth(
+      (elapsed - hanabiCreditsPosterDelay) / hanabiCreditsPosterFadeSec,
+    ),
+    lyricAlpha: 1 - exit,
+    lyricBlur: exit * hanabiCreditsLyricBlurMax,
+  );
+}
+
+/// Per-glyph sing-out timeline for title (credits.ts:53-63). Integration can
+/// pass these starts straight into the lyric glyph renderer; when the text
+/// spec already drives the title, no extra wiring is required.
+class HanabiCreditsGlyphTiming {
+  const HanabiCreditsGlyphTiming({
+    required this.char,
+    required this.startSec,
+    required this.endSec,
+  });
+
+  final String char;
+  final double startSec;
+  final double endSec;
+}
+
+List<HanabiCreditsGlyphTiming> hanabiCreditsGlyphTimings(String title) {
+  final chars = title.runes
+      .map((rune) => String.fromCharCode(rune))
+      .toList(growable: false);
+  final step = math.min(
+    hanabiCreditsTitleStep,
+    hanabiCreditsTitleSpan / math.max(1, chars.length),
+  );
+  return <HanabiCreditsGlyphTiming>[
+    for (var i = 0; i < chars.length; i++)
+      HanabiCreditsGlyphTiming(
+        char: chars[i],
+        startSec: hanabiCreditsTitleStart + i * step,
+        endSec: hanabiCreditsTitleStart + (i + 1) * step,
+      ),
+  ];
+}
+
+/// Builds the credits-card decor. The optional metadata overrides let the
+/// stage pass the real title / artist / album without changing the old
+/// `buildHanabiCredits(spec)` call site (A3).
+List<HanabiDecorItem> buildHanabiCredits(
+  HanabiCreditsSpec spec, {
+  String? title,
+  String? artist,
+  String? album,
+}) {
+  final effectiveTitle = title ?? spec.title;
+  final effectiveArtist = artist ?? spec.artist;
+  final effectiveAlbum = album ?? spec.album;
+  final effectiveSpec = HanabiCreditsSpec(
+    title: effectiveTitle,
+    artist: effectiveArtist,
+    album: effectiveAlbum,
+    elapsedSec: spec.elapsedSec,
+    seed: spec.seed,
+    size: spec.size,
+    primary: spec.primary,
+    accent: spec.accent,
+    ink: spec.ink,
+    paper: spec.paper,
+  );
+  if (!effectiveSpec.enabled || effectiveSpec.size.isEmpty) {
+    return const <HanabiDecorItem>[];
+  }
+  final w = effectiveSpec.size.width;
+  final h = effectiveSpec.size.height;
   final unit = math.max(1.0, math.min(w, h));
-  final rng = _Rng(_fnv1a('${spec.seed}:credits'));
-  final candy = _candyPool(spec.accent, spec.primary);
-  final layout = _Layout(spec.size, rng, candy);
+  final rng = _Rng(_fnv1a('${effectiveSpec.seed}:credits'));
+  final candy = _candyPool(effectiveSpec.accent, effectiveSpec.primary);
+  final layout = _Layout(effectiveSpec.size, rng, candy);
   final items = <HanabiDecorItem>[];
 
   // Title revealed glyph by glyph, no exit (credits.ts:53-77).
-  final runes = spec.title.runes.toList();
+  final runes = effectiveTitle.runes.toList();
   final step = math.min(
     hanabiCreditsTitleStep,
     hanabiCreditsTitleSpan / math.max(1, runes.length),
@@ -1549,34 +2293,73 @@ List<HanabiDecorItem> buildHanabiCredits(HanabiCreditsSpec spec) {
   }
 
   final detailSize = math.max(13.0, h * 0.03);
-  final titleDone = hanabiCreditsTitleDone(spec.title);
-  if (spec.artist.trim().isNotEmpty) {
+  final titleDone = hanabiCreditsTitleDone(effectiveTitle);
+  final artistText = effectiveArtist.trim();
+  if (artistText.isNotEmpty) {
     items.add(_item(
       kind: 'creditDetail',
       rect: Rect.fromCenter(
-        center: Offset(w / 2, h * 0.66),
+        center: Offset(w / 2, h * hanabiCreditsArtistY),
         width: w * 0.7,
         height: detailSize * 1.4,
       ),
-      color: spec.paper,
-      text: spec.artist.trim().toUpperCase(),
+      color: effectiveSpec.paper,
+      text: artistText.toUpperCase(),
       at: titleDone,
       duration: 1e6 - titleDone,
     ));
   }
-  if (spec.album.trim().isNotEmpty) {
+  final albumText = effectiveAlbum.trim();
+  if (albumText.isNotEmpty) {
     final at = titleDone + hanabiCreditsPosterDelay;
     items.add(_item(
       kind: 'creditDetail',
       rect: Rect.fromCenter(
-        center: Offset(w / 2, h * 0.35),
+        center: Offset(w / 2, h * hanabiCreditsAlbumY),
         width: w * 0.7,
         height: detailSize * 1.1,
       ),
-      color: spec.paper,
-      text: spec.album.trim(),
+      color: effectiveSpec.paper,
+      text: albumText,
       at: at,
       duration: 1e6 - at,
+    ));
+  }
+
+  // credits.ts:107-131 — four self-contained fireworks (kamuro @1.1, two
+  // senrin @1.65/1.9, willow-ring @3.3). Represented as burst items so the
+  // stage renderer can feed them to its existing fireworks engine.
+  final bursts = <List<dynamic>>[
+    <dynamic>[0.5, 0.34, hanabiCreditsBurstTimes[0], 1.0],
+    <dynamic>[0.2, 0.3, hanabiCreditsBurstTimes[1], 0.8],
+    <dynamic>[0.8, 0.27, hanabiCreditsBurstTimes[2], 0.8],
+    <dynamic>[0.5, 0.22, hanabiCreditsBurstTimes[3], 0.9],
+  ];
+  for (var i = 0; i < bursts.length; i++) {
+    final b = bursts[i];
+    items.add(_item(
+      kind: 'fireworkBurst',
+      rect: Rect.fromCenter(
+        center: Offset(w * (b[0] as double), h * (b[1] as double)),
+        width: unit * 0.46 * (b[3] as double),
+        height: unit * 0.46 * (b[3] as double),
+      ),
+      color: candy[i % candy.length],
+      text: <String>['kamuro', 'senrin', 'senrin', 'willow-ring'][i],
+      at: b[2] as double,
+      duration: i == 0 ? 4.2 : 2.8,
+    ));
+    items.add(_item(
+      kind: 'fireworkLaunch',
+      rect: Rect.fromCenter(
+        center: Offset(w * (b[0] as double), h * 1.03),
+        width: unit * 0.02,
+        height: unit * 0.02,
+      ),
+      color: effectiveSpec.accent,
+      text: <String>['kamuro', 'senrin', 'senrin', 'willow-ring'][i],
+      at: (b[2] as double) - 0.45,
+      duration: 0.45,
     ));
   }
 
@@ -1622,7 +2405,7 @@ List<HanabiDecorItem> buildHanabiCredits(HanabiCreditsSpec spec) {
       angle: (i.isEven ? -1 : 1) * 0.25,
       color: candy[i % candy.length],
       text: cornerShapes[i],
-      at: hanabiCreditsTitleStart + 0.2 + i * 0.05,
+      at: hanabiCreditsTitleStart + 0.5 + i * 0.12,
       duration: 1e6,
     ));
   }

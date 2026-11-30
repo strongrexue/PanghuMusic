@@ -190,6 +190,7 @@ class HanabiSpark {
     required this.depth,
     required this.texture,
     this.split,
+    this.fadeTail = 0.3,
   });
 
   final int seed;
@@ -219,6 +220,9 @@ class HanabiSpark {
   final double depth;
   final HanabiTexture texture;
   final double? split;
+
+  /// 末段熄灭区间的长度（秒）；botan 用 0.12。
+  final double fadeTail;
 }
 
 /// 一次开花的解析方案。
@@ -257,7 +261,58 @@ class HanabiDrawOp {
   final double alpha;
   final Color tint;
   final bool additive;
+
+  HanabiDrawOp copyWith({
+    HanabiTexture? texture,
+    Rect? rect,
+    double? rotation,
+    double? alpha,
+    Color? tint,
+    bool? additive,
+  }) {
+    return HanabiDrawOp(
+      texture: texture ?? this.texture,
+      rect: rect ?? this.rect,
+      rotation: rotation ?? this.rotation,
+      alpha: alpha ?? this.alpha,
+      tint: tint ?? this.tint,
+      additive: additive ?? this.additive,
+    );
+  }
 }
+
+/// [paintHanabiOpsWithObserver] 汇报的一帧实际绘制参数。
+///
+/// [destRect] 是以 [center] 为原点、已按 [rotation] 旋转后的局部矩形；
+/// [paintColor] 只携带 alpha（RGB 恒为白），[tint] 作为 [colorFilter] 的
+/// 最终源色（srcIn），不会被逐通道乘暗。
+@immutable
+class HanabiPaintEvent {
+  const HanabiPaintEvent({
+    required this.texture,
+    required this.center,
+    required this.rotation,
+    required this.destRect,
+    required this.paintColor,
+    required this.tint,
+    required this.colorFilter,
+    required this.blendMode,
+    required this.additive,
+  });
+
+  final HanabiTexture texture;
+  final Offset center;
+  final double rotation;
+  final Rect destRect;
+  final Color paintColor;
+  final Color tint;
+  final ColorFilter colorFilter;
+  final BlendMode blendMode;
+  final bool additive;
+}
+
+/// 绘制观察回调；用于验证 rotation/tint/blend 没有在最后一步丢失。
+typedef HanabiPaintObserver = void Function(HanabiPaintEvent event);
 
 double _clamp01(double v) => v < 0 ? 0 : v > 1 ? 1 : v;
 
@@ -439,6 +494,7 @@ class _PlanBuilder {
     double? split,
     bool head = false,
     HanabiTexture? texture,
+    double fadeTail = 0.3,
   }) {
     final start = birth + delay + starDelay;
     final allowed = duration - delay - starDelay - 0.02;
@@ -466,7 +522,7 @@ class _PlanBuilder {
       trailSegments: trail <= 0 ? 0 : math.max(1, segments),
       strobe: strobe,
       strobeFrom: strobeFrom,
-      twinkle: _clamp01(twinkle),
+      twinkle: _clamp01(twinkle > 0 ? twinkle : twinkleK),
       glitter: _clamp01(glitter),
       spiral: spiral,
       spin: spin,
@@ -474,6 +530,7 @@ class _PlanBuilder {
       depth: depth,
       texture: texture ?? pickTexture(),
       split: split,
+      fadeTail: math.max(0, fadeTail),
     );
     if (head) {
       heads.add(spark);
@@ -509,6 +566,7 @@ class _PlanBuilder {
     double starDelay = 0,
     bool head = false,
     HanabiTexture? texture,
+    double fadeTail = 0.3,
   }) {
     final jitter = rng.range(speedJitterLow, speedJitterHigh);
     final speed = radius * speedR * jitter;
@@ -536,6 +594,7 @@ class _PlanBuilder {
       starDelay: starDelay,
       head: head,
       texture: texture,
+      fadeTail: fadeTail,
     );
   }
 
@@ -643,6 +702,7 @@ class _PlanBuilder {
         twinkle: twinkleK,
         depth: p.depth,
         texture: HanabiTexture.dot,
+        fadeTail: 0.12,
       );
     }
     for (var i = 0; i < core; i++) {
@@ -1161,14 +1221,22 @@ bool _isGlitter(HanabiSpark s, double tau) {
   return _hash01((tau * 30).floor(), s.phase * 53) < s.glitter * 0.35;
 }
 
-double _starBrightness(HanabiSpark s, double tau) {
+/// 只含淡入 + smoothstep 熄灭的基础亮度；尾迹沿用它，不叠加 strobe/twinkle。
+double _starBaseBrightness(HanabiSpark s, double tau) {
   if (tau < 0 || tau > s.life) return 0;
   final u = tau / s.life;
   var b = s.depth * _clamp01(tau / 0.035);
-  if (u > 0.7) {
-    final k = (1 - u) / 0.3;
+  if (u > 1 - s.fadeTail && s.fadeTail > 0) {
+    final k = _clamp01((1 - u) / s.fadeTail);
     b *= k * k * (3 - 2 * k);
   }
+  return _clamp01(b);
+}
+
+double _starBrightness(HanabiSpark s, double tau) {
+  var b = _starBaseBrightness(s, tau);
+  if (b <= 0) return 0;
+  final u = tau / s.life;
   if (s.strobe > 0 && tau > s.strobeFrom) {
     b *= ((tau * s.strobe + s.phase) % 1) < 0.42 ? 1 : 0.05;
   }
@@ -1281,17 +1349,16 @@ List<HanabiDrawOp> drawHanabiBursts(
     final tau = item.tau;
     final pos = item.position;
     final alpha = _starBrightness(star, tau);
-    if (alpha < 0.01) continue;
+    final trailBase = _starBaseBrightness(star, tau);
+    if (alpha < 0.01 && trailBase < 0.01) continue;
     final side = math.max(1.2, _starSize(star, tau) * 3.4 * drawScale);
-    final additive = star.texture == HanabiTexture.glow ||
-        star.texture == HanabiTexture.star4;
     if (!emit(HanabiDrawOp(
       texture: star.texture,
       rect: Rect.fromLTWH(pos.dx - side / 2, pos.dy - side / 2, side, side),
       rotation: star.phase,
       alpha: alpha,
       tint: _starColor(star, tau),
-      additive: additive,
+      additive: false,
     ))) {
       return ops;
     }
@@ -1307,7 +1374,7 @@ List<HanabiDrawOp> drawHanabiBursts(
       final dy = prev.dy - old.dy;
       final length = math.sqrt(dx * dx + dy * dy);
       final fade = math.pow(1 - (j - 1) / item.segments, 1.3).toDouble();
-      final trailAlpha = alpha * fade * 0.95;
+      final trailAlpha = trailBase * fade * 0.95;
       final thickness = math.max(
         1.2,
         star.size * 0.75 * (1 - 0.45 * j / item.segments),
@@ -1473,7 +1540,7 @@ List<HanabiDrawOp> hanabiAmbientOps({
       rotation: phase,
       alpha: alpha,
       tint: _mixColor(_hanabiWhite, sparkAt(i), bright ? 0.4 : 0.25),
-      additive: bright,
+      additive: false,
     );
   }
 
@@ -1540,7 +1607,7 @@ List<HanabiDrawOp> hanabiAmbientOps({
       rotation: phase,
       alpha: _lerp(0.55, 1, _hash01(i * 7 + 29, salt)) * flicker * fade,
       tint: _mixColor(_hanabiGold, sparkAt(i), 0.3),
-      additive: true,
+      additive: false,
     );
   }
 
@@ -1807,7 +1874,21 @@ ui.Image buildHanabiTexture(HanabiTexture kind, double scale) {
 }
 
 /// 双池绘制：normal(srcOver) 先画，add(plus) 后画；不使用逐粒子 saveLayer。
+///
+/// 白色+alpha 贴图只提供形状；tint 通过 srcIn ColorFilter 作为最终颜色，
+/// 避免 `Paint.color` 乘色把 tint 压暗；alpha 只走 Paint.color，不参与
+/// ColorFilter 的颜色计算。rotation 在 translate/rotate 后的局部坐标系里生效。
 void paintHanabiOps(Canvas canvas, List<HanabiDrawOp> ops, List<ui.Image> atlas) {
+  paintHanabiOpsWithObserver(canvas, ops, atlas, null);
+}
+
+/// 与 [paintHanabiOps] 等价，但每绘制一项向 [observer] 汇报实际参数。
+void paintHanabiOpsWithObserver(
+  Canvas canvas,
+  List<HanabiDrawOp> ops,
+  List<ui.Image> atlas,
+  HanabiPaintObserver? observer,
+) {
   if (ops.isEmpty || atlas.isEmpty) return;
   for (final additive in <bool>[false, true]) {
     for (final op in ops) {
@@ -1815,22 +1896,42 @@ void paintHanabiOps(Canvas canvas, List<HanabiDrawOp> ops, List<ui.Image> atlas)
       final index = op.texture.index;
       if (index < 0 || index >= atlas.length) continue;
       final image = atlas[index];
-      final src = ui.Rect.fromLTWH(
-        0,
-        0,
-        image.width.toDouble(),
-        image.height.toDouble(),
+      final alpha = _clamp01(op.alpha);
+      final mode = additive ? BlendMode.plus : BlendMode.srcOver;
+      // srcIn uses only the filter color; alpha stays in Paint.color.
+      final filter = ui.ColorFilter.mode(
+        op.tint.withValues(alpha: 1),
+        ui.BlendMode.srcIn,
       );
+      final paintColor = const Color(0x00ffffff).withValues(alpha: alpha);
+      final center = Offset(op.rect.center.dx, op.rect.center.dy);
+      final w = op.rect.width;
+      final h = op.rect.height;
+      final dest = ui.Rect.fromLTWH(-w / 2, -h / 2, w, h);
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(op.rotation);
       canvas.drawImageRect(
         image,
-        src,
-        op.rect,
+        ui.Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        dest,
         Paint()
-          ..blendMode = additive ? BlendMode.plus : BlendMode.srcOver
-          ..color = op.tint.withValues(
-            alpha: _clamp01(op.alpha) * _clamp01(op.tint.a),
-          ),
+          ..blendMode = mode
+          ..color = paintColor
+          ..colorFilter = filter,
       );
+      canvas.restore();
+      observer?.call(HanabiPaintEvent(
+        texture: op.texture,
+        center: center,
+        rotation: op.rotation,
+        destRect: dest,
+        paintColor: paintColor,
+        tint: op.tint,
+        colorFilter: filter,
+        blendMode: mode,
+        additive: additive,
+      ));
     }
   }
 }
