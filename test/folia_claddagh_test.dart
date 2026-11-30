@@ -225,7 +225,160 @@ void main() {
     expect(plain.first, kPlayerFontFallback.first);
   });
 
-  // 9. Visual smoke test: the widget builds without throwing and the builder
+  // 9. renderEnd lead: a line drifts until the next line's 340ms entry lead,
+  //    and 10s past its own end when it is the last line (RingLine.tsx:288-301).
+  test('renderEnd lead：下一行前 340ms，末行 +10s', () {
+    expect(
+      claddaghLineRenderEndMs(lineEndMs: 5000, nextLineStartMs: 6000),
+      5660,
+    );
+    expect(claddaghLineRenderEndMs(lineEndMs: 5000), 15000);
+    // Next line starts before the lead would extend it: keep the line's end.
+    expect(
+      claddaghLineRenderEndMs(lineEndMs: 5000, nextLineStartMs: 5200),
+      5000,
+    );
+  });
+
+  // 10. Upcoming entry: the next line fades in across the 340ms lead
+  //     (RingLine.tsx:259-261).
+  test('upcoming entry：340ms lead 内线性 0→1', () {
+    expect(claddaghUpcomingEntryProgress(nowMs: 5000, lineStartMs: 6000), 0);
+    expect(claddaghUpcomingEntryProgress(nowMs: 5660, lineStartMs: 6000), 0);
+    expect(
+      claddaghUpcomingEntryProgress(nowMs: 5830, lineStartMs: 6000),
+      closeTo(0.5, 1e-9),
+    );
+    expect(claddaghUpcomingEntryProgress(nowMs: 6000, lineStartMs: 6000), 1);
+    expect(claddaghUpcomingEntryProgress(nowMs: 9000, lineStartMs: 6000), 1);
+  });
+
+  // 11. Overlap mitigation only applies to the upcoming line while the active
+  //     line is long, and ramps in on the continuous lineDiff
+  //     (RingLine.tsx:264-285).
+  test('重叠缓解：长行才淡出，lineDiff 0.4→0.9 连续过渡', () {
+    final shortCenter = claddaghOverlapFactors(
+      isUpcomingLine: true,
+      centerVisualLength: 10,
+      targetVisualLength: 10,
+      lineDiffFromCenter: 0.9,
+    );
+    expect(shortCenter.fade, 1.0);
+    expect(shortCenter.scale, 1.0);
+
+    final pastLine = claddaghOverlapFactors(
+      isUpcomingLine: false,
+      centerVisualLength: 18,
+      targetVisualLength: 10,
+      lineDiffFromCenter: 0.9,
+    );
+    expect(pastLine.fade, 1.0);
+    expect(pastLine.scale, 1.0);
+
+    // At lineDiff 0.4 the transition has not started: fully opaque, full size.
+    final atStart = claddaghOverlapFactors(
+      isUpcomingLine: true,
+      centerVisualLength: 18,
+      targetVisualLength: 10,
+      lineDiffFromCenter: 0.4,
+    );
+    expect(atStart.fade, closeTo(1.0, 1e-9));
+    expect(atStart.scale, closeTo(1.0, 1e-9));
+
+    // Halfway through the 0.4→0.9 ramp: combined=1 → opacity .5, scale .875.
+    final mid = claddaghOverlapFactors(
+      isUpcomingLine: true,
+      centerVisualLength: 18,
+      targetVisualLength: 10,
+      lineDiffFromCenter: 0.65,
+    );
+    expect(mid.fade, closeTo(0.5, 1e-9));
+    expect(mid.scale, closeTo(0.875, 1e-9));
+
+    // Fully arrived: opacity floor 0, scale floor 0.75.
+    final atEnd = claddaghOverlapFactors(
+      isUpcomingLine: true,
+      centerVisualLength: 18,
+      targetVisualLength: 10,
+      lineDiffFromCenter: 0.9,
+    );
+    expect(atEnd.fade, closeTo(0.0, 1e-9));
+    expect(atEnd.scale, closeTo(0.75, 1e-9));
+
+    // Target length floors at 0.4, so a 1-char line still fades partly.
+    final tinyTarget = claddaghOverlapFactors(
+      isUpcomingLine: true,
+      centerVisualLength: 18,
+      targetVisualLength: 0,
+      lineDiffFromCenter: 0.9,
+    );
+    expect(tinyTarget.fade, closeTo(1.0 - 0.4, 1e-9));
+    expect(tinyTarget.scale, closeTo(1.0 - 0.4 * 0.25, 1e-9));
+  });
+
+  // 12. Word offset follow: past lines keep their own offset (no snap back),
+  //     the active line blends with the continuous lineDiff, lines ahead of it
+  //     follow fully (RingLine.tsx:309-324).
+  test('词偏移跟随：过去行不跟活动行，活动行按 lineDiff 连续混合', () {
+    const own = 1.0;
+    const active = 2.0;
+    const orbit = 0.3;
+
+    // Past line: untouched.
+    expect(
+      claddaghLineWordOffset(
+        lineIndex: 1,
+        centerIndex: 2,
+        lineDiffFromCenter: 0.0,
+        ownWordOffset: own,
+        activeWordOffset: active,
+        activeBackOrbitFollow: orbit,
+      ),
+      own,
+    );
+
+    // Active line, fully arrived (lineDiff 0): the blend factor is 0 because
+    // ownWordOffset already equals the active line's offset.
+    expect(
+      claddaghLineWordOffset(
+        lineIndex: 2,
+        centerIndex: 2,
+        lineDiffFromCenter: 0.0,
+        ownWordOffset: own,
+        activeWordOffset: active,
+        activeBackOrbitFollow: orbit,
+      ),
+      own,
+    );
+
+    // Active line mid-rotation (lineDiff .5): half the contribution, continuous.
+    expect(
+      claddaghLineWordOffset(
+        lineIndex: 2,
+        centerIndex: 2,
+        lineDiffFromCenter: 0.5,
+        ownWordOffset: own,
+        activeWordOffset: active,
+        activeBackOrbitFollow: orbit,
+      ),
+      closeTo(own + (active * 0.28 + orbit) * 0.5, 1e-9),
+    );
+
+    // Upcoming line: follows fully.
+    expect(
+      claddaghLineWordOffset(
+        lineIndex: 3,
+        centerIndex: 2,
+        lineDiffFromCenter: 1.0,
+        ownWordOffset: own,
+        activeWordOffset: active,
+        activeBackOrbitFollow: orbit,
+      ),
+      closeTo(own + active * 0.28 + orbit, 1e-9),
+    );
+  });
+
+  // 13. Visual smoke test: the widget builds without throwing and the builder
   //    closure actually returns a CladdaghStageWidget given a real context.
   testWidgets('CladdaghStageWidget 可正常构建', (tester) async {
     await tester.pumpWidget(_wrap(CladdaghStageWidget(stage: _stage())));

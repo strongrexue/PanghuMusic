@@ -6,10 +6,13 @@ import 'claddagh_stage.dart';
 import 'folia_common_background.dart';
 import 'folia_stage_registry.dart';
 import 'fume_stage.dart';
+import 'hanabi_stage.dart';
+import 'monet_stage.dart';
 import 'partita_stage.dart';
 import 'prompt_stage.dart';
 import 'sonnet_stage.dart';
 import 'still_stage.dart';
+import 'tempera_stage.dart';
 import 'tilt_stage.dart';
 
 /// Registers the sonnet (商籁) stage style: id 'sonnet', display
@@ -40,6 +43,9 @@ void registerFoliaStyles([FoliaStageRegistry? registry]) {
   target.register(cadenzaStageStyle());
   target.register(claddaghStageStyle());
   target.register(cappellaStageStyle());
+  target.register(monetStageStyle());
+  target.register(hanabiStageStyle());
+  target.register(temperaStageStyle());
   // 'blank' has blueprint order=900 — always last in the picker.
   target.register(blankStageStyle());
   target.registerBackground(commonStageBackground());

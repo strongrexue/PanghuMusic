@@ -20,7 +20,10 @@ import 'folia_smart_settings.dart';
 import 'sonnet_tuning.dart';
 
 /// 只有这些样式挂全局底部字幕层。blank 无歌词、still 自己内联了翻译行，
-/// 两者都不能再叠一层字幕（否则双重显示）。其余内置样式目前未移植。
+/// 两者都不能再叠一层字幕（否则双重显示）。
+// Styles whose blueprint mounts the shared VisualizerSubtitleOverlay.
+// monet renders its own translation inside the poster (no shared overlay),
+// pendolo lays subtitles inside its clockwork, blank/still have none.
 const Set<String> _kSubtitleStyleIds = <String>{
   'classic',
   'tilt',
@@ -28,6 +31,11 @@ const Set<String> _kSubtitleStyleIds = <String>{
   'fume',
   'prompt',
   'sonnet',
+  'cadenza',
+  'claddagh',
+  'cappella',
+  'hanabi',
+  'tempera',
 };
 
 /// The folia mode's full-screen landscape stage shell. It draws its
@@ -162,9 +170,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     final background = foliaStageRegistry.backgroundById('common');
     final backgroundLayer = background == null
         ? const SizedBox.shrink()
-        : Positioned.fill(
-            child: background.builder(context, stageContext),
-          );
+        : Positioned.fill(child: background.builder(context, stageContext));
     if (vm.lyricLoading) {
       return Stack(
         fit: StackFit.expand,
@@ -180,9 +186,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
         fit: StackFit.expand,
         children: [
           backgroundLayer,
-          _FoliaStatus(
-            text: vm.localWithoutLyrics ? '本地播放 · 未找到歌词' : '暂无歌词',
-          ),
+          _FoliaStatus(text: vm.localWithoutLyrics ? '本地播放 · 未找到歌词' : '暂无歌词'),
           ..._drawerOverlay(drawerVisible),
         ],
       );
@@ -209,8 +213,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
                 : const _FoliaStatus(text: 'Folia 模式 · 舞台效果即将到来'),
           ),
         ),
-        // 底部字幕层挂在 stage 之上、chrome 之下；对 5 个已移植样式 +
-        // sonnet 生效，blank/still 不挂（见 _kSubtitleStyleIds）。
+        // 底部字幕层挂在 stage 之上、chrome 之下；挂载集合按蓝本各
+        // 样式的 VisualizerSubtitleOverlay 使用情况维护（见 _kSubtitleStyleIds）。
         // IgnorePointer 让点击穿透到底下的 stage（切换 chrome）。
         // 字幕层直接读 playerController.position：pause 冻结、seek 跟随。
         if (style != null && _kSubtitleStyleIds.contains(style.id))
@@ -220,8 +224,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
               theme: theme,
               settings: ref.watch(foliaSubtitleSettingsProvider),
               lyricsFont: ref.watch(foliaLyricsFontSettingsProvider),
-              positionNow: () =>
-                  ref.read(playerControllerProvider).position,
+              positionNow: () => ref.read(playerControllerProvider).position,
             ),
           ),
         Positioned(
@@ -260,9 +263,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       Positioned.fill(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => ref
-              .read(foliaParamsDrawerVisibleProvider.notifier)
-              .state = false,
+          onTap: () =>
+              ref.read(foliaParamsDrawerVisibleProvider.notifier).state = false,
           child: Container(color: Colors.black.withValues(alpha: 0.35)),
         ),
       ),

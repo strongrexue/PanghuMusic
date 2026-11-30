@@ -344,6 +344,119 @@ double claddaghFractionalIndex(
   return (timeline.length - 1).toDouble();
 }
 
+// claddaghLayout.ts:13 / RingLine.tsx:259-304 — the next line enters 340ms
+// early, and a line keeps drifting through the instrumental gap until then.
+const int _nextLineEntryLeadMs = 340;
+// claddaghLayout.ts:11-12 — how far a trailing line trails the active one.
+const double _backFollowRatio = 0.28;
+const double _backOrbitFollowRatio = 0.52;
+
+/// RingLine.tsx:288-301 — a line drifts on until the next line's entry lead,
+/// or 10s past its own end when it is the last line.
+@visibleForTesting
+int claddaghLineRenderEndMs({required int lineEndMs, int? nextLineStartMs}) =>
+    math.max(
+      lineEndMs,
+      nextLineStartMs != null
+          ? nextLineStartMs - _nextLineEntryLeadMs
+          : lineEndMs + 10000,
+    );
+
+/// RingLine.tsx:259-261 — the upcoming line fades in over the entry lead.
+@visibleForTesting
+double claddaghUpcomingEntryProgress({
+  required int nowMs,
+  required int lineStartMs,
+}) =>
+    _clamp(
+      (nowMs - (lineStartMs - _nextLineEntryLeadMs)) / _nextLineEntryLeadMs,
+      0,
+      1,
+    );
+
+/// RingLine.tsx:264-285 — long lines overlap the incoming one, so the incoming
+/// line is faded and shrunk as the ring turns onto it.
+@visibleForTesting
+({double fade, double scale}) claddaghOverlapFactors({
+  required bool isUpcomingLine,
+  required double centerVisualLength,
+  required double targetVisualLength,
+  required double lineDiffFromCenter,
+}) {
+  if (!isUpcomingLine || centerVisualLength <= 10) {
+    return (fade: 1.0, scale: 1.0);
+  }
+  final fadeStrength = _clamp((centerVisualLength - 10) / 8, 0, 1);
+  final targetStrength = _clamp((targetVisualLength - 5) / 5, 0.4, 1);
+  final combinedStrength = fadeStrength * targetStrength;
+  final targetMinOpacity = 1.0 - combinedStrength;
+  final targetMinScale = 1.0 - combinedStrength * 0.25;
+  final transitionProgress = _clamp((lineDiffFromCenter - 0.4) / 0.5, 0, 1);
+  return (
+    fade: 1.0 - (1.0 - targetMinOpacity) * transitionProgress,
+    scale: 1.0 - (1.0 - targetMinScale) * transitionProgress,
+  );
+}
+
+/// RingLine.tsx:306-324 — past lines keep their own offset; the active line and
+/// everything ahead of it also follow the active line's offset.
+@visibleForTesting
+double claddaghLineWordOffset({
+  required int lineIndex,
+  required int centerIndex,
+  required double lineDiffFromCenter,
+  required double ownWordOffset,
+  required double activeWordOffset,
+  required double activeBackOrbitFollow,
+}) {
+  if (lineIndex < centerIndex) return ownWordOffset;
+  final backFollowFactor =
+      lineIndex > centerIndex ? 1.0 : _clamp(lineDiffFromCenter, 0, 1);
+  return ownWordOffset +
+      (activeWordOffset * _backFollowRatio + activeBackOrbitFollow) *
+          backFollowFactor;
+}
+
+// claddaghTimeline.ts:154-191. Geometry stays cached; these helpers only
+// interpolate its timestamps and angles at the current playback time.
+double _claddaghWordOffset(
+  _RingLineGeometry geo,
+  int nowMs,
+  int renderEndMs,
+) {
+  if (geo.spacingInfo.isEmpty) return 0;
+  final fractional = claddaghFractionalIndex(
+    geo.glyphs,
+    nowMs,
+    renderEndMs: renderEndMs,
+  );
+  final lastIdx = geo.spacingInfo.length - 1;
+  if (fractional <= lastIdx) {
+    final intPart = math.min(fractional.floor(), lastIdx);
+    final fracPart = fractional - intPart;
+    final angleA = geo.spacingInfo[intPart].nominalAngle;
+    final angleB = geo.spacingInfo[math.min(intPart + 1, lastIdx)].nominalAngle;
+    return angleA + (angleB - angleA) * fracPart;
+  }
+  final lastAngle = geo.spacingInfo[lastIdx].nominalAngle;
+  final prevAngle = geo.spacingInfo[math.max(0, lastIdx - 1)].nominalAngle;
+  return lastAngle + (lastAngle - prevAngle) * (fractional - lastIdx);
+}
+
+double _claddaghPlaybackProgress(
+  _RingLineGeometry geo,
+  int nowMs,
+  int renderEndMs,
+) {
+  if (geo.spacingInfo.isEmpty) return 0;
+  final fractional = claddaghFractionalIndex(
+    geo.glyphs,
+    nowMs,
+    renderEndMs: renderEndMs,
+  );
+  return _clamp(fractional / math.max(1, geo.spacingInfo.length - 1), 0, 1);
+}
+
 /// A single glyph's projected frame. All time-dependent values live here; the
 /// static glyph measurement lives in [_RingGlyphGeom].
 @immutable
@@ -434,6 +547,7 @@ class _RingLineGeometry {
     required this.ry,
     required this.totalSpan,
     required this.scaleFactor,
+    required this.visualLength,
   });
 
   final List<CladdaghGlyph> glyphs;
@@ -443,23 +557,31 @@ class _RingLineGeometry {
   final double ry;
   final double totalSpan;
   final double scaleFactor;
+  final double visualLength;
 }
 
-/// A closed-form critically-damped spring, used instead of framer-motion's
-/// useSpring (blueprint VisualizerCladdagh.tsx:73-80: stiffness 150/120,
-/// damping 25/24). Deterministic and dt-driven so it is cheap and testable.
+/// A dt-driven spring, used instead of framer-motion's useSpring. The line
+/// transition uses the blueprint's stiffness 55 / damping 14 / mass 0.9
+/// (VisualizerCladdagh.tsx:231-236); the other springs retain mass 1.
 class _Spring {
-  _Spring(this.value, {required this.stiffness, required this.damping});
+  _Spring(
+    this.value, {
+    required this.stiffness,
+    required this.damping,
+    this.mass = 1.0,
+  });
 
   double value;
   double velocity = 0;
   final double stiffness;
   final double damping;
+  final double mass;
 
   void step(double target, double dt) {
     // Semi-implicit Euler, stable for the ~16ms tick used by the stage.
     final h = dt.clamp(0.0, 0.05).toDouble();
-    final accel = -stiffness * (value - target) - damping * velocity;
+    final accel =
+        (-stiffness * (value - target) - damping * velocity) / mass;
     velocity += accel * h;
     value += velocity * h;
     if ((value - target).abs() < 0.0005 && velocity.abs() < 0.0005) {
@@ -487,19 +609,19 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
   StreamSubscription<AudioAnalysisFrame>? _analysisSub;
   AudioAnalysisFrame? _latestAnalysis;
 
-  // Cache key / value for the static per-line geometry (mirrors
-  // partita_stage.dart:88-91 _layoutCache). Rebuilt only when inputs change.
-  String? _geometryKey;
-  _RingLineGeometry? _geometry;
+  // Static per-line geometry cache. A small bounded map keeps all rendered
+  // lines resident; the old single slot rebuilt the other three every frame.
+  static const int _geometryCacheLimit = 16;
+  final _geometryCache = <String, _RingLineGeometry>{};
 
   // Springs for the axis line (blueprint VisualizerCladdagh.tsx:73-80).
   final _Spring _bassSpring = _Spring(0, stiffness: 150, damping: 25);
   final _Spring _vocalSpring = _Spring(0, stiffness: 120, damping: 24);
 
   // Smoothly integrated line offset (blueprint lineOffset spring: stiffness 55,
-  // damping 14, mass 0.9 — VisualizerCladdagh.tsx:231-236). We use the same
-  // closed-form spring over the target line index * π.
-  final _Spring _lineOffsetSpring = _Spring(0, stiffness: 55, damping: 14);
+  // damping 14, mass 0.9 — VisualizerCladdagh.tsx:231-236).
+  late final _Spring _lineOffsetSpring;
+  late int _lastLineIndex;
 
   // Clock anchor: absolute position from stage.positionNow(), frozen on pause
   // (same approach as partita/sonnet stages, keeps seeks exact).
@@ -519,6 +641,15 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       if (!mounted) return;
       setState(() => _latestAnalysis = frame);
     });
+    _lastLineIndex = widget.stage.lyrics.activeIndex(
+      Duration(milliseconds: _nowMs()),
+    );
+    _lineOffsetSpring = _Spring(
+      _lastLineIndex * math.pi,
+      stiffness: 55,
+      damping: 14,
+      mass: 0.9,
+    );
     _ticker = createTicker(_onTick);
     if (widget.stage.playingNow()) _ticker.start();
   }
@@ -533,7 +664,15 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     final activeIndex = widget.stage.lyrics.activeIndex(
       Duration(milliseconds: _nowMs()),
     );
-    _lineOffsetSpring.step(activeIndex * math.pi, dt);
+    final targetOffset = activeIndex * math.pi;
+    if ((activeIndex - _lastLineIndex).abs() > 1) {
+      _lineOffsetSpring
+        ..value = targetOffset
+        ..velocity = 0;
+    } else {
+      _lineOffsetSpring.step(targetOffset, dt);
+    }
+    _lastLineIndex = activeIndex;
     if (mounted) setState(() {});
   }
 
@@ -603,8 +742,8 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     final key = '${line.startMs}|${line.endMs}|${line.text}|'
         '${size.width.round()}x${size.height.round()}|'
         '${fontPx.toStringAsFixed(1)}|${rx.toStringAsFixed(1)}';
-    final cached = _geometry;
-    if (_geometryKey == key && cached != null) return cached;
+    final cached = _geometryCache[key];
+    if (cached != null) return cached;
 
     // Build one glyph per grapheme with its time window (approximate syllables
     // then apply the required zero-duration adjustment, mirroring blueprint's
@@ -646,7 +785,9 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     var acc = 0.0;
     for (var idx = 0; idx < timeline.length; idx++) {
       final w = _measureWidth(timeline[idx].char, textStyle);
-      final tracking = idx * fontPx * baseTrackingEm + idx * letterSpacingOffset;
+      final gaps = math.max(0, idx - 1);
+      final tracking =
+          gaps * fontPx * baseTrackingEm + gaps * letterSpacingOffset;
       acc = math.max(acc, w + tracking);
       offsets.add(acc);
     }
@@ -675,9 +816,12 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       ry: rx * 0.707,
       totalSpan: totalSpan,
       scaleFactor: scaleFactor,
+      visualLength: claddaghVisualLength(line.text),
     );
-    _geometryKey = key;
-    _geometry = result;
+    if (_geometryCache.length >= _geometryCacheLimit) {
+      _geometryCache.remove(_geometryCache.keys.first);
+    }
+    _geometryCache[key] = result;
     return result;
   }
 
@@ -719,8 +863,12 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     required double lineOffset,
     required bool isChorus,
     required double vocalPower,
+    required int lineStartMs,
     required int lineEndMs,
-    required int nextLineStartMs,
+    required int? nextLineStartMs,
+    required double activeWordOffset,
+    required double activeBackOrbitFollow,
+    required double centerVisualLength,
   }) {
     final tuning = CladdaghTuning.defaults;
     final theme = widget.stage.theme;
@@ -735,45 +883,50 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     final cosTheta = math.cos(thetaRot);
     final sinTheta = math.sin(thetaRot);
 
-    final lineDiffFromCenter = (lineIndex - centerIndex).abs().toDouble();
+    // RingLine.tsx:262 — measured on the spring's continuous angle, not on the
+    // integer line index, so a line fades while the ring is still turning.
+    final lineDiffFromCenter =
+        (lineOffset - lineIndex * math.pi).abs() / math.pi;
     final activeLineFactor = math.max(0, 1 - lineDiffFromCenter);
-    const backFollowRatio = 0.28;
-    const backOrbitFollowRatio = 0.52;
 
-    // getLineWordOffset from active line's fractional index (blend onto this
-    // line, simplified: the active line's own fractional index).
-    final activeLine = geo;
-    final fractional = claddaghFractionalIndex(
-      activeLine.glyphs,
-      nowMs,
-      renderEndMs: nextLineStartMs > 0 ? nextLineStartMs : null,
+    // RingLine.tsx:259-261 — the next line fades in over the 340ms lead.
+    final isUpcomingLine = lineIndex > centerIndex;
+    final upcomingEntryProgress = isUpcomingLine
+        ? claddaghUpcomingEntryProgress(
+            nowMs: nowMs,
+            lineStartMs: lineStartMs,
+          )
+        : 0.0;
+
+    // RingLine.tsx:264-285 — overlap mitigation from the two lines' visual
+    // lengths, ramped in by the transition progress.
+    final overlap = claddaghOverlapFactors(
+      isUpcomingLine: isUpcomingLine,
+      centerVisualLength: centerVisualLength,
+      targetVisualLength: geo.visualLength,
+      lineDiffFromCenter: lineDiffFromCenter,
     );
-    final lastIdx = activeLine.spacingInfo.length - 1;
-    double wordOffset;
-    if (fractional <= lastIdx) {
-      final intPart = math.min(fractional.floor(), lastIdx);
-      final fracPart = fractional - intPart;
-      final angleA = activeLine.spacingInfo[intPart].nominalAngle;
-      final angleB = activeLine.spacingInfo[math.min(intPart + 1, lastIdx)]
-          .nominalAngle;
-      wordOffset = angleA + (angleB - angleA) * fracPart;
-    } else {
-      final lastAngle = activeLine.spacingInfo[lastIdx].nominalAngle;
-      final prevAngle =
-          activeLine.spacingInfo[math.max(0, lastIdx - 1)].nominalAngle;
-      wordOffset = lastAngle + (lastAngle - prevAngle) * (fractional - lastIdx);
-    }
-    // Back-follow / orbit contribution (RingLine.tsx:306-324), continuous in
-    // lineDiffFromCenter so it does not snap during the spring rotation.
-    final backFollowFactor = lineIndex > centerIndex
-        ? 1.0
-        : _clamp(lineDiffFromCenter, 0, 1);
-    final activeProgress = _clamp(fractional / math.max(1, lastIdx), 0, 1);
-    final backOrbitFollow = math.pi *
-        backOrbitFollowRatio *
-        (1 - math.pow(1 - activeProgress, 1.35));
-    wordOffset +=
-        (wordOffset * backFollowRatio + backOrbitFollow) * backFollowFactor;
+    final lengthFadeFactor = overlap.fade;
+    final lengthScaleFactor = overlap.scale;
+
+    // RingLine.tsx:297-324 — each line follows its own fractional offset; only
+    // the active line and the ones in front of it follow the active line too.
+    final ownWordOffset = _claddaghWordOffset(
+      geo,
+      nowMs,
+      claddaghLineRenderEndMs(
+        lineEndMs: lineEndMs,
+        nextLineStartMs: nextLineStartMs,
+      ),
+    );
+    final wordOffset = claddaghLineWordOffset(
+      lineIndex: lineIndex,
+      centerIndex: centerIndex,
+      lineDiffFromCenter: lineDiffFromCenter,
+      ownWordOffset: ownWordOffset,
+      activeWordOffset: activeWordOffset,
+      activeBackOrbitFollow: activeBackOrbitFollow,
+    );
 
     final lineWindowFade = _clamp(2 - lineDiffFromCenter, 0, 1);
     final frames = <CladdaghGlyphFrame>[];
@@ -782,10 +935,11 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       final glyph = geo.glyphs[i];
       final nominalAngle = geo.spacingInfo[i].nominalAngle;
 
-      // RingLine.tsx:337-349 — adjacent lines 180° apart; depth D.
+      // RingLine.tsx:337-349 — adjacent lines 180° apart; depth D. R_ref and
+      // R_major are both the vocal-scaled radius (:326-327).
       final theta = lineIndex * math.pi + nominalAngle;
       final psi = theta - lineOffset - wordOffset;
-      final deltaDist = psi * geo.rx;
+      final deltaDist = psi * rx;
       final thetaCurve = deltaDist / rx;
 
       final localCos = math.cos(thetaCurve);
@@ -825,6 +979,10 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       if (lineIndex < centerIndex) {
         finalOpacity *= math.max(0, 1 - lineDiffFromCenter);
       }
+      finalOpacity *= lengthFadeFactor;
+      if (isUpcomingLine) {
+        finalOpacity *= 0.18 + 0.82 * upcomingEntryProgress;
+      }
       var boundaryFade = 1.0;
       if (lineDiffFromCenter > 0.02) {
         final progress = _clamp((lineDiffFromCenter - 0.3) / 0.6, 0, 1);
@@ -839,7 +997,8 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       // RingLine.tsx:432-434 — scale / blur / tilt. Blur is a fixed function
       // of D and F ONLY (never multiplied by audio energy).
       final scale = (0.22 + 0.98 * math.pow(depth, 1.5)) *
-          (1 + tuning.focusScaleRatio * focus);
+          (1 + tuning.focusScaleRatio * focus) *
+          lengthScaleFactor;
       final blur = 8.0 * (1 - depth) * (1 - 0.5 * focus);
       final tilt = _clamp(tangentAngle * (0.4 + 0.6 * depth), -38, 38);
 
@@ -943,8 +1102,12 @@ class _CladdaghPainter extends CustomPainter {
     required double lineOffset,
     required bool isChorus,
     required double vocalPower,
+    required int lineStartMs,
     required int lineEndMs,
-    required int nextLineStartMs,
+    required int? nextLineStartMs,
+    required double activeWordOffset,
+    required double activeBackOrbitFollow,
+    required double centerVisualLength,
   }) framesForLine;
 
   @override
@@ -976,9 +1139,35 @@ class _CladdaghPainter extends CustomPainter {
         FoliaEnvelopeSnapshot.zero;
     final vocalPower = math.max(0.0, math.min(1.0, env.vocalBody * 0.5 + env.vocalAir * 0.5));
 
-    // Render base..base+3 (blueprint renders center-1 .. center+2, :243-255).
+    // Render center-1 .. center+2 (VisualizerCladdagh.tsx:243-255).
     final renderStart = math.max(0, activeIndex - 1);
     final renderEnd = math.min(lyrics.lines.length - 1, activeIndex + 2);
+
+    // Measure the active line once per frame: every rendered line needs its
+    // word offset and orbit follow, and re-deriving it per line would repeat
+    // the fractional-index work 4×.
+    final activeLine = lyrics.lines[activeIndex];
+    final activeGeo = geometryFor(activeLine, size, rx);
+    final activeNextStart = activeIndex + 1 < lyrics.lines.length
+        ? lyrics.lines[activeIndex + 1].startMs
+        : null;
+    final activeRenderEnd = claddaghLineRenderEndMs(
+      lineEndMs: activeLine.endMs,
+      nextLineStartMs: activeNextStart,
+    );
+    final activeWordOffset = _claddaghWordOffset(
+      activeGeo,
+      nowMs,
+      activeRenderEnd,
+    );
+    final activeLineProgress = _claddaghPlaybackProgress(
+      activeGeo,
+      nowMs,
+      activeRenderEnd,
+    );
+    final activeBackOrbitFollow = math.pi *
+        _backOrbitFollowRatio *
+        (1 - math.pow(1 - activeLineProgress, 1.35));
 
     // Depth sort: back glyphs (smaller D) first, front glyphs last.
     final all = <(double depth, CladdaghGlyphFrame frame, int index)>[];
@@ -987,7 +1176,7 @@ class _CladdaghPainter extends CustomPainter {
       final geo = geometryFor(line, size, rx);
       final nextStart = lineIndex + 1 < lyrics.lines.length
           ? lyrics.lines[lineIndex + 1].startMs
-          : 0;
+          : null;
       final frames = framesForLine(
         geo: geo,
         lineIndex: lineIndex,
@@ -996,8 +1185,12 @@ class _CladdaghPainter extends CustomPainter {
         lineOffset: lineOffset,
         isChorus: isChorus,
         vocalPower: vocalPower,
+        lineStartMs: line.startMs,
         lineEndMs: line.endMs,
         nextLineStartMs: nextStart,
+        activeWordOffset: activeWordOffset,
+        activeBackOrbitFollow: activeBackOrbitFollow,
+        centerVisualLength: activeGeo.visualLength,
       );
       for (final frame in frames) {
         all.add((frame.depth, frame, lineIndex));
