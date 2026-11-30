@@ -399,4 +399,136 @@ void main() {
     );
     expect(style.builder(context!, _stage()), isA<CladdaghStageWidget>());
   });
+
+  // 14-17. Prefix measurement, arc scaling and glyph scale all come from the
+  // blueprint; without them long Chinese lines collapse into one row.
+  test('claddaghGraphemeOffsets：整段前缀测量 + 0.18em tracking', () {
+    const fontPx = 100.0;
+    const extra = 2.0;
+    final offsets = claddaghGraphemeOffsets(
+      glyphs: ['你', '好', '世', '界'],
+      fontPx: fontPx,
+      letterSpacingOffsetPx: extra,
+      measurePrefix: (prefix) => prefix.length * fontPx * 0.5,
+    );
+    expect(offsets, hasLength(5));
+    expect(offsets[0], 0);
+    expect(offsets[1], closeTo(50, 1e-9));
+    expect(offsets[2], closeTo(120, 1e-9));
+    expect(offsets[3], closeTo(190, 1e-9));
+    expect(offsets[4], closeTo(260, 1e-9));
+    for (var i = 1; i < offsets.length; i++) {
+      expect(offsets[i], greaterThanOrEqualTo(offsets[i - 1]));
+    }
+  });
+
+  test('claddaghArcScaling：safeRadius 下限与 4.25 弧度上限', () {
+    final shortLine = claddaghArcScaling(
+      totalWidth: 300,
+      radiusPx: 200,
+      fontPx: 72,
+    );
+    expect(shortLine.totalSpan, closeTo(1.5, 1e-9));
+    expect(shortLine.scaleFactor, 1.0);
+
+    final longLine = claddaghArcScaling(
+      totalWidth: 2000,
+      radiusPx: 200,
+      fontPx: 72,
+    );
+    // safeRadius = max(200, 72*2) = 200, totalSpan = 10.
+    expect(longLine.totalSpan, closeTo(10, 1e-9));
+    expect(longLine.scaleFactor, closeTo(0.425, 1e-9));
+
+    final tinyRadius = claddaghArcScaling(
+      totalWidth: 720,
+      radiusPx: 10,
+      fontPx: 72,
+    );
+    // safeRadius = max(10, 144) = 144, totalSpan = 5.
+    expect(tinyRadius.totalSpan, closeTo(5, 1e-9));
+    expect(tinyRadius.scaleFactor, closeTo(0.85, 1e-9));
+  });
+
+  test('claddaghGlyphScale：布局压缩系数参与字号缩放', () {
+    final full = claddaghGlyphScale(
+      depth: 1,
+      focus: 1,
+      focusScaleRatio: 0.2,
+      lengthScaleFactor: 1,
+      layoutScaleFactor: 1,
+    );
+    final compressed = claddaghGlyphScale(
+      depth: 1,
+      focus: 1,
+      focusScaleRatio: 0.2,
+      lengthScaleFactor: 1,
+      layoutScaleFactor: 0.4,
+    );
+    expect(full, closeTo(1.44, 1e-9));
+    expect(compressed, closeTo(full * 0.4, 1e-9));
+  });
+
+  test('claddaghCenterWordOffset：只有弹簧目标行叠加活动跟随', () {
+    const own = 1.0;
+    const active = 2.0;
+    const orbit = 0.3;
+    expect(
+      claddaghCenterWordOffset(
+        lineIndex: 2,
+        centerIndex: 1,
+        lineDiffFromCenter: 0.9,
+        ownWordOffset: own,
+        activeWordOffset: active,
+        activeBackOrbitFollow: orbit,
+      ),
+      own,
+    );
+    expect(
+      claddaghCenterWordOffset(
+        lineIndex: 2,
+        centerIndex: 2,
+        lineDiffFromCenter: 0.5,
+        ownWordOffset: own,
+        activeWordOffset: active,
+        activeBackOrbitFollow: orbit,
+      ),
+      closeTo(own + (active * 0.28 + orbit) * 0.5, 1e-9),
+    );
+  });
+
+  test('claddaghRingLineOpacityFloor：转场行保留最低可见度', () {
+    expect(
+      claddaghRingLineOpacityFloor(
+        lineIndex: 1,
+        centerIndex: 2,
+        lineDiffFromCenter: 0,
+      ),
+      0,
+    );
+    expect(
+      claddaghRingLineOpacityFloor(
+        lineIndex: 2,
+        centerIndex: 2,
+        lineDiffFromCenter: 0,
+      ),
+      closeTo(0.12, 1e-9),
+    );
+    expect(
+      claddaghRingLineOpacityFloor(
+        lineIndex: 3,
+        centerIndex: 2,
+        lineDiffFromCenter: 0.8,
+      ),
+      closeTo(0.1, 1e-9),
+    );
+    expect(
+      claddaghRingLineOpacityFloor(
+        lineIndex: 3,
+        centerIndex: 2,
+        lineDiffFromCenter: 1.6,
+      ),
+      0,
+    );
+  });
 }

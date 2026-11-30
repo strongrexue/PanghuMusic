@@ -169,7 +169,7 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                     },
                   ),
                   // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
-                  // 现在注册表只有 sonnet 一项，网格照样渲染。
+                  // 网格内部限高并可滚动，避免样式多时吃掉 TabBarView 的视口。
                   _TileGrid(
                     label: '样式',
                     tiles: [
@@ -1421,17 +1421,34 @@ class _TileGrid extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final (id, tileLabel) in tiles)
-                _Tile(
-                  label: tileLabel,
-                  selected: id == selectedId,
-                  onTap: onSelected != null ? () => onSelected!(id) : null,
-                ),
-            ],
+          // 样式已增至 20 个，Wrap 直接撑高会吃掉 Expanded 的 TabBarView
+          // 视口（横屏抽屉高度有限时几乎为 0），表现为参数列表不能滚动。
+          // 限高后超出行在网格内部滚动，tab 内容始终保有余量。
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 96),
+            child: SingleChildScrollView(
+              // 内容不足时按内容高度，避免背景等单 tile 网格多出空白。
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (id, tileLabel) in tiles)
+                        _Tile(
+                          label: tileLabel,
+                          selected: id == selectedId,
+                          onTap: onSelected != null
+                              ? () => onSelected!(id)
+                              : null,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),

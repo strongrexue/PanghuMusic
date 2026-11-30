@@ -173,6 +173,77 @@ bool _isCladdaghCjk(int rune) =>
     (rune >= 0x3040 && rune <= 0x30FF) ||
     (rune >= 0xAC00 && rune <= 0xD7AF);
 
+/// claddaghLayout.ts:17-21 — fallback glyph width when the text engine cannot
+/// measure a grapheme.
+@visibleForTesting
+double claddaghFallbackGraphemeWidth(String char, double fontPx) {
+  if (char.isEmpty) return 0;
+  if (char.trim().isEmpty) return fontPx * 0.36;
+  if (char.runes.every(_isCladdaghCjk)) return fontPx;
+  return fontPx * 0.62;
+}
+
+/// claddaghLayout.ts:42-60 — prefix-measured grapheme centres. [measurePrefix]
+/// receives the joined prefix (laid out with letterSpacing=0.04em) and returns
+/// its width; the helper adds the 0.18em base tracking plus the tuning offset
+/// and keeps the offsets monotonic, exactly like the blueprint.
+@visibleForTesting
+List<double> claddaghGraphemeOffsets({
+  required List<String> glyphs,
+  required double fontPx,
+  required double letterSpacingOffsetPx,
+  required double Function(String prefix) measurePrefix,
+}) {
+  const baseTrackingEm = 0.18;
+  final offsets = <double>[0];
+  var previous = 0.0;
+  var fallbackWidth = 0.0;
+  for (var count = 1; count <= glyphs.length; count++) {
+    fallbackWidth += claddaghFallbackGraphemeWidth(glyphs[count - 1], fontPx);
+    final measured = measurePrefix(glyphs.sublist(0, count).join());
+    final width = measured.isFinite && measured > 0 ? measured : fallbackWidth;
+    final gaps = math.max(0, count - 1);
+    final tracked = width +
+        gaps * fontPx * baseTrackingEm +
+        gaps * letterSpacingOffsetPx;
+    previous = math.max(previous, tracked);
+    offsets.add(previous);
+  }
+  return offsets;
+}
+
+/// claddaghLayout.ts:62-77 — safe radius, total arc span and the global
+/// compression factor shared by every glyph's position and scale.
+@visibleForTesting
+({double totalSpan, double scaleFactor}) claddaghArcScaling({
+  required double totalWidth,
+  required double radiusPx,
+  required double fontPx,
+}) {
+  const maxArcSpan = 4.25;
+  final safeRadius = math.max(radiusPx, math.max(fontPx * 2, 1));
+  final totalSpan = totalWidth / safeRadius;
+  final scaleFactor =
+      totalSpan > maxArcSpan ? maxArcSpan / totalSpan : 1.0;
+  return (totalSpan: totalSpan, scaleFactor: scaleFactor);
+}
+
+/// RingLine.tsx:432 — the layout compression factor multiplies every glyph's
+/// scale, not just its angle.
+@visibleForTesting
+double claddaghGlyphScale({
+  required double depth,
+  required double focus,
+  required double focusScaleRatio,
+  required double lengthScaleFactor,
+  required double layoutScaleFactor,
+}) {
+  return (0.22 + 0.98 * math.pow(depth, 1.5)) *
+      (1 + focusScaleRatio * focus) *
+      lengthScaleFactor *
+      layoutScaleFactor;
+}
+
 /// claddaghTimeline.ts:17-24 — CJK = 1.0, half-width = 0.5.
 double claddaghVisualLength(String text) {
   if (text.isEmpty) return 0;
@@ -362,7 +433,40 @@ int claddaghLineRenderEndMs({required int lineEndMs, int? nextLineStartMs}) =>
           : lineEndMs + 10000,
     );
 
-/// RingLine.tsx:259-261 — the upcoming line fades in over the entry lead.
+/// claddaghUpcomingEntryProgress — the next line fades in over the entry lead.
+/// CladdaghRingLine.tsx:258,303-324 — only the line the spring is turning to
+/// may add the active-line follow. With a stale integer center index the old
+/// and new active lines can both add it and collapse onto one arc.
+@visibleForTesting
+double claddaghCenterWordOffset({
+  required int lineIndex,
+  required int centerIndex,
+  required double ownWordOffset,
+  required double activeWordOffset,
+  required double lineDiffFromCenter,
+  required double activeBackOrbitFollow,
+}) {
+  if (lineIndex != centerIndex) return ownWordOffset;
+  return ownWordOffset +
+      (activeWordOffset * _backFollowRatio + activeBackOrbitFollow) *
+          _clamp(lineDiffFromCenter, 0, 1);
+}
+
+/// Keep the line the spring is turning onto faintly visible even when the
+/// blueprint's overlapping fade factors multiply to zero (long lines).
+@visibleForTesting
+double claddaghRingLineOpacityFloor({
+  required int lineIndex,
+  required int centerIndex,
+  required double lineDiffFromCenter,
+}) {
+  if (lineIndex < centerIndex) return 0;
+  if (lineIndex == centerIndex) return 0.12;
+  // The incoming line may lag one index behind while the spring is mid-turn.
+  if (lineIndex == centerIndex + 1 && lineDiffFromCenter <= 1.5) return 0.1;
+  return 0;
+}
+
 @visibleForTesting
 double claddaghUpcomingEntryProgress({
   required int nowMs,
@@ -548,6 +652,7 @@ class _RingLineGeometry {
     required this.totalSpan,
     required this.scaleFactor,
     required this.visualLength,
+    required this.letterSpacingOffset,
   });
 
   final List<CladdaghGlyph> glyphs;
@@ -558,6 +663,7 @@ class _RingLineGeometry {
   final double totalSpan;
   final double scaleFactor;
   final double visualLength;
+  final double letterSpacingOffset;
 }
 
 /// A dt-driven spring, used instead of framer-motion's useSpring. The line
@@ -739,9 +845,11 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     double rx,
   ) {
     final fontPx = 72.0 * _fontScale;
+    final letterSpacingOffset = CladdaghTuning.defaults.letterSpacingOffset;
     final key = '${line.startMs}|${line.endMs}|${line.text}|'
         '${size.width.round()}x${size.height.round()}|'
-        '${fontPx.toStringAsFixed(1)}|${rx.toStringAsFixed(1)}';
+        '${fontPx.toStringAsFixed(1)}|${rx.toStringAsFixed(1)}|'
+        '${letterSpacingOffset.toStringAsFixed(1)}';
     final cached = _geometryCache[key];
     if (cached != null) return cached;
 
@@ -775,25 +883,26 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       ];
     }
 
-    // layout.ts:62-89 — measured prefix centres, capped arc span 4.25.
-    const maxArcSpan = 4.25;
-    const baseTrackingEm = 0.18;
-    final letterSpacingOffset = CladdaghTuning.defaults.letterSpacingOffset;
-    final textStyle = _applyLyricsFont(TextStyle(fontSize: fontPx));
+    // claddaghLayout.ts:31-89 — measure each whole prefix (0.04em tracking),
+    // add base tracking + tuning offset, then cap the total arc span at 4.25.
+    final textStyle = _applyLyricsFont(
+      TextStyle(fontSize: fontPx, letterSpacing: fontPx * 0.04),
+    );
+    final glyphChars = timeline.map((g) => g.char).toList(growable: false);
+    final offsets = claddaghGraphemeOffsets(
+      glyphs: glyphChars,
+      fontPx: fontPx,
+      letterSpacingOffsetPx: letterSpacingOffset,
+      measurePrefix: (prefix) => _measureWidth(prefix, textStyle),
+    );
+    final scaling = claddaghArcScaling(
+      totalWidth: offsets.last,
+      radiusPx: rx,
+      fontPx: fontPx,
+    );
+    final totalSpan = scaling.totalSpan;
+    final scaleFactor = scaling.scaleFactor;
     final safeRadius = math.max(rx, math.max(fontPx * 2, 1.0));
-    final offsets = <double>[0];
-    var acc = 0.0;
-    for (var idx = 0; idx < timeline.length; idx++) {
-      final w = _measureWidth(timeline[idx].char, textStyle);
-      final gaps = math.max(0, idx - 1);
-      final tracking =
-          gaps * fontPx * baseTrackingEm + gaps * letterSpacingOffset;
-      acc = math.max(acc, w + tracking);
-      offsets.add(acc);
-    }
-    final totalWidth = offsets.last;
-    final totalSpan = totalWidth / safeRadius;
-    final scaleFactor = totalSpan > maxArcSpan ? maxArcSpan / totalSpan : 1.0;
 
     final spacingInfo = <_RingGlyphGeom>[];
     for (var idx = 0; idx < timeline.length; idx++) {
@@ -817,6 +926,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       totalSpan: totalSpan,
       scaleFactor: scaleFactor,
       visualLength: claddaghVisualLength(line.text),
+      letterSpacingOffset: letterSpacingOffset,
     );
     if (_geometryCache.length >= _geometryCacheLimit) {
       _geometryCache.remove(_geometryCache.keys.first);
@@ -909,8 +1019,8 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     final lengthFadeFactor = overlap.fade;
     final lengthScaleFactor = overlap.scale;
 
-    // RingLine.tsx:297-324 — each line follows its own fractional offset; only
-    // the active line and the ones in front of it follow the active line too.
+    // RingLine.tsx:297-324 — each line follows its own fractional offset; the
+    // active-line follow only applies to the line the spring is turning to.
     final ownWordOffset = _claddaghWordOffset(
       geo,
       nowMs,
@@ -919,12 +1029,12 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         nextLineStartMs: nextLineStartMs,
       ),
     );
-    final wordOffset = claddaghLineWordOffset(
+    final wordOffset = claddaghCenterWordOffset(
       lineIndex: lineIndex,
       centerIndex: centerIndex,
-      lineDiffFromCenter: lineDiffFromCenter,
       ownWordOffset: ownWordOffset,
       activeWordOffset: activeWordOffset,
+      lineDiffFromCenter: lineDiffFromCenter,
       activeBackOrbitFollow: activeBackOrbitFollow,
     );
 
@@ -992,13 +1102,26 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         }
       }
       finalOpacity *= boundaryFade;
+      finalOpacity = math.max(
+        finalOpacity,
+        claddaghRingLineOpacityFloor(
+          lineIndex: lineIndex,
+          centerIndex: centerIndex,
+          lineDiffFromCenter: lineDiffFromCenter,
+        ),
+      );
       finalOpacity = _clamp(finalOpacity, 0, 1);
 
       // RingLine.tsx:432-434 — scale / blur / tilt. Blur is a fixed function
-      // of D and F ONLY (never multiplied by audio energy).
-      final scale = (0.22 + 0.98 * math.pow(depth, 1.5)) *
-          (1 + tuning.focusScaleRatio * focus) *
-          lengthScaleFactor;
+      // of D and F ONLY (never multiplied by audio energy). The layout
+      // scaleFactor caps long lines so glyphs cannot pile into one row.
+      final scale = claddaghGlyphScale(
+        depth: depth,
+        focus: focus,
+        focusScaleRatio: tuning.focusScaleRatio,
+        lengthScaleFactor: lengthScaleFactor,
+        layoutScaleFactor: geo.scaleFactor,
+      );
       final blur = 8.0 * (1 - depth) * (1 - 0.5 * focus);
       final tilt = _clamp(tangentAngle * (0.4 + 0.6 * depth), -38, 38);
 
