@@ -434,39 +434,6 @@ int claddaghLineRenderEndMs({required int lineEndMs, int? nextLineStartMs}) =>
     );
 
 /// claddaghUpcomingEntryProgress — the next line fades in over the entry lead.
-/// CladdaghRingLine.tsx:258,303-324 — only the line the spring is turning to
-/// may add the active-line follow. With a stale integer center index the old
-/// and new active lines can both add it and collapse onto one arc.
-@visibleForTesting
-double claddaghCenterWordOffset({
-  required int lineIndex,
-  required int centerIndex,
-  required double ownWordOffset,
-  required double activeWordOffset,
-  required double lineDiffFromCenter,
-  required double activeBackOrbitFollow,
-}) {
-  if (lineIndex != centerIndex) return ownWordOffset;
-  return ownWordOffset +
-      (activeWordOffset * _backFollowRatio + activeBackOrbitFollow) *
-          _clamp(lineDiffFromCenter, 0, 1);
-}
-
-/// Keep the line the spring is turning onto faintly visible even when the
-/// blueprint's overlapping fade factors multiply to zero (long lines).
-@visibleForTesting
-double claddaghRingLineOpacityFloor({
-  required int lineIndex,
-  required int centerIndex,
-  required double lineDiffFromCenter,
-}) {
-  if (lineIndex < centerIndex) return 0;
-  if (lineIndex == centerIndex) return 0.12;
-  // The incoming line may lag one index behind while the spring is mid-turn.
-  if (lineIndex == centerIndex + 1 && lineDiffFromCenter <= 1.5) return 0.1;
-  return 0;
-}
-
 @visibleForTesting
 double claddaghUpcomingEntryProgress({
   required int nowMs,
@@ -1019,8 +986,9 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     final lengthFadeFactor = overlap.fade;
     final lengthScaleFactor = overlap.scale;
 
-    // RingLine.tsx:297-324 — each line follows its own fractional offset; the
-    // active-line follow only applies to the line the spring is turning to.
+    // RingLine.tsx:297-324 — past lines keep their own offset; the active line
+    // and every line ahead of it follow the active line's offset so the incoming
+    // line rotates in together with the current one.
     final ownWordOffset = _claddaghWordOffset(
       geo,
       nowMs,
@@ -1029,7 +997,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         nextLineStartMs: nextLineStartMs,
       ),
     );
-    final wordOffset = claddaghCenterWordOffset(
+    final wordOffset = claddaghLineWordOffset(
       lineIndex: lineIndex,
       centerIndex: centerIndex,
       ownWordOffset: ownWordOffset,
@@ -1102,14 +1070,8 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         }
       }
       finalOpacity *= boundaryFade;
-      finalOpacity = math.max(
-        finalOpacity,
-        claddaghRingLineOpacityFloor(
-          lineIndex: lineIndex,
-          centerIndex: centerIndex,
-          lineDiffFromCenter: lineDiffFromCenter,
-        ),
-      );
+      // RingLine.tsx:425-430 — no opacity floor: glyphs faded behind the ring
+      // by boundaryFade stay hidden so incoming/outgoing lines cross cleanly.
       finalOpacity = _clamp(finalOpacity, 0, 1);
 
       // RingLine.tsx:432-434 — scale / blur / tilt. Blur is a fixed function
