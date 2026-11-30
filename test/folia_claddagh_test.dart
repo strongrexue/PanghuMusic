@@ -469,4 +469,31 @@ void main() {
     expect(compressed, closeTo(full * 0.4, 1e-9));
   });
 
+  test('claddaghBlurSigma：0.2px 以下无滤镜，其余量化到整像素', () {
+    expect(claddaghBlurSigma(0), 0);
+    expect(claddaghBlurSigma(0.19), 0);
+    expect(claddaghBlurSigma(0.2), 0); // 0.2.round() = 0
+    expect(claddaghBlurSigma(0.6), 1);
+    expect(claddaghBlurSigma(3.4), 3);
+    expect(claddaghBlurSigma(8), 8);
+  });
+
+  test('claddaghGlowFor：焦点越大光晕越强，两端失焦无光晕', () {
+    final noFocus = claddaghGlowFor(focus: 0, charProgress: 1);
+    expect(noFocus.radius, 0);
+    expect(noFocus.alphaBucket, 0);
+
+    final focused = claddaghGlowFor(focus: 1, charProgress: 1);
+    expect(focused.radius, 24); // 24*1^2
+    expect(focused.alphaBucket, 10); // fade=(24-0.5)/2 → clamp 1
+
+    // 唱中闪击：charProgress=0.2 → flashPop=(1-0.5)^2*0.65=0.1625
+    final flashing = claddaghGlowFor(focus: 1, charProgress: 0.2);
+    expect(flashing.radius, 28); // 24*(1+0.1625)=27.9 → round 28
+    expect(flashing.radius, greaterThan(focused.radius));
+
+    // 阈值：focus 太小半径落回 0.5 以下 → 无光晕
+    expect(claddaghGlowFor(focus: 0.1, charProgress: 1).radius, 0);
+  });
+
 }

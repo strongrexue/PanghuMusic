@@ -165,6 +165,29 @@ double normalizeCladdaghReadableAngle(double degrees) {
   return d;
 }
 
+// Quantised style objects shared across frames/painters. A-group lesson:
+// re-creating Shadow/MaskFilter with a continuously varying radius every frame
+// forces glyph re-rasterisation and stutter; these buckets are all ints.
+final Map<int, MaskFilter> _claddaghBlurFilters = {};
+final Map<(int, int, int), List<Shadow>> _claddaghGlowShadows = {};
+
+List<Shadow> _claddaghShadowsFor(Color color, int radius, int alphaBucket) {
+  final key = (color.toARGB32(), radius, alphaBucket);
+  return _claddaghGlowShadows.putIfAbsent(key, () {
+    final alpha = (alphaBucket / 10).clamp(0.0, 1.0);
+    // RingLine.tsx:498-505 non-chorus: a single drop-shadow at radius*0.5.
+    // CSS drop-shadow blur radius == gaussian sigma (unlike text-shadow's 2σ),
+    // so TextStyle.shadows (text-shadow semantics) needs radius/2 as sigma.
+    return [
+      Shadow(
+        color: color.withValues(alpha: alpha),
+        blurRadius: radius / 2.0,
+        offset: Offset.zero,
+      ),
+    ];
+  });
+}
+
 double _clamp(double v, double min, double max) =>
     v < min ? min : (v > max ? max : v);
 
@@ -528,6 +551,34 @@ double _claddaghPlaybackProgress(
   return _clamp(fractional / math.max(1, geo.spacingInfo.length - 1), 0, 1);
 }
 
+/// RingLine.tsx:433 / :437 — CSS `blur(Npx)` uses N as the gaussian sigma and
+/// drops the filter entirely below 0.2px. Quantise to whole pixels so the
+/// MaskFilter object can be cached instead of recreated every frame.
+@visibleForTesting
+int claddaghBlurSigma(double blur) => blur < 0.2 ? 0 : blur.round();
+
+/// RingLine.tsx:452-493 (non-chorus path — FoliaTheme carries no per-line
+/// isChorus, so the chorus branch is never reached). Returns the glow's
+/// blur radius in px and the shadow alpha bucket (0..10); both quantised so
+/// TextStyle.shadows can be cached. 0 radius means "no glow".
+@visibleForTesting
+({int radius, int alphaBucket}) claddaghGlowFor({
+  required double focus,
+  required double charProgress,
+}) {
+  final baseGlow = 24.0 * math.pow(focus, 2.0);
+  final flashPop = (charProgress > 0 && charProgress < 0.4)
+      ? math.pow(1 - charProgress / 0.4, 2) * 0.65
+      : 0.0;
+  final radius = baseGlow * (1 + flashPop);
+  final fade = _clamp((radius - 0.5) / 2, 0, 1);
+  if (radius <= 0.5 || fade <= 0.01) return (radius: 0, alphaBucket: 0);
+  return (
+    radius: radius.round(),
+    alphaBucket: (fade * 10).round().clamp(1, 10),
+  );
+}
+
 /// A single glyph's projected frame. All time-dependent values live here; the
 /// static glyph measurement lives in [_RingGlyphGeom].
 @immutable
@@ -544,6 +595,9 @@ class CladdaghGlyphFrame {
     required this.depth,
     required this.focus,
     required this.charProgress,
+    this.glowRadius = 0,
+    this.glowAlphaBucket = 0,
+    this.blurSigma = 0,
   });
 
   final String char;
@@ -557,6 +611,13 @@ class CladdaghGlyphFrame {
   final double depth;
   final double focus;
   final double charProgress;
+
+  /// Quantised glow / depth-of-field values consumed by the painter. Kept as
+  /// ints so Shadow/MaskFilter objects are reused across frames (see A-group
+  /// perf lesson: a per-frame varying blurRadius forces glyph re-rasterisation).
+  final int glowRadius;
+  final int glowAlphaBucket;
+  final int blurSigma;
 
   /// Ellipse projection in unrotated local coordinates — exposed for tests.
   /// Mirrors RingLine.tsx:347-357 (rawX = sin(thetaCurve) * Rx * spacingFactor,
@@ -1116,6 +1177,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         color = _colorWithAlpha(baseColor, 0.55);
       }
 
+      final glow = claddaghGlowFor(focus: focus, charProgress: charProgress);
       frames.add(CladdaghGlyphFrame(
         char: glyph.char,
         dx: x,
@@ -1128,6 +1190,9 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         depth: depth,
         focus: focus,
         charProgress: charProgress,
+        glowRadius: glow.radius,
+        glowAlphaBucket: glow.alphaBucket,
+        blurSigma: claddaghBlurSigma(blur),
       ));
     }
     return frames;
@@ -1291,7 +1356,10 @@ class _CladdaghPainter extends CustomPainter {
       final frame = entry.$2;
       if (frame.opacity <= 0 || frame.char.isEmpty) continue;
       final font = stage.lyricsFont;
-      final styleKey = '${frame.color.toARGB32()}|${frame.blur.toStringAsFixed(1)}';
+      // Quantised keys only — never a per-frame-varying double — so TextPainter
+      // and Shadow/MaskFilter objects are reused across frames.
+      final styleKey = '${frame.color.toARGB32()}|${frame.glowRadius}|'
+          '${frame.glowAlphaBucket}|${frame.blurSigma}|${frame.scale.toStringAsFixed(2)}';
       if (painter == null || styleKey != lastStyleKey) {
         painter?.dispose();
         final fontSize = 72.0 * font.fontScale * frame.scale;
@@ -1300,6 +1368,9 @@ class _CladdaghPainter extends CustomPainter {
           font.customFontFamily,
           font.fallbackFamilies,
         );
+        final shadows = frame.glowRadius > 0 && frame.glowAlphaBucket > 0
+            ? _claddaghShadowsFor(frame.color, frame.glowRadius, frame.glowAlphaBucket)
+            : null;
         painter = TextPainter(
           text: TextSpan(
             text: frame.char,
@@ -1309,6 +1380,7 @@ class _CladdaghPainter extends CustomPainter {
               fontFamilyFallback: families.length > 1 ? families.sublist(1) : null,
               fontWeight: _fontWeightForPaint(),
               color: frame.color,
+              shadows: shadows,
             ),
           ),
           textDirection: TextDirection.ltr,
@@ -1319,10 +1391,25 @@ class _CladdaghPainter extends CustomPainter {
       painter.layout();
 
       final position = center + Offset(frame.dx, frame.dy);
+      final sigma = frame.blurSigma;
+      // Generous bounds: glyphs are rotated up to 38°, so use the diagonal as
+      // the layer size; sigma*8 covers ~3σ on each side with margin.
+      final extent = math.max(painter.width, painter.height) * 1.6 + sigma * 8.0;
+      final rect = Rect.fromCircle(center: position, radius: extent / 2);
       canvas.save();
+      if (sigma > 0) {
+        // Depth-of-field: RingLine.tsx:437 `blur(Npx)` with N == sigma.
+        // saveLayer is scoped to the glyph bounds + padding, not the whole canvas.
+        final filter = _claddaghBlurFilters.putIfAbsent(
+          sigma,
+          () => MaskFilter.blur(BlurStyle.normal, sigma.toDouble()),
+        );
+        canvas.saveLayer(rect, Paint()..maskFilter = filter);
+      }
       canvas.translate(position.dx, position.dy);
       canvas.rotate(frame.tiltDeg * math.pi / 180);
       painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
+      if (sigma > 0) canvas.restore();
       canvas.restore();
     }
     painter?.dispose();
