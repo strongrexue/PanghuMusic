@@ -649,14 +649,21 @@ class _MonetStageState extends State<MonetStageWidget>
   }
 
   void _resolveCover() {
-    final provider = widget.stage.coverImage;
-    if (provider == null) {
+    final source = widget.stage.coverImage;
+    if (source == null) {
       _coverUiImage = null;
       _resolvedCoverKey = null;
       return;
     }
-    if (identical(provider, _resolvedCoverKey)) return;
-    _resolvedCoverKey = provider;
+    if (identical(source, _resolvedCoverKey)) return;
+    _resolvedCoverKey = source;
+    // playerArtworkProvider 默认把封面缩到 192px，画到莫奈约 430px 的封面位会糊。
+    // 剥掉展示用的 ResizeImage 包装，按 800px 重新解码（与全屏封面一致）。
+    ImageProvider provider = source;
+    while (provider is ResizeImage) {
+      provider = provider.imageProvider;
+    }
+    provider = ResizeImage(provider, width: 800, height: 800);
     _coverStream?.removeListener(_coverListener);
     final stream = provider.resolve(ImageConfiguration.empty);
     stream.addListener(_coverListener);
@@ -731,10 +738,6 @@ class _MonetStageState extends State<MonetStageWidget>
                 widget.stage.bGroupTunings.b('monet', 'mirrorLayout', false),
             keywordColoringEnabled: widget.stage.bGroupTunings.b(
                 'monet', 'keywordColoringEnabled', true),
-            showDescription:
-                widget.stage.bGroupTunings.b('monet', 'showDescription', true),
-            customDescription: widget.stage.bGroupTunings.s(
-                'monet', 'customDescription', ''),
             showAudioVisualization: widget.stage.bGroupTunings.b(
                 'monet', 'showAudioVisualization', true),
             audioStyle:
@@ -766,8 +769,6 @@ class _MonetPainter extends CustomPainter {
     required this.lyricFontScale,
     required this.mirrorLayout,
     required this.keywordColoringEnabled,
-    required this.showDescription,
-    required this.customDescription,
     required this.showAudioVisualization,
     required this.audioStyle,
     required this.portraitStyle,
@@ -788,8 +789,6 @@ class _MonetPainter extends CustomPainter {
   final double lyricFontScale;
   final bool mirrorLayout;
   final bool keywordColoringEnabled;
-  final bool showDescription;
-  final String customDescription;
   final bool showAudioVisualization;
   final String audioStyle;
   final String portraitStyle;
@@ -835,9 +834,6 @@ class _MonetPainter extends CustomPainter {
     final textW = rowWidth * textFrac;
     final portraitW = math.min(rowWidth * 0.32, 430 * large);
 
-    // Song info column.
-    _drawSongInfo(canvas, textX, h * 0.10, textW, fontFamily, large);
-
     // Lyrics rail.
     final lyrics = stage.lyrics;
     final active = lyrics.activeIndex(Duration(milliseconds: nowMs));
@@ -874,16 +870,13 @@ class _MonetPainter extends CustomPainter {
     }
     canvas.restore();
 
-    // Portrait column.
+    // Portrait column. 蓝本列容器 lg:pr-8/pl-8 内边距，封面贴内框一侧往屏幕
+    // 中间扩展；目标无列 padding，显式留 32*large 避免封面贴死屏幕边缘。
+    final edgePad = 32 * large;
     final portraitX = mirrorLayout
-        ? rowLeft
-        : rowLeft + rowWidth - portraitW;
+        ? rowLeft + edgePad
+        : rowLeft + rowWidth - edgePad - portraitW;
     _drawPortrait(canvas, portraitX, h * 0.12, portraitW, h * 0.72);
-
-    // Description capsule.
-    if (showDescription) {
-      _drawDescription(canvas, textX, h * 0.90, textW, fontFamily, large);
-    }
 
     // Spectrum overlay.
     if (showAudioVisualization && audioStyle == 'bar') {
@@ -995,49 +988,6 @@ class _MonetPainter extends CustomPainter {
   void _drawFloatingDecor(Canvas canvas, Size size) {
     // Flutter FoliaTheme has no `lyricsIcons`, so the blueprint's particle
     // layer (MonetFloatingDecor.tsx) has no source and is intentionally omitted.
-  }
-
-  void _drawSongInfo(Canvas canvas, double x, double y, double w,
-      String family, double large) {
-    final lines = stage.lyrics.lines;
-    if (lines.isEmpty) return;
-    final title = lines.first.text;
-    final primary = theme.primary;
-    final secondary = theme.secondaryColor;
-    final artistStyle = _style(
-        math.max(16, 18 * large), _monetFontFamilies('sans', null, const []),
-        weight: FontWeight.w400,
-        color: primary.withValues(alpha: 0.96));
-    final artistPainter = TextPainter(
-      text: TextSpan(text: 'FOLIA', style: artistStyle),
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: w);
-    artistPainter.paint(canvas, Offset(x, y));
-
-    final titleStyle = TextStyle(
-      fontFamily: family,
-      fontSize: math.max(22, 28 * large),
-      fontWeight: FontWeight.w700,
-      color: primary,
-      height: 1.06,
-      shadows: const [Shadow(offset: Offset(0, 14), blurRadius: 36)],
-    );
-    final tp = TextPainter(
-      text: TextSpan(text: title, style: titleStyle),
-      textDirection: TextDirection.ltr,
-      maxLines: 2,
-      ellipsis: '…',
-    )..layout(maxWidth: w);
-    tp.paint(canvas, Offset(x, y + artistStyle.fontSize! + 18));
-    final albumStyle = _style(
-        13, _monetFontFamilies('sans', null, const []),
-        color: secondary.withValues(alpha: 0.84));
-    final albumPainter = TextPainter(
-      text: TextSpan(text: stage.songId, style: albumStyle),
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: w);
-    albumPainter.paint(
-        canvas, Offset(x, y + artistStyle.fontSize! + 32 + tp.height));
   }
 
   void _drawRailLine(
@@ -1195,34 +1145,6 @@ class _MonetPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _drawDescription(
-      Canvas canvas, double x, double y, double w, String family, double large) {
-    final desc = customDescription.isNotEmpty
-        ? customDescription
-        : '歌曲描述';
-    final style = _style(13 * large, _monetFontFamilies('sans', null, const []),
-        color: theme.primary.withValues(alpha: 0.9));
-    final tp = TextPainter(
-        text: TextSpan(text: '●  $desc', style: style),
-        textDirection: TextDirection.ltr)
-      ..layout(maxWidth: w);
-    final pill = RRect.fromRectAndRadius(
-        Rect.fromLTWH(x, y, math.min(tp.width + 32, w), tp.height + 20),
-        const Radius.circular(999));
-    canvas.drawRRect(
-        pill,
-        Paint()
-          ..color = theme.background.withValues(alpha: 0.18)
-          ..style = PaintingStyle.fill);
-    canvas.drawRRect(
-        pill,
-        Paint()
-          ..color = theme.primary.withValues(alpha: 0.16)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1);
-    tp.paint(canvas, Offset(x + 16, y + 10));
-  }
-
   void _drawSpectrum(Canvas canvas, Size size) {
     final w = math.min(450.0, size.width * 0.55);
     final h = 40.0;
@@ -1261,8 +1183,6 @@ class _MonetPainter extends CustomPainter {
       old.lyricFontScale != lyricFontScale ||
       old.mirrorLayout != mirrorLayout ||
       old.keywordColoringEnabled != keywordColoringEnabled ||
-      old.showDescription != showDescription ||
-      old.customDescription != customDescription ||
       old.showAudioVisualization != showAudioVisualization ||
       old.audioStyle != audioStyle ||
       old.portraitStyle != portraitStyle ||

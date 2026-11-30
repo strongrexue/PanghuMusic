@@ -1875,7 +1875,7 @@ class _SegmentedRow<T> extends StatelessWidget {
   }
 }
 
-/// B 组 text 类参数（如 monet.customDescription）：显示为单行输入框。
+/// B 组 text 类参数：显示为单行输入框。
 /// 失焦或提交时保存，避免每敲一个字都写 SP + 重建舞台。
 class _BGroupTextFieldRow extends StatefulWidget {
   const _BGroupTextFieldRow({

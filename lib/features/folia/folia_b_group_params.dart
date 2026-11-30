@@ -101,8 +101,6 @@ FoliaParamSpec _o(String k, String l, String d, List<String> opts,
         [List<String> labels = const []]) =>
     FoliaParamSpec.options(
         key: k, label: l, defaultValue: d, options: opts, optionLabels: labels);
-FoliaParamSpec _t(String k, String l, String d) =>
-    FoliaParamSpec.text(key: k, label: l, defaultValue: d);
 
 /// styleId -> 参数列表。顺序即抽屉显示顺序。
 /// 只列「Dart 渲染链路真正读取」的项；纯内部常量与未接线字段不列，
@@ -134,8 +132,6 @@ final Map<String, List<FoliaParamSpec>> kBGroupParamSpecs = {
     _s('fontScale', '字体缩放', 1.2, 0.7, 1.5),
     _b('mirrorLayout', '歌词左右镜像', false),
     _b('keywordColoringEnabled', '关键字着色', true),
-    _b('showDescription', '歌曲描述', true),
-    _t('customDescription', '自定义描述', ''),
     _b('showAudioVisualization', '音频图案', true),
     _o('audioStyle', '频谱样式', 'bar', ['bar', 'line'], ['柱状', '线条']),
     _o('portraitStyle', '封面形状', 'square', ['rectangle', 'square'],
