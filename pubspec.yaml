@@ -68,6 +68,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/folia/cappella/avatar/
+    - assets/folia/cappella/emo/
     - assets/app_icons/
     - assets/platform_icons/tx.png
     - assets/platform_icons/wy.png

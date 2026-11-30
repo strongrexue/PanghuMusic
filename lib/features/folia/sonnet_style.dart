@@ -1,5 +1,8 @@
 import 'blank_stage.dart';
+import 'cadenza_stage.dart';
+import 'cappella_stage.dart';
 import 'classic_stage.dart';
+import 'claddagh_stage.dart';
 import 'folia_common_background.dart';
 import 'folia_stage_registry.dart';
 import 'fume_stage.dart';
@@ -33,6 +36,10 @@ void registerFoliaStyles([FoliaStageRegistry? registry]) {
   target.register(partitaStageStyle());
   target.register(promptStageStyle());
   target.register(fumeStageStyle());
+  // B-group styles (from easy to hard). Orders follow the blueprint entry.tsx.
+  target.register(cadenzaStageStyle());
+  target.register(claddaghStageStyle());
+  target.register(cappellaStageStyle());
   // 'blank' has blueprint order=900 — always last in the picker.
   target.register(blankStageStyle());
   target.registerBackground(commonStageBackground());
