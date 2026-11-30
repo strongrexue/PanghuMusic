@@ -38,6 +38,8 @@ const Set<String> _kSubtitleStyleIds = <String>{
   'tempera',
   'lumiere',
   'metaphor',
+  'diorama',
+  'nebbia',
 };
 
 /// The folia mode's full-screen landscape stage shell. It draws its
