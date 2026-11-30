@@ -10,10 +10,15 @@ import 'audio_analysis.dart';
 import 'folia_b_group_params.dart';
 import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
+import 'hanabi_ambient_overlay.dart' as ambient_overlay;
+import 'hanabi_bloom.dart' as bloom;
 import 'hanabi_collage.dart' as collage;
+import 'hanabi_composition.dart' as composition;
 import 'hanabi_effects.dart' as effects;
+import 'hanabi_ornaments.dart' as ornaments;
 import 'hanabi_particles.dart' as particles;
 import 'hanabi_program.dart' as program;
+import 'hanabi_shot_line.dart' as shot_line;
 import 'hanabi_text_layout.dart' as text_layout;
 
 // 花火 (hanabi) —ported from the read-only Folia blueprint
@@ -842,15 +847,26 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         }
       }
 
+      // 字符偏移不是毫秒：按 lineIndex 分组，逐组走逐词比例映射。
       final words = <KaraokeWordTiming>[];
+      final slicesByLine = <int, List<program.HanabiSlice>>{};
       for (final slice in shot.slices) {
         if (slice.lineIndex < 0 || slice.lineIndex >= lines.length) continue;
-        final line = lines[slice.lineIndex];
-        final start = line.startMs + slice.startOffset;
-        final end = line.startMs + slice.endOffset;
-        if (end <= start) continue;
-        final text = _lineSliceText(line.text, slice, start, end);
-        words.add(KaraokeWordTiming(text: text, startMs: start, endMs: end));
+        slicesByLine.putIfAbsent(slice.lineIndex, () => <program.HanabiSlice>[]).add(
+          program.HanabiSlice(
+            lineIndex: 0,
+            startOffset: slice.startOffset,
+            endOffset: slice.endOffset,
+          ),
+        );
+      }
+      for (final entry in slicesByLine.entries) {
+        final line = lines[entry.key];
+        words.addAll(shot_line.hanabiShotLineWords(
+          line: line,
+          slices: entry.value,
+          lineText: line.text,
+        ));
       }
       if (words.isEmpty) {
         for (final slice in shot.slices) {
@@ -929,23 +945,6 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     return result;
   }
 
-  String _lineSliceText(
-    String text,
-    program.HanabiSlice slice,
-    int startMs,
-    int endMs,
-  ) {
-    final words = text.split(RegExp(r'\s+'));
-    if (slice.startOffset < 0 || slice.endOffset > text.length) return text;
-    final startChar = text.substring(0, slice.startOffset).runes.length;
-    final endChar = text.substring(0, slice.endOffset).runes.length;
-    final visible = text.runes.toList();
-    if (startChar >= visible.length) return text;
-    final picked = visible.skip(startChar).take(endChar - startChar);
-    final built = String.fromCharCodes(picked).trim();
-    return built.isEmpty ? (words.isEmpty ? text : words.first) : built;
-  }
-
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
@@ -954,6 +953,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     final size = mq.size;
     final w = math.max(size.width, 1).toDouble();
     final h = math.max(size.height, 1).toDouble();
+    final unit = math.max(1.0, math.min(w, h));
     final lyrics = widget.stage.lyrics;
     final theme = widget.stage.theme;
     final rt = _HanabiRuntime.from(widget.stage.bGroupTunings);
@@ -983,9 +983,11 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         children: <Widget>[
           child,
           CustomPaint(
-            painter: _HanabiFramePainter(
-              ink: palette.ink,
+            painter: _HanabiOverlayPainter(
               accent: palette.accent,
+              ink: palette.ink,
+              paper: palette.paper,
+              unit: unit,
             ),
             size: Size.infinite,
           ),
@@ -1000,16 +1002,25 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     }
 
     final frame = _latestFrame;
-    final beat = frame == null
-        ? const HanabiBeatPulse(scale: 1, rotation: 0)
-        : hanabiBeatPulse(frame.beatImpact, frame.downbeatImpact);
-    final beatStrength = frame == null ? 0.0 : _hanabiClamp(frame.beatImpact, 0, 1);
     final chorusSpans = effects.resolveHanabiChorusSpans(lyrics.lines);
     final chorusWeight = effects.hanabiChorusWeightAt(tSec, chorusSpans);
-    final bloomStrength = effects.hanabiBloomStrength(
-      bloom: rt.bloom,
+    // beatStrength 是效果强度系数（非 beatImpact 包络），composition 自己取包络并门控。
+    final comp = composition.resolveHanabiComposition(
+      audio: frame,
+      textOnly: rt.textOnly,
+      staticMode: false,
+      beatStrength: 1.0,
+      baseGlow: rt.glow,
       chorusBloom: rt.chorusBloom,
-      weight: chorusWeight,
+      chorusWeight: chorusWeight,
+    );
+    final beatImpact01 =
+        frame == null ? 0.0 : _hanabiClamp(frame.beatImpact, 0, 1);
+    // V2 与 composition.scene.bloomStrength 使用同一公式（.45 base + .9 chorus*weight）。
+    final bloomStrength = bloom.hanabiBloomStrengthV2(
+      baseGlow: rt.glow,
+      chorusBloom: rt.chorusBloom,
+      chorusWeight: chorusWeight,
     );
     final bloomSigmas = effects.hanabiBloomBlurSigmas(
       effects.HanabiBloomLayer.firework,
@@ -1017,7 +1028,9 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
       levelDrop: quality.levelDrop,
     );
 
-    final activeShots = program.hanabiBlendedShots(cache.compiledProgram.shots, tSec);
+    // 段落生命窗重叠：前句退场 + 当前 + 后句入场同时可见。
+    final activeShots =
+        shot_line.hanabiActiveShots(program: cache.compiledProgram, tSec: tSec);
     final activeIndices = <int, double>{};
     for (final active in activeShots) {
       final index = cache.compiledProgram.shots.indexOf(active.shot);
@@ -1060,7 +1073,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
             tSec: tSec,
             downbeat: frame != null && frame.downbeatImpact > 0,
             gain: rt.sparkAmount,
-            strength: math.max(beatStrength, chorusWeight),
+            strength: math.max(beatImpact01, chorusWeight),
             seed: seed,
           )
         : null;
@@ -1089,7 +1102,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         size: size,
         seed: seed,
         density: rt.ambient * quality.ambientScale,
-        energy: math.max(beatStrength, chorusWeight),
+        energy: math.max(beatImpact01, chorusWeight),
         palette: palette.sparks,
       ));
     }
@@ -1143,7 +1156,8 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
 
     final decorBack = <collage.HanabiDecorItem>[];
     final decorFront = <collage.HanabiDecorItem>[];
-    final allDecor = <collage.HanabiDecorItem>[...cache.decor, ...cache.credits];
+    // credits 改为独立层，不进 sceneLayer 的 decorBack/decorFront。
+    final allDecor = <collage.HanabiDecorItem>[...cache.decor];
     for (final item in allDecor) {
       if (item.layer == collage.HanabiDecorLayer.back) {
         decorBack.add(item);
@@ -1163,11 +1177,39 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
       glowColor: palette.glow,
     );
 
+    final ambientSpecs = (!rt.textOnly && rt.ambient > 0)
+        ? ambient_overlay.planHanabiAmbient(
+            tSec: tSec,
+            size: size,
+            seed: seed,
+            density: rt.ambient * quality.ambientScale,
+            energy: math.max(beatImpact01, chorusWeight),
+            palette: palette.sparks,
+          )
+        : <ambient_overlay.HanabiAmbientSpec>[];
+    final ornamentItems = (!rt.textOnly && rt.ornamentAmount > 0)
+        ? ornaments.planHanabiOrnaments(
+            seed: seed,
+            tSec: tSec,
+            size: size,
+            amount: rt.ornamentAmount,
+            palette: palette.sparks,
+            isChorus: chorusWeight > 0,
+          )
+        : <ornaments.HanabiOrnament>[];
+
     Widget sceneLayer({required bool textOnly}) {
       final children = <Widget>[];
       if (!textOnly) {
-        // 单元级满屏网点 + 左缘竖排胶片：蓝本里画面「空着也一直上升」
-        // 的来源（compose 报告：网点 alpha .05~.08 / 竖排胶片 .92）。
+        // 背景环境（星/烟/远景烟花）——只进 sceneLayer，sky 不跳。
+        if (ambientSpecs.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiAmbientPainter(ambientSpecs, front: false),
+            size: Size.infinite,
+            isComplex: true,
+          ));
+        }
+        // 单元级满屏网点 + 左缘竖排胶片：上升不跟随 beat。
         if (rt.collage > 0.01) {
           children.add(CustomPaint(
             painter: _HanabiUnitCollagePainter(
@@ -1175,7 +1217,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
               amount: rt.collage,
               seed: seed,
               paper: palette.paper,
-              rise: beat.scale - 1,
+              rise: 0,
             ),
             size: Size.infinite,
             isComplex: true,
@@ -1211,31 +1253,67 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         size: Size.infinite,
         isComplex: true,
       ));
-      if (!textOnly && decorFront.isNotEmpty) {
-        children.add(CustomPaint(
-          painter: _HanabiDecorPainter(decorFront, tSec),
-          size: Size.infinite,
-        ));
+      if (!textOnly) {
+        // 21 种装饰：unit 空间（中心 + 短边缩放），glyph 之后、前景 decor 之前。
+        if (ornamentItems.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiOrnamentsPainter(ornamentItems, size, unit),
+            size: Size.infinite,
+            isComplex: true,
+          ));
+        }
+        if (decorFront.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiDecorPainter(decorFront, tSec),
+            size: Size.infinite,
+          ));
+        }
+        // 前景环境（余烬/bokeh）。
+        if (ambientSpecs.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiAmbientPainter(ambientSpecs, front: true),
+            size: Size.infinite,
+            isComplex: true,
+          ));
+        }
       }
       return Stack(children: children);
     }
 
+    // 四层兄弟栈：sky / (beat 只包 sceneLayer) / credits / overlay。
+    final lyricEndTime = lyrics.lines.isEmpty ? 0.0 : lyrics.lines.last.endMs / 1000.0;
+    final creditsFrame = collage.resolveHanabiCreditsFrame(
+      tSec - lyricEndTime,
+      lyricEndTime: lyricEndTime,
+      timeSec: tSec,
+    );
     Widget content = Stack(
       children: <Widget>[
         if (!rt.textOnly) sky,
         Positioned.fill(
           child: Transform.rotate(
-            angle: beat.rotation,
+            angle: comp.scene.rotation,
             alignment: Alignment.center,
             child: Transform.scale(
-              scale: beat.scale,
+              scale: comp.scene.scale,
               alignment: Alignment.center,
               child: sceneLayer(textOnly: rt.textOnly),
             ),
           ),
         ),
+        if (creditsFrame.active)
+          Positioned.fill(
+            child: Opacity(
+              opacity: creditsFrame.posterAlpha,
+              child: CustomPaint(
+                painter: _HanabiDecorPainter(cache.credits, tSec),
+                size: Size.infinite,
+              ),
+            ),
+          ),
       ],
     );
+    // withFrame 已统一为新 overlay painter（textOnly 时不画），不再重复画框。
     return SizedBox.expand(child: withFrame(content));
   }
 }
@@ -1487,29 +1565,74 @@ class _HanabiDecorPainter extends CustomPainter {
       old.items != items || old.tSec != tSec;
 }
 
-class _HanabiFramePainter extends CustomPainter {
-  const _HanabiFramePainter({
-    required this.ink,
-    required this.accent,
-  });
+class _HanabiAmbientPainter extends CustomPainter {
+  const _HanabiAmbientPainter(this.specs, {required this.front});
 
-  final Color ink;
-  final Color accent;
+  final List<ambient_overlay.HanabiAmbientSpec> specs;
+  final bool front;
 
   @override
   void paint(Canvas canvas, Size size) {
-    collage.paintHanabiFrame(
+    ambient_overlay.paintHanabiAmbient(canvas, specs, front: front);
+  }
+
+  @override
+  bool shouldRepaint(_HanabiAmbientPainter old) =>
+      old.specs != specs || old.front != front;
+}
+
+class _HanabiOrnamentsPainter extends CustomPainter {
+  const _HanabiOrnamentsPainter(this.items, this.size, this.unit);
+
+  final List<ornaments.HanabiOrnament> items;
+  final Size size;
+  final double unit;
+
+  @override
+  void paint(Canvas canvas, Size canvasSize) {
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(unit, unit);
+    ornaments.paintHanabiOrnaments(canvas, items);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_HanabiOrnamentsPainter old) =>
+      old.items != items || old.unit != unit || old.size != size;
+}
+
+class _HanabiOverlayPainter extends CustomPainter {
+  const _HanabiOverlayPainter({
+    required this.accent,
+    required this.ink,
+    required this.paper,
+    required this.unit,
+  });
+
+  final Color accent;
+  final Color ink;
+  final Color paper;
+  final double unit;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    ambient_overlay.paintHanabiOverlay(
       canvas,
       size,
-      ink: ink,
       accent: accent,
-      textOnly: false,
+      ink: ink,
+      paper: paper,
+      unit: unit,
     );
   }
 
   @override
-  bool shouldRepaint(_HanabiFramePainter old) =>
-      old.ink != ink || old.accent != accent;
+  bool shouldRepaint(_HanabiOverlayPainter old) =>
+      old.accent != accent ||
+      old.ink != ink ||
+      old.paper != paper ||
+      old.unit != unit;
 }
 
 class _HanabiParticlePainter extends CustomPainter {
