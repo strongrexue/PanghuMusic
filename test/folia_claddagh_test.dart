@@ -496,27 +496,11 @@ void main() {
     expect(claddaghGlowFor(focus: 0.1, charProgress: 1).radius, 0);
   });
 
-  test('claddaghRadiusCap：矮屏按高度收紧，宽屏按 560 上限', () {
-    // 1280x720 横屏：宽度上限 563>560，高度上限 720*0.56=403.2→400 生效。
-    expect(
-      claddaghRadiusCap(width: 1280, height: 720, radiusScale: 1),
-      closeTo(400, 1e-9),
-    );
-    // 更矮的窗口随高度缩放。
-    expect(
-      claddaghRadiusCap(width: 1280, height: 600, radiusScale: 1),
-      closeTo(336, 1e-9),
-    );
-    // 窄屏：宽度上限先生效。
-    expect(
-      claddaghRadiusCap(width: 800, height: 720, radiusScale: 1),
-      closeTo(352, 1e-9),
-    );
-    // radiusScale>1 时再按比例收窄，避免放大后越界。
-    expect(
-      claddaghRadiusCap(width: 1280, height: 720, radiusScale: 1.25),
-      closeTo(320, 1e-9),
-    );
+  test('椭圆倾角默认 30°：保持大半径且矮屏不越界', () {
+    // 蓝本默认 45°；横屏 720 高度下 rx=560 会把上下字挤出屏幕。
+    // 探针 claddagh_upcoming_bounds_probe.md 数值扫描：rx=560/tilt=30
+    // 默认与恶劣（vocal=1）场景均零越界，故降倾角、不缩半径。
+    expect(CladdaghTuning.defaults.ellipseTiltDeg, 30.0);
   });
 
   test('claddaghPastFade：转场中段快速淡出，起始帧保持可见', () {

@@ -44,7 +44,11 @@ class CladdaghTuning {
   const CladdaghTuning({
     this.focusScaleRatio = 0.65,
     this.radiusScale = 1.0,
-    this.ellipseTiltDeg = 45.0,
+    // Blueprint default is 45deg. Lowered to 30deg for short landscape
+    // phones: with the full Rx=560 kept, 45deg pushed the tilted ellipse's
+    // top/bottom glyphs off a 720p screen (claddagh_upcoming_bounds_probe.md
+    // numeric scan: rx=560/tilt=30 has zero overflow even at vocal=1).
+    this.ellipseTiltDeg = 30.0,
     this.showAxisLine = true,
     this.letterSpacingOffset = 0.0,
     this.positionX = 0.0,
@@ -265,24 +269,6 @@ double claddaghGlyphScale({
       (1 + focusScaleRatio * focus) *
       lengthScaleFactor *
       layoutScaleFactor;
-}
-
-/// Landscape phones are far shorter than the blueprint's web viewport.
-/// VisualizerCladdagh.tsx:187 sizes Rx from width alone; on a 1280x720 screen
-/// that pushes the -45deg tilted ellipse's top/bottom glyphs off screen (the
-/// upcoming line's first glyphs disappear first). Cap Rx by available height
-/// as well. The numeric scan in claddagh_upcoming_bounds_probe.md found rx<=400
-/// keeps every glyph inside 720p even with the 1.25x vocal swell; scale the
-/// cap with height for shorter windows. Applies before radiusScale/vocal.
-@visibleForTesting
-double claddaghRadiusCap({
-  required double width,
-  required double height,
-  required double radiusScale,
-}) {
-  final widthCap = math.min(width * 0.44, 560.0);
-  final heightCap = math.min(height * 0.56, 400.0);
-  return math.min(widthCap, heightCap / math.max(radiusScale, 0.01));
 }
 
 /// A completed line must vanish before it sweeps into the ellipse's back
@@ -1419,14 +1405,10 @@ class _CladdaghPainter extends CustomPainter {
       size.height / 2 + tuning.positionY,
     );
 
-    // VisualizerCladdagh.tsx:187-188 — Rx = min(width*0.44, 560)*radiusScale,
-    // plus a height cap so the tilted ellipse stays inside short landscape
-    // screens (see claddaghRadiusCap).
-    final rx = claddaghRadiusCap(
-      width: size.width,
-      height: size.height,
-      radiusScale: tuning.radiusScale,
-    ) * tuning.radiusScale;
+    // VisualizerCladdagh.tsx:187-188 — Rx = min(width*0.44, 560)*radiusScale.
+    // Short-screen overflow is handled by the 30deg ellipse tilt instead of
+    // shrinking Rx, so the ring keeps its full size on landscape phones.
+    final rx = math.min(size.width * 0.44, 560) * tuning.radiusScale;
 
     final activeIndex = lyrics.activeIndex(Duration(milliseconds: nowMs));
     final isChorus = false; // FoliaTheme carries no isChorus per line.
