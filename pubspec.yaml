@@ -52,6 +52,7 @@ dependencies:
   url_launcher: ^6.3.2
   ffi: ^2.1.0
   sensors_plus: ^7.1.1
+  flutter_inappwebview: ^6.1.5
 
 dev_dependencies:
   flutter_test:
@@ -70,6 +71,8 @@ flutter:
     - assets/images/
     - assets/folia/cappella/avatar/
     - assets/folia/cappella/emo/
+    - assets/folia/jizura/
+    - assets/folia/machi/
     - assets/app_icons/
     - assets/platform_icons/tx.png
     - assets/platform_icons/wy.png

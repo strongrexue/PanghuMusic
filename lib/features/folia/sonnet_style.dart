@@ -8,7 +8,9 @@ import 'folia_common_background.dart';
 import 'folia_stage_registry.dart';
 import 'fume_stage.dart';
 import 'hanabi_stage.dart';
+import 'kinetic_stage.dart';
 import 'lumiere_stage.dart';
+import 'machi_stage.dart';
 import 'metaphor_stage.dart';
 import 'monet_stage.dart';
 import 'nebbia_stage.dart';
@@ -56,6 +58,8 @@ void registerFoliaStyles([FoliaStageRegistry? registry]) {
   target.register(pendoloStageStyle());
   target.register(dioramaStageStyle());
   target.register(nebbiaStageStyle());
+  target.register(machiStageStyle());
+  target.register(kineticStageStyle());
   // 'blank' has blueprint order=900 — always last in the picker.
   target.register(blankStageStyle());
   target.registerBackground(commonStageBackground());
