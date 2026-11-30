@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'audio_analysis.dart';
+import 'folia_b_group_params.dart';
 import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
@@ -64,53 +65,62 @@ Map<String, dynamic> machiThemePayload(FoliaTheme theme) => <String, dynamic>{
 
 /// Blueprint DEFAULT_MACHI_TUNING (machi/types.ts:146-162). Kept as a
 /// function returning a fresh map so callers can mutate per widget.
-Map<String, dynamic> machiTuningPayload() => <String, dynamic>{
-      'scene': 'auto',
-      'timeOfDay': 'auto',
-      'weather': 'auto',
-      'camera': 'default',
-      'views': <String, dynamic>{
-        'konbini': <String, dynamic>{
-          'azimuth': 0,
-          'elevation': 0,
-          'zoom': 1,
-          'panX': 0,
-          'panZ': 0,
-        },
-        'station': <String, dynamic>{
-          'azimuth': 0,
-          'elevation': 0,
-          'zoom': 1,
-          'panX': 0,
-          'panZ': 0,
-        },
-        'kowloon': <String, dynamic>{
-          'azimuth': 0,
-          'elevation': 0,
-          'zoom': 1,
-          'panX': 0,
-          'panZ': 0,
-        },
+Map<String, dynamic> machiTuningPayload([FoliaBGroupTunings? tunings]) {
+  final t = tunings ?? FoliaBGroupTunings.defaults;
+  const String style = 'machi';
+  Map<String, dynamic> view(String id) => <String, dynamic>{
+        'azimuth': t.d(style, 'views.$id.azimuth', 0),
+        'elevation': t.d(style, 'views.$id.elevation', 0),
+        'zoom': t.d(style, 'views.$id.zoom', 1),
+        'panX': 0,
+        'panZ': 0,
+      };
+  return <String, dynamic>{
+    'scene': t.s(style, 'scene', 'auto'),
+    'timeOfDay': t.s(style, 'timeOfDay', 'auto'),
+    'weather': t.s(style, 'weather', 'auto'),
+    'camera': t.s(style, 'camera', 'default'),
+    'views': <String, dynamic>{
+      'konbini': view('konbini'),
+      'station': view('station'),
+      'kowloon': view('kowloon'),
+    },
+    'motion': t.b(style, 'motion', false),
+    'motionSpeed': t.d(style, 'motionSpeed', 1),
+    // schema 存的是档位字符串（'8'），引擎读数值；按档位表转换，默认保持 8。
+    'aperture': switch (t.s(style, 'aperture', '8')) {
+      '1.4' => 1.4,
+      '2' => 2.0,
+      '2.8' => 2.8,
+      '4' => 4.0,
+      '5.6' => 5.6,
+      '11' => 11.0,
+      '16' => 16.0,
+      _ => 8.0,
+    },
+    'dof': t.d(style, 'dof', 1),
+    'dofRange': t.d(style, 'dofRange', 1),
+    'tiltShift': t.d(style, 'tiltShift', 0.3),
+    'focus': t.s(style, 'focus', 'center'),
+    'focusOffset': t.d(style, 'focusOffset', 0),
+    'simulatedBeat': t.b(style, 'simulatedBeat', true),
+    'quality': <String, dynamic>{
+      // schema 存的是档位字符串，引擎读数值；'global' 保持跟随全局。
+      'renderScale': switch (t.s(style, 'quality.renderScale', 'global')) {
+        '1' => 1.0,
+        '0.75' => 0.75,
+        '0.5' => 0.5,
+        _ => 'global',
       },
-      'motion': false,
-      'motionSpeed': 1,
-      'aperture': 8,
-      'dof': 1,
-      'dofRange': 1,
-      'tiltShift': 0.3,
-      'focus': 'center',
-      'focusOffset': 0,
-      'simulatedBeat': true,
-      'quality': <String, dynamic>{
-        'renderScale': 'global',
-        'antialias': 'global',
-        'shadows': 'high',
-        'reflections': 'high',
-        'glow': true,
-        'adaptive': true,
-        'revision': 2,
-      },
-    };
+      'antialias': t.s(style, 'quality.antialias', 'global'),
+      'shadows': t.s(style, 'quality.shadows', 'high'),
+      'reflections': t.s(style, 'quality.reflections', 'high'),
+      'glow': t.b(style, 'quality.glow', true),
+      'adaptive': true,
+      'revision': 2,
+    },
+  };
+}
 
 /// Bundle renderQuality shape (MACHI_BUNDLE_REPORT.md :58): scale 1 is a
 /// valid value and antialias 'auto' lets the engine pick its own path.
@@ -233,11 +243,14 @@ class _MachiStageWidgetState extends State<MachiStageWidget> {
   AudioBands _lastBands = const AudioBands.zero();
   late final String _initialSongId;
   late final FoliaTheme _initialTheme;
+  late FoliaBGroupTunings _initialTunings;
+  bool _tuningDirty = false;
 
   @override
   void initState() {
     _initialSongId = widget.stage.songId;
     _initialTheme = widget.stage.theme;
+    _initialTunings = widget.stage.bGroupTunings;
     super.initState();
     _readyTimeout = Timer(machiReadyTimeout, () {
       if (!_disposed && !_gate.isReady && mounted) {
@@ -292,6 +305,10 @@ class _MachiStageWidgetState extends State<MachiStageWidget> {
         _readyTimeout?.cancel();
         if (!_gate.isDestroyed) {
           _gate.markReady();
+          if (_tuningDirty) {
+            _tuningDirty = false;
+            _sendSetTuning();
+          }
           _sampleBands();
           if (mounted) setState(() {});
           // The engine only emits machi:ready *after* machi:init (see
@@ -337,7 +354,7 @@ class _MachiStageWidgetState extends State<MachiStageWidget> {
         'type': 'machi:init',
         'song': machiSongPayload(widget.stage),
         'theme': machiThemePayload(widget.stage.theme),
-        'tuning': machiTuningPayload(),
+        'tuning': machiTuningPayload(_initialTunings),
         'renderQuality': machiRenderQualityPayload(),
         'time': widget.stage.positionNow().inMilliseconds / 1000.0,
         'audioPower': _powerNow(),
@@ -358,12 +375,9 @@ class _MachiStageWidgetState extends State<MachiStageWidget> {
         'theme': machiThemePayload(widget.stage.theme),
       });
 
-  // Kept for parity with the machi:* protocol; tuning is currently static
-  // and travels with machi:init, so no call site exists yet.
-  // ignore: unused_element
   Future<void> _sendSetTuning() => _send(<String, dynamic>{
         'type': 'machi:setTuning',
-        'tuning': machiTuningPayload(),
+        'tuning': machiTuningPayload(_initialTunings),
       });
 
   double _powerNow() {
@@ -431,6 +445,16 @@ class _MachiStageWidgetState extends State<MachiStageWidget> {
     if (!identical(widget.stage.theme, _initialTheme)) {
       _initialTheme = widget.stage.theme;
       _sendSetTheme();
+    }
+    if (widget.stage.bGroupTunings != _initialTunings) {
+      _initialTunings = widget.stage.bGroupTunings;
+      // init payload 已在 ready 前发出；新的取值只能在 ready 后补发，
+      // 否则 _send 的 ready 门控会丢掉这一次调参。
+      if (_gate.canSend) {
+        _sendSetTuning();
+      } else {
+        _tuningDirty = true;
+      }
     }
   }
 

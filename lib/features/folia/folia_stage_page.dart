@@ -9,6 +9,7 @@ import '../player/player_controller.dart';
 import '../player/widgets/player_control_color.dart';
 import '../player/widgets/transport_bar.dart';
 import 'audio_analysis.dart';
+import 'folia_b_group_params.dart';
 import 'folia_chrome.dart';
 import 'folia_envelope_approximations.dart';
 import 'folia_semantic_colors.dart';
@@ -161,6 +162,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       classicTuning: ref.watch(classicTuningProvider),
       partitaTuning: ref.watch(partitaTuningProvider),
       tiltTuning: ref.watch(tiltTuningProvider),
+      // B 组 13 样式的统一调参表：抽屉改动即时重建 stage。
+      bGroupTunings: ref.watch(foliaBGroupTuningsProvider),
       // 封面图供通用背景的流体层用（蓝本 common 的 FluidBackground）。
       coverImage: ref.watch(playerArtworkProvider),
       // 统一近似包络源：每帧读最新频段的近似轨；未来可换成真分轨源。

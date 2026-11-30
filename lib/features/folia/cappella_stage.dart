@@ -909,7 +909,11 @@ class _CappellaStageWidgetState extends State<CappellaStageWidget>
     final stage = widget.stage;
     final positionMs = stage.positionNow().inMilliseconds;
     final theme = stage.theme;
-    final tuning = CappellaTuning.defaults; // 抽屉接入由主会话后续传入
+    final t = stage.bGroupTunings;
+    final tuning = CappellaTuning(
+      showEmoMessages: t.b('cappella', 'showEmoMessages', true),
+      animationIntensity: t.s('cappella', 'animationIntensity', 'normal'),
+    );
     final config = getCappellaIntensityConfig(tuning.animationIntensity);
     final motion = config.motion;
 

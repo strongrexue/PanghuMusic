@@ -963,6 +963,9 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         setState(() => _latestAnalysis = frame);
       });
     }
+    if (oldWidget.stage.bGroupTunings != widget.stage.bGroupTunings) {
+      _geometryCache.clear();
+    }
     // Ticker is intentionally always active (see initState); playback state
     // only affects the clock extrapolation in _nowMs().
   }
@@ -1006,7 +1009,8 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     double rx,
   ) {
     final fontPx = 72.0 * _fontScale;
-    final letterSpacingOffset = CladdaghTuning.defaults.letterSpacingOffset;
+    final letterSpacingOffset =
+        widget.stage.bGroupTunings.d('claddagh', 'letterSpacingOffset', 0.0);
     final key = '${line.startMs}|${line.endMs}|${line.text}|'
         '${size.width.round()}x${size.height.round()}|'
         '${fontPx.toStringAsFixed(1)}|${rx.toStringAsFixed(1)}|'
@@ -1141,7 +1145,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     required double activeBackOrbitFollow,
     required double centerVisualLength,
   }) {
-    final tuning = CladdaghTuning.defaults;
+    final t = widget.stage.bGroupTunings;
     final theme = widget.stage.theme;
     final fontPx = geo.fontPx;
 
@@ -1150,7 +1154,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     final scaleFactor = math.min(1 + vocalPower * 0.25, 1.25);
     final rx = geo.rx * scaleFactor;
 
-    final thetaRot = -(tuning.ellipseTiltDeg * math.pi) / 180;
+    final thetaRot = -(t.d('claddagh', 'ellipseTiltDeg', 30.0) * math.pi) / 180;
     final cosTheta = math.cos(thetaRot);
     final sinTheta = math.sin(thetaRot);
 
@@ -1274,7 +1278,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       final scale = claddaghGlyphScale(
         depth: depth,
         focus: focus,
-        focusScaleRatio: tuning.focusScaleRatio,
+        focusScaleRatio: t.d('claddagh', 'focusScaleRatio', 0.65),
         lengthScaleFactor: lengthScaleFactor,
         layoutScaleFactor: geo.scaleFactor,
       );
@@ -1336,6 +1340,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
+        final t = widget.stage.bGroupTunings;
         return CustomPaint(
           painter: _CladdaghPainter(
             stage: widget.stage,
@@ -1346,6 +1351,11 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
             lineOffset: _lineOffsetSpring.value,
             geometryFor: _geometryFor,
             framesForLine: _framesForLine,
+            positionX: t.d('claddagh', 'positionX', 0.0),
+            positionY: t.d('claddagh', 'positionY', 0.0),
+            radiusScale: t.d('claddagh', 'radiusScale', 1.0),
+            showAxisLine: t.b('claddagh', 'showAxisLine', true),
+            axisTiltDeg: 90 - t.d('claddagh', 'ellipseTiltDeg', 30.0),
           ),
           child: const SizedBox.expand(),
         );
@@ -1368,6 +1378,11 @@ class _CladdaghPainter extends CustomPainter {
     required this.lineOffset,
     required this.geometryFor,
     required this.framesForLine,
+    required this.positionX,
+    required this.positionY,
+    required this.radiusScale,
+    required this.showAxisLine,
+    required this.axisTiltDeg,
   });
 
   final FoliaStageContext stage;
@@ -1376,6 +1391,11 @@ class _CladdaghPainter extends CustomPainter {
   final double bass;
   final double vocal;
   final double lineOffset;
+  final double positionX;
+  final double positionY;
+  final double radiusScale;
+  final bool showAxisLine;
+  final double axisTiltDeg;
   final _RingLineGeometry Function(KaraokeLyricLine, Size, double) geometryFor;
   final List<CladdaghGlyphFrame> Function({
     required _RingLineGeometry geo,
@@ -1398,24 +1418,23 @@ class _CladdaghPainter extends CustomPainter {
     final lyrics = stage.lyrics;
     if (lyrics.isEmpty || size.width <= 0 || size.height <= 0) return;
 
-    final tuning = CladdaghTuning.defaults;
     final theme = stage.theme;
     final center = Offset(
-      size.width / 2 + tuning.positionX,
-      size.height / 2 + tuning.positionY,
+      size.width / 2 + positionX,
+      size.height / 2 + positionY,
     );
 
     // VisualizerCladdagh.tsx:187-188 — Rx = min(width*0.44, 560)*radiusScale.
     // Short-screen overflow is handled by the 30deg ellipse tilt instead of
     // shrinking Rx, so the ring keeps its full size on landscape phones.
-    final rx = math.min(size.width * 0.44, 560) * tuning.radiusScale;
+    final rx = math.min(size.width * 0.44, 560) * radiusScale;
 
     final activeIndex = lyrics.activeIndex(Duration(milliseconds: nowMs));
     final isChorus = false; // FoliaTheme carries no isChorus per line.
 
     // Axis line (VisualizerCladdagh.tsx:53,100-131): 300×4 gradient line,
     // normal tilt = 90 - ellipseTiltDeg, colour pulses with max(bass, vocal).
-    if (tuning.showAxisLine) {
+    if (showAxisLine) {
       _paintAxis(canvas, center, theme);
     }
 
@@ -1556,7 +1575,7 @@ class _CladdaghPainter extends CustomPainter {
   }
 
   void _paintAxis(Canvas canvas, Offset center, FoliaTheme theme) {
-    final centerNormalTiltDeg = 90 - CladdaghTuning.defaults.ellipseTiltDeg;
+    final centerNormalTiltDeg = axisTiltDeg;
     final fromColor = theme.primary;
     var toColor = theme.accent;
     if (toColor == fromColor) toColor = theme.secondaryColor;
@@ -1605,6 +1624,12 @@ class _CladdaghPainter extends CustomPainter {
       oldDelegate.vocal != vocal ||
       oldDelegate.lineOffset != lineOffset ||
       oldDelegate.size != size ||
+      oldDelegate.positionX != positionX ||
+      oldDelegate.positionY != positionY ||
+      oldDelegate.radiusScale != radiusScale ||
+      oldDelegate.showAxisLine != showAxisLine ||
+      oldDelegate.axisTiltDeg != axisTiltDeg ||
       oldDelegate.stage.theme != stage.theme ||
-      oldDelegate.stage.lyricsFont != stage.lyricsFont;
+      oldDelegate.stage.lyricsFont != stage.lyricsFont ||
+      oldDelegate.stage.bGroupTunings != stage.bGroupTunings;
 }

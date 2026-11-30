@@ -162,14 +162,17 @@ class PendoloLayout {
 }
 
 PendoloLayout resolvePendoloLayout(double width, double height,
-    {double radiusOffset = 0, bool mirror = PendoloTuning.mirror}) {
+    {double radiusOffset = 0,
+    bool mirror = PendoloTuning.mirror,
+    double arcRadius = PendoloTuning.arcRadius,
+    double arcAngleDeg = PendoloTuning.arcAngleDeg,
+    double wheelCenterX = PendoloTuning.wheelCenterX}) {
   final sideSign = mirror ? -1.0 : 1.0;
   final centerX = mirror
-      ? width * (1 - PendoloTuning.wheelCenterX)
-      : width * PendoloTuning.wheelCenterX;
+      ? width * (1 - wheelCenterX)
+      : width * wheelCenterX;
   final centerY = height * PendoloTuning.wheelCenterY;
-  final baseRadius =
-      math.min(width, height) * PendoloTuning.arcRadius + radiusOffset;
+  final baseRadius = math.min(width, height) * arcRadius + radiusOffset;
   final lyricRadiusOffset = math.min(width, height) * 0.06;
   final lyricRingRadius = baseRadius + lyricRadiusOffset;
   final maxItemX = centerX + baseRadius;
@@ -179,7 +182,7 @@ PendoloLayout resolvePendoloLayout(double width, double height,
         width * 0.46,
         mirror ? centerX - baseRadius - 48 : width - maxItemX - 48,
       ));
-  final totalArc = PendoloTuning.arcAngleDeg * math.pi / 180;
+  final totalArc = arcAngleDeg * math.pi / 180;
   return PendoloLayout(
     width: width,
     height: height,
@@ -228,6 +231,7 @@ List<PendoloLineItem> calculatePendoloWheelLayout({
   required List<double> lineBlockHeights,
   double escapementAngleOffsetRad = 0,
   bool mirror = PendoloTuning.mirror,
+  double activeScale = PendoloTuning.activeScale,
 }) {
   if (lines.isEmpty) return const <PendoloLineItem>[];
   final len = lines.length;
@@ -280,7 +284,7 @@ List<PendoloLineItem> calculatePendoloWheelLayout({
         math.pow(math.cos(rawAngle * 0.75), 2.5) *
             (1 - absDistance * 0.18));
     final scale = isActive
-        ? PendoloTuning.activeScale
+        ? activeScale
         : math.max(0.7, 1 - absDistance * 0.08);
     items.add(PendoloLineItem(
       index: i,
@@ -589,17 +593,21 @@ PendoloMotionFrame stepPendoloMotion(
 
 /// 歌词 ratchet 弹簧（VisualizerPendolo.tsx:349-364）。
 class PendoloSpring {
-  PendoloSpring({this.value = 0, this.target = 0})
+  PendoloSpring(
+      {this.value = 0,
+      this.target = 0,
+      this.tickSnappiness = PendoloTuning.tickSnappiness})
       : velocity = 0;
 
   double value;
   double target;
   double velocity;
+  double tickSnappiness;
 
   void step(double dt) {
     const mass = 0.8;
-    const stiffness = 180 * PendoloTuning.tickSnappiness;
-    final damping = (18 + 4 / math.max(0.5, PendoloTuning.tickSnappiness));
+    final stiffness = 180 * tickSnappiness;
+    final damping = (18 + 4 / math.max(0.5, tickSnappiness));
     final safeDt = dt.isFinite ? _clampDouble(dt, 0, 0.05) : 0;
     final accel = (-stiffness * (value - target) - damping * velocity) / mass;
     velocity += accel * safeDt;
@@ -1120,7 +1128,9 @@ class PendoloClockworkPainter extends CustomPainter {
     required this.background,
     required this.coverImage,
     required this.showGradient,
-  });
+    required this.showCover,
+    required this.decor,
+  }) : _m = decor == 'full' ? 1.0 : 0.6;
 
   final PendoloLayout layout;
   final PendoloClockworkAnchors anchors;
@@ -1131,8 +1141,11 @@ class PendoloClockworkPainter extends CustomPainter {
   final Color background;
   final ui.Image? coverImage;
   final bool showGradient;
+  final bool showCover;
+  final String decor;
 
-  static const double _m = 0.6; // decor='subtle' => multiplier 0.6
+  // 蓝本 buildPendoloClockworkPalette：full => 1.0，其余（subtle）=> 0.6。
+  final double _m;
 
   static Paint _stroke(Color c, double w) => Paint()
     ..style = PaintingStyle.stroke
@@ -1183,7 +1196,7 @@ class PendoloClockworkPainter extends CustomPainter {
       );
     }
     // 封面：蓝本默认 showCover=false；有图时按 coverRadius 圆裁切。
-    final image = coverImage;
+    final image = showCover ? coverImage : null;
     if (image != null) {
       canvas.save();
       canvas.clipPath(Path()
@@ -1197,7 +1210,7 @@ class PendoloClockworkPainter extends CustomPainter {
       );
       canvas.restore();
     }
-    if (PendoloTuning.decor == 'none') return;
+    if (decor == 'none') return;
 
     final p10 = _withAlpha(primary, 0.10 * _m);
     final p15 = _withAlpha(primary, 0.15 * _m);
@@ -1348,7 +1361,10 @@ class PendoloClockworkPainter extends CustomPainter {
       old.primary != primary ||
       old.accent != accent ||
       old.background != background ||
-      old.coverImage != coverImage;
+      old.coverImage != coverImage ||
+      old.showGradient != showGradient ||
+      old.showCover != showCover ||
+      old.decor != decor;
 }
 
 // ---------------------------------------------------------------------------
@@ -1549,7 +1565,8 @@ class PendoloLyricPainter extends CustomPainter {
       old.layout.baseRadius != layout.baseRadius ||
       old.primary != primary ||
       old.accent != accent ||
-      old.wave != wave;
+      old.wave != wave ||
+      old.lineGlow != lineGlow;
 }
 
 void _bindLyricLines(List<KaraokeLyricLine> lines) {
@@ -1615,6 +1632,7 @@ class _PendoloStageState extends State<PendoloStageWidget>
   PendoloClockworkAnchors? _anchors;
   PendoloGeometry? _geometry;
   int _geometryRadiusKey = -1;
+  String _geometryTuningKey = '';
   double _lastLayoutWidth = 0;
   double _lastLayoutHeight = 0;
   ui.Image? _coverImage;
@@ -1676,15 +1694,17 @@ class _PendoloStageState extends State<PendoloStageWidget>
     return _anchorMs + (wall - _anchorWallMs);
   }
 
-  void _ensureGeometry(PendoloLayout layout) {
+  void _ensureGeometry(PendoloLayout layout, String tuningKey) {
     if (_lastLayoutWidth == layout.width &&
         _lastLayoutHeight == layout.height &&
-        _geometryRadiusKey == layout.baseRadius.round()) {
+        _geometryRadiusKey == layout.baseRadius.round() &&
+        _geometryTuningKey == tuningKey) {
       return;
     }
     _lastLayoutWidth = layout.width;
     _lastLayoutHeight = layout.height;
     _geometryRadiusKey = layout.baseRadius.round();
+    _geometryTuningKey = tuningKey;
     _layout = layout;
     _anchors = resolvePendoloClockworkAnchors(layout);
     _geometry = PendoloGeometry(layout);
@@ -1706,6 +1726,20 @@ class _PendoloStageState extends State<PendoloStageWidget>
   @override
   Widget build(BuildContext context) {
     final theme = widget.stage.theme.resolveForBrightness(Theme.of(context).brightness);
+    final t = widget.stage.bGroupTunings;
+    final arcRadius = t.d('pendolo', 'arcRadius', 0.42);
+    final arcAngleDeg = t.d('pendolo', 'arcAngleDeg', 100.0);
+    final wheelCenterX = t.d('pendolo', 'wheelCenterX', 0.0);
+    final tickSnappiness = t.d('pendolo', 'tickSnappiness', 2.0);
+    final activeScale = t.d('pendolo', 'activeScale', 1.25);
+    final decor = t.s('pendolo', 'decor', 'subtle');
+    final centerGradient = t.b('pendolo', 'centerGradient', true);
+    final showCover = t.b('pendolo', 'cover', false);
+    final lineGlow = t.b('pendolo', 'lineGlow', false);
+    final mirror = t.b('pendolo', 'mirror', false);
+    final geometryTuningKey =
+        '$arcRadius|$arcAngleDeg|$wheelCenterX|$tickSnappiness|$activeScale|$decor|$centerGradient|$showCover|$lineGlow|$mirror';
+    _spring.tickSnappiness = tickSnappiness;
     final nowMs = _effectiveNowMs();
     final wall = DateTime.now().millisecondsSinceEpoch;
     final rawDt = (wall - _lastWallMs) / 1000;
@@ -1719,7 +1753,17 @@ class _PendoloStageState extends State<PendoloStageWidget>
       final width = math.max(1.0, constraints.maxWidth.isFinite ? constraints.maxWidth : 800.0);
       final height = math.max(1.0, constraints.maxHeight.isFinite ? constraints.maxHeight : 400.0);
       _requestCover();
-      _ensureGeometry(resolvePendoloLayout(width, height));
+      _ensureGeometry(
+        resolvePendoloLayout(
+          width,
+          height,
+          mirror: mirror,
+          arcRadius: arcRadius,
+          arcAngleDeg: arcAngleDeg,
+          wheelCenterX: wheelCenterX,
+        ),
+        geometryTuningKey,
+      );
 
       final layout = _layout;
       final anchors = _anchors!;
@@ -1759,7 +1803,7 @@ class _PendoloStageState extends State<PendoloStageWidget>
         }
         final main = _textCache.height(
             lines[i].text, baseStyle,
-            maxWidth: layout.availableTextWidth / PendoloTuning.activeScale);
+            maxWidth: layout.availableTextWidth / activeScale);
         final tracks = resolvePendoloSubtitleTracks(
             line: lines[i],
             mode: subtitle.subtitleContentMode,
@@ -1769,11 +1813,10 @@ class _PendoloStageState extends State<PendoloStageWidget>
         var extra = 0.0;
         for (final t in tracks) {
           extra += _textCache.height(t.text, subtitleStyle,
-                  maxWidth: layout.availableTextWidth /
-                      PendoloTuning.activeScale) +
+                  maxWidth: layout.availableTextWidth / activeScale) +
               t.gapEm * t.fontPx;
         }
-        blockHeights.add((main + extra) * PendoloTuning.activeScale);
+        blockHeights.add((main + extra) * activeScale);
       }
 
       _spring.target = target;
@@ -1812,6 +1855,8 @@ class _PendoloStageState extends State<PendoloStageWidget>
         targetLineIndex: target,
         layout: layout,
         lineBlockHeights: blockHeights,
+        mirror: mirror,
+        activeScale: activeScale,
       );
       final wheelRotationDeg =
           -(_spring.value - target) * layout.angleStepRad * 180 / math.pi;
@@ -1866,7 +1911,9 @@ class _PendoloStageState extends State<PendoloStageWidget>
           accent: accent,
           background: theme.background,
           coverImage: _coverImage,
-          showGradient: PendoloTuning.centerGradient,
+          showGradient: centerGradient,
+          showCover: showCover,
+          decor: decor,
         ),
         foregroundPainter: PendoloLyricPainter(
           layout: layout,
@@ -1880,7 +1927,7 @@ class _PendoloStageState extends State<PendoloStageWidget>
           wordColors: theme.wordColors,
           chorus: chorus,
           wave: wave,
-          lineGlow: PendoloTuning.lineGlow,
+          lineGlow: lineGlow,
         ),
         child: const SizedBox.expand(),
       );

@@ -2074,8 +2074,9 @@ class _LumiereStageState extends State<LumiereStageWidget>
   int _lastRawMs = -1;
   int? _pendingBackwardRawMs;
 
-  // 节目单缓存（歌词对象变化时重建）。
+  // 节目单缓存（歌词对象或抽屉调参变化时重建）。
   KaraokeLyrics? _cachedLyrics;
+  String _cachedPlanKey = '';
   List<LumiereShot> _shots = const <LumiereShot>[];
   final Map<String, _LumiereLineLayout> _layoutCache =
       <String, _LumiereLineLayout>{};
@@ -2164,8 +2165,19 @@ class _LumiereStageState extends State<LumiereStageWidget>
 
   // 节目单：段落 → 镜头 → 光位 / 转场，全部用确定性种子。
   void _ensurePlan(KaraokeLyrics lyrics) {
-    if (identical(_cachedLyrics, lyrics) && _shots.isNotEmpty) return;
+    final t = widget.stage.bGroupTunings;
+    final maxShotDuration = t.d('lumiere', 'maxShotDuration', 7.0);
+    final maxLinesPerShot = t.d('lumiere', 'maxLinesPerShot', 2.0).round();
+    final longLine = t.d('lumiere', 'longLine', 3.6);
+    final bridgeGap = t.d('lumiere', 'bridgeGap', 4.0);
+    final planKey = '$maxShotDuration|$maxLinesPerShot|$longLine|$bridgeGap';
+    if (identical(_cachedLyrics, lyrics) &&
+        _cachedPlanKey == planKey &&
+        _shots.isNotEmpty) {
+      return;
+    }
     _cachedLyrics = lyrics;
+    _cachedPlanKey = planKey;
     for (final _LumiereLineLayout layout in _layoutCache.values) {
       for (final TextPainter p in layout.unlit) {
         p.dispose();
@@ -2178,7 +2190,15 @@ class _LumiereStageState extends State<LumiereStageWidget>
 
     final List<LumiereLine> lines = lumiereLinesFrom(lyrics);
     final List<LumiereParagraph> paragraphs = lumiereParagraphs(lines);
-    final List<LumiereShot> shots = lumierePlanShots(paragraphs);
+    final List<LumiereShot> shots = lumierePlanShots(
+      paragraphs,
+      params: LumiereParams(
+        maxShotDuration: maxShotDuration,
+        maxLinesPerShot: maxLinesPerShot,
+        longLine: longLine,
+        bridgeGap: bridgeGap,
+      ),
+    );
     final String seed = widget.stage.songId;
     final double energy = _latestAnalysis?.bands.bass ?? 0;
     final List<LumiereProfile> recent = <LumiereProfile>[];

@@ -11,6 +11,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
+import 'folia_b_group_params.dart';
 import 'folia_smart_settings.dart';
 import 'folia_stage_registry.dart';
 import 'sonnet_mg.dart';
@@ -95,6 +96,7 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
     final classic = ref.watch(classicTuningProvider);
     final partita = ref.watch(partitaTuningProvider);
     final tilt = ref.watch(tiltTuningProvider);
+    final bGroupTunings = ref.watch(foliaBGroupTuningsProvider);
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
     );
@@ -166,6 +168,10 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                       await ref
                           .read(tiltTuningProvider.notifier)
                           .resetToDefaults();
+                      // 只重置当前样式的 B 组参数，不影响其它样式调的值。
+                      await ref
+                          .read(foliaBGroupTuningsProvider.notifier)
+                          .resetStyle(foliaStyleId);
                     },
                   ),
                   // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
@@ -210,7 +216,12 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                             'still' || 'blank' || 'prompt' => <Widget>[
                               const _Note('该样式没有动画参数'),
                             ],
-                            _ => [
+                            // B 组样式按统一 schema 渲染各自专属参数；
+                            // 商籁/sonnet 仍走下面商籁那一套。
+                            _ => kBGroupParamSpecs.containsKey(foliaStyleId)
+                                ? _bGroupParamWidgets(context, ref,
+                                    foliaStyleId, bGroupTunings)
+                                : [
                             _Group(
                               title: '动态与构图',
                               children: [
@@ -607,6 +618,87 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
         ),
       ),
     );
+  }
+
+  /// B 组样式：按统一 schema 渲染该样式专属的动画参数（表驱动）。
+  /// 不落商籁的 tuning 面板——用户明确反馈过 B 组仍显示商籁那套。
+  List<Widget> _bGroupParamWidgets(
+    BuildContext context,
+    WidgetRef ref,
+    String styleId,
+    FoliaBGroupTunings tunings,
+  ) {
+    final specs = kBGroupParamSpecs[styleId];
+    if (specs == null || specs.isEmpty) {
+      return const [_Note('该样式没有动画参数')];
+    }
+    final notifier = ref.read(foliaBGroupTuningsProvider.notifier);
+    return [
+      _Group(
+        title: '样式参数',
+        children: [
+          const _Note('只作用于当前样式，改动即时生效并自动保存。'),
+          for (final p in specs)
+            _bGroupParamWidget(context, styleId, tunings, notifier, p),
+        ],
+      ),
+    ];
+  }
+
+  Widget _bGroupParamWidget(
+    BuildContext context,
+    String styleId,
+    FoliaBGroupTunings tunings,
+    FoliaBGroupTuningsNotifier notifier,
+    FoliaParamSpec p,
+  ) {
+    switch (p.kind) {
+      case FoliaParamKind.slider:
+        final fallback = (p.defaultValue as num).toDouble();
+        final value = tunings.d(styleId, p.key, fallback);
+        final divisions = ((p.max - p.min) / p.step).round();
+        final digits = p.step >= 1 ? 0 : (p.step >= 0.1 ? 1 : 2);
+        String fmt(double v) {
+          final s = v.toStringAsFixed(digits);
+          return p.unit.isEmpty ? s : '$s${p.unit}';
+        }
+        return _SliderRow(
+          label: p.label,
+          value: value,
+          min: p.min,
+          max: p.max,
+          divisions: divisions < 1 ? 1 : divisions,
+          format: fmt,
+          onChanged: (v) => notifier.setValue(styleId, p.key, v),
+        );
+      case FoliaParamKind.toggle:
+        return _SwitchRow(
+          label: p.label,
+          value: tunings.b(styleId, p.key, p.defaultValue as bool),
+          onChanged: (v) => notifier.setValue(styleId, p.key, v),
+        );
+      case FoliaParamKind.options:
+        final value = tunings.s(styleId, p.key, p.defaultValue as String);
+        return _SegmentedRow<String>(
+          label: p.label,
+          value: value,
+          options: [
+            for (var i = 0; i < p.options.length; i++)
+              (
+                p.options[i],
+                i < p.optionLabels.length ? p.optionLabels[i] : p.options[i],
+              ),
+          ],
+          onChanged: (v) => notifier.setValue(styleId, p.key, v),
+        );
+      case FoliaParamKind.text:
+        return _BGroupTextFieldRow(
+          label: p.label,
+          value: tunings.s(styleId, p.key, p.defaultValue as String),
+          maxLength: p.maxLength ?? 120,
+          onChanged: (v) => notifier.setValue(styleId, p.key, v),
+        );
+    }
   }
 
   List<Widget> _fumeParams(
@@ -1776,6 +1868,79 @@ class _SegmentedRow<T> extends StatelessWidget {
             segments: options,
             value: value,
             onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// B 组 text 类参数（如 monet.customDescription）：显示为单行输入框。
+/// 失焦或提交时保存，避免每敲一个字都写 SP + 重建舞台。
+class _BGroupTextFieldRow extends StatefulWidget {
+  const _BGroupTextFieldRow({
+    required this.label,
+    required this.value,
+    required this.maxLength,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String value;
+  final int maxLength;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_BGroupTextFieldRow> createState() => _BGroupTextFieldRowState();
+}
+
+class _BGroupTextFieldRowState extends State<_BGroupTextFieldRow> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.value);
+  }
+
+  @override
+  void didUpdateWidget(covariant _BGroupTextFieldRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && _controller.text != widget.value) {
+      _controller.text = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _commit() {
+    final v = _controller.text;
+    if (v != widget.value) widget.onChanged(v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.label, style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _controller,
+            maxLength: widget.maxLength,
+            decoration: InputDecoration(
+              border: const OutlineInputBorder(),
+              isDense: true,
+              hintText: '留空用默认',
+            ),
+            onSubmitted: (_) => _commit(),
+            onEditingComplete: _commit,
           ),
         ],
       ),

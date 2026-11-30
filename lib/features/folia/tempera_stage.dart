@@ -869,7 +869,13 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
     final theme = widget.stage.theme.resolveForBrightness(
       Theme.of(context).brightness,
     );
-    final tuning = TemperaTuning.defaults;
+    final t = widget.stage.bGroupTunings;
+    final glyphMotion = t.d('tempera', 'glyphMotion', 1);
+    final postProcessVignette = t.d('tempera', 'postProcessVignette', 0.85);
+    final textInversion = t.b('tempera', 'textInversion', true);
+    final showBlocks = t.b('tempera', 'showBlocks', true);
+    final showDecor = t.b('tempera', 'showDecor', true);
+    final showCornerMarks = t.b('tempera', 'showCornerMarks', true);
     final seed = temperaHashSeed(widget.stage.songId);
     final shots = compileTemperaShots(lyrics, seed: seed);
     final shotIndex = _activeShotIndex(shots, nowMs);
@@ -937,7 +943,7 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
       final centerX = width / 2 + cursorX + glyphW / 2;
       final textPoint = Offset(centerX, centerY);
       final backdrop = composition.backdropAt(textPoint, theme.background);
-      final inkColor = tuning.textInversion
+      final inkColor = textInversion
           ? temperaPickTone(
               backdrop: backdrop,
               ink: theme.primary,
@@ -950,7 +956,7 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
           left: centerX - glyphW / 2,
           top: centerY - fontPx,
           child: Transform.scale(
-            scale: scale * tuning.glyphMotion,
+            scale: scale * glyphMotion,
             alignment: Alignment.center,
             child: Opacity(
               opacity: alpha,
@@ -977,16 +983,16 @@ class _TemperaStageWidgetState extends State<TemperaStageWidget>
     return SizedBox.expand(
       child: Stack(
         children: <Widget>[
-          if (tuning.showBlocks)
+          if (showBlocks)
             CustomPaint(
               painter: _TemperaScenePainter(
                 composition: composition,
                 motion: motion,
                 blots: blots,
                 accent: theme.accent,
-                showDecor: tuning.showDecor,
-                showCornerMarks: tuning.showCornerMarks,
-                vignetteStrength: tuning.postProcessVignette,
+                showDecor: showDecor,
+                showCornerMarks: showCornerMarks,
+                vignetteStrength: postProcessVignette,
               ),
               size: Size.infinite,
             ),

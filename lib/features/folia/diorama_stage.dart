@@ -970,7 +970,21 @@ class _DioramaStageWidgetState extends State<DioramaStageWidget>
     final activeIndex = widget.stage.lyrics.activeIndex(
       Duration(milliseconds: nowMs),
     );
-    final tuning = DioramaTuning.defaults;
+    final t = widget.stage.bGroupTunings;
+    final tuning = DioramaTuning(
+      cameraSpeed: t.d('diorama', 'cameraSpeed', 1.0),
+      motionAmount: t.d('diorama', 'motionAmount', 1.0),
+      audioReactivity: t.d('diorama', 'audioReactivity', 0.8),
+      particleDensity: t.get<int>('diorama', 'particleDensity', 576),
+      particleScale: t.d('diorama', 'particleScale', 1.0),
+      fogNear: t.d('diorama', 'fogNear', 12.0),
+      fogFar: t.d('diorama', 'fogFar', 30.0),
+      fontPx: t.d('diorama', 'fontPx', 0.62),
+      glowEnabled: t.b('diorama', 'glowEnabled', true),
+      soulEnabled: t.b('diorama', 'soulEnabled', false),
+      soulIntensity: t.d('diorama', 'soulIntensity', 1.0),
+      keywordColoringEnabled: t.b('diorama', 'keywordColoringEnabled', true),
+    );
     final glyphs = _glyphsFor(activeIndex);
     final line = activeIndex >= 0 && activeIndex < lines.length
         ? lines[activeIndex]

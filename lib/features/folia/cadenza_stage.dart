@@ -992,7 +992,8 @@ class _CadenzaStageWidgetState extends State<CadenzaStageWidget>
   void didUpdateWidget(covariant CadenzaStageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.stage.lyrics != widget.stage.lyrics ||
-        oldWidget.stage.lyricsFont != widget.stage.lyricsFont) {
+        oldWidget.stage.lyricsFont != widget.stage.lyricsFont ||
+        oldWidget.stage.bGroupTunings != widget.stage.bGroupTunings) {
       _layoutCache.clear();
       _animated.clear();
     }
@@ -1358,7 +1359,17 @@ class _CadenzaStageWidgetState extends State<CadenzaStageWidget>
     );
   }
 
-  CadenzaTuning _tuning() => CadenzaTuning.defaults;
+  CadenzaTuning _tuning() {
+    final t = widget.stage.bGroupTunings;
+    return CadenzaTuning(
+      fontScale: t.d('cadenza', 'fontScale', 1.12),
+      widthRatio: t.d('cadenza', 'widthRatio', 0.72),
+      motionAmount: t.d('cadenza', 'motionAmount', 1.0),
+      glowIntensity: t.d('cadenza', 'glowIntensity', 1.0),
+      haloBreathStrength: t.d('cadenza', 'haloBreathStrength', 1.0),
+      scatterDriftStrength: t.d('cadenza', 'scatterDriftStrength', 1.0),
+    );
+  }
 
   FoliaEnvelopeSnapshot _approxEnvelope() {
     final bands = _latestFrame?.bands;

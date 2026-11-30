@@ -454,7 +454,8 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
   void didUpdateWidget(covariant HanabiStageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.stage.lyrics != widget.stage.lyrics ||
-        oldWidget.stage.songId != widget.stage.songId) {
+        oldWidget.stage.songId != widget.stage.songId ||
+        oldWidget.stage.bGroupTunings != widget.stage.bGroupTunings) {
       _burstCache.clear();
     }
   }
@@ -503,18 +504,30 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     final h = math.max(size.height, 1).toDouble();
     final lyrics = widget.stage.lyrics;
     final accent = widget.stage.theme.accent;
+    final t = widget.stage.bGroupTunings;
+    final colorMode = t.s('hanabi', 'colorMode', 'mixed');
+    final textOnly = t.b('hanabi', 'textOnly', false);
+    final skyOpacity = t.d('hanabi', 'sky', 0.85);
+    final blockOpacity = t.d('hanabi', 'blockOpacity', 1);
+    final textMotion = t.d('hanabi', 'textMotion', 1);
+    final sparkAmount = t.d('hanabi', 'sparkAmount', 1);
+    final glow = t.d('hanabi', 'glow', 1);
+    final bloom = t.d('hanabi', 'bloom', 0.8);
+    final chorusBloom = t.d('hanabi', 'chorusBloom', 1.3);
 
     // Base night sky (always behind the lyric layer).
     final sky = CustomPaint(
-      painter: _HanabiSkyPainter(hanabiSkyColors(accent)),
+      painter: _HanabiSkyPainter(hanabiSkyColors(accent), skyOpacity),
       size: Size.infinite,
       isComplex: true,
     );
-    if (lyrics.isEmpty) return SizedBox.expand(child: sky);
+    if (lyrics.isEmpty) {
+      return SizedBox.expand(child: textOnly ? const SizedBox.expand() : sky);
+    }
 
     final index = lyrics.activeIndex(Duration(milliseconds: nowMs.toInt()));
     if (index < 0 || index >= lyrics.lines.length) {
-      return SizedBox.expand(child: sky);
+      return SizedBox.expand(child: textOnly ? const SizedBox.expand() : sky);
     }
     final line = lyrics.lines[index];
 
@@ -532,12 +545,27 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     final seed = hanabiFnv1a('${widget.stage.songId}|$index|${line.text}');
     final tSec = (nowMs - line.startMs) / 1000;
     final liveParticles = <_LiveParticle>[];
-    final palette = <Color>[
-      accent,
-      widget.stage.theme.primary,
-      const Color(0xFFFFD98A),
-      const Color(0xFFFF8FB1),
+    const presetSparkColors = <Color>[
+      Color(0xFFFFD98A),
+      Color(0xFFFF8FB1),
+      Color(0xFF8FD3FF),
+      Color(0xFFFF6B57),
     ];
+    final palette = switch (colorMode) {
+      'vivid' => presetSparkColors,
+      'theme' => <Color>[
+        accent,
+        widget.stage.theme.primary,
+        widget.stage.theme.secondaryColor,
+        accent,
+      ],
+      _ => <Color>[
+        accent,
+        widget.stage.theme.primary,
+        const Color(0xFFFFD98A),
+        const Color(0xFFFF8FB1),
+      ],
+    };
     for (var shot = 0; shot < 3; shot++) {
       final shotSeed = seed + shot * 7919;
       final tau = tSec - shot * 0.55;
@@ -545,8 +573,9 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
       final cx = w * (0.25 + 0.25 * hanabiSeededUnit(shotSeed, 5));
       final cy = h * (0.30 + 0.14 * hanabiSeededUnit(shotSeed, 6));
       final color = palette[shotSeed % palette.length];
-      final count = (72 + shot * 12 + (chorus * 24).round())
-          .clamp(36, hanabiMaxParticlesPerShot);
+      final count = ((72 + shot * 12 + chorus * 24) * sparkAmount)
+          .round()
+          .clamp(0, hanabiMaxParticlesPerShot);
       for (final p in _burstFor(shotSeed, Offset(cx, cy), color, count: count)) {
         liveParticles.add(_LiveParticle(p, tau));
       }
@@ -638,6 +667,9 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         rotation = motion * -12;
         lift = -motion * 18;
       }
+      scale = 1 + (scale - 1) * textMotion;
+      rotation *= textMotion;
+      lift *= textMotion;
 
       final left = w / 2 - totalW / 2 + i * charW;
       final top = focusY - baseFont + lift;
@@ -651,6 +683,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
             color: color,
             style: block,
             alpha: alpha,
+            opacity: blockOpacity,
           ),
         );
       }
@@ -690,38 +723,43 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
 
     // Bloom approximation: MaskFilter.blur + ColorFilter keeps the hue
     // (report §3/§6 — no .frag shader this round).
-    final bloomSigma = 6 + 10 * chorus;
+    // Schema defaults are bloom=0.8 / chorusBloom=1.3; the original
+    // hardcoded 6 + 10 * chorus is preserved when both are at default.
+    final bloomSigma =
+        (6 + 10 * chorus) * (bloom / 0.8) * (chorusBloom / 1.3);
 
     return SizedBox.expand(
       child: Stack(
         children: <Widget>[
-          sky,
-          Transform.rotate(
-            angle: beat.rotation,
-            alignment: Alignment.center,
-            child: Transform.scale(
-              scale: beat.scale,
+          if (!textOnly) sky,
+          if (textOnly) ...wordWidgets else
+            Transform.rotate(
+              angle: beat.rotation,
               alignment: Alignment.center,
-              child: Stack(
-                children: <Widget>[
-                  CustomPaint(
-                    painter: _HanabiParticlePainter(
-                      liveParticles,
-                      blurSigma: bloomSigma,
-                    ),
-                    size: Size.infinite,
-                    isComplex: true,
-                  ),
-                  if (blockSpecs.isNotEmpty)
+              child: Transform.scale(
+                scale: beat.scale,
+                alignment: Alignment.center,
+                child: Stack(
+                  children: <Widget>[
                     CustomPaint(
-                      painter: _HanabiBlockPainter(blockSpecs),
+                      painter: _HanabiParticlePainter(
+                        liveParticles,
+                        blurSigma: bloomSigma,
+                        glow: glow,
+                      ),
                       size: Size.infinite,
+                      isComplex: true,
                     ),
-                  ...wordWidgets,
-                ],
+                    if (blockSpecs.isNotEmpty)
+                      CustomPaint(
+                        painter: _HanabiBlockPainter(blockSpecs),
+                        size: Size.infinite,
+                      ),
+                    ...wordWidgets,
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -746,6 +784,7 @@ class _BlockSpec {
     required this.color,
     required this.style,
     required this.alpha,
+    required this.opacity,
   });
 
   final double left;
@@ -755,19 +794,21 @@ class _BlockSpec {
   final Color color;
   final HanabiBlockStyle style;
   final double alpha;
+  final double opacity;
 }
 
 class _HanabiSkyPainter extends CustomPainter {
-  const _HanabiSkyPainter(this.colors);
+  const _HanabiSkyPainter(this.colors, this.opacity);
 
   final List<Color> colors;
+  final double opacity;
 
   @override
   void paint(Canvas canvas, Size size) {
     final gradient = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: colors,
+      colors: colors.map((c) => c.withValues(alpha: opacity)).toList(),
       stops: const <double>[0, 0.36, 0.68, 1],
     );
     canvas.drawRect(
@@ -777,14 +818,20 @@ class _HanabiSkyPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HanabiSkyPainter old) => old.colors != colors;
+  bool shouldRepaint(_HanabiSkyPainter old) =>
+      old.colors != colors || old.opacity != opacity;
 }
 
 class _HanabiParticlePainter extends CustomPainter {
-  const _HanabiParticlePainter(this.particles, {required this.blurSigma});
+  const _HanabiParticlePainter(
+    this.particles, {
+    required this.blurSigma,
+    required this.glow,
+  });
 
   final List<_LiveParticle> particles;
   final double blurSigma;
+  final double glow;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -802,16 +849,17 @@ class _HanabiParticlePainter extends CustomPainter {
       final pos = p.positionAt(tau, 1.6);
       final radius = p.radius * (0.8 + 0.5 * fade);
       final alpha = fade * fade;
+      final lit = _hanabiClamp(alpha * glow, 0, 1);
       if (p.asStar) {
         // Four-corner star via two crossing elongated diamonds.
         final paint = Paint()
-          ..color = p.color.withValues(alpha: alpha)
+          ..color = p.color.withValues(alpha: lit)
           ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.4);
         _drawStar(canvas, pos, radius * 3.2, paint);
       } else {
         final shader = RadialGradient(
           colors: <Color>[
-            p.color.withValues(alpha: alpha),
+            p.color.withValues(alpha: lit),
             p.color.withValues(alpha: 0),
           ],
         ).createShader(Rect.fromCircle(center: pos, radius: radius * 3));
@@ -829,7 +877,7 @@ class _HanabiParticlePainter extends CustomPainter {
       canvas.drawCircle(
         pos,
         radius * 1.4,
-        Paint()..color = p.color.withValues(alpha: alpha * 0.5),
+        Paint()..color = p.color.withValues(alpha: lit * 0.5),
       );
       canvas.restore();
     }
@@ -862,7 +910,7 @@ class _HanabiBlockPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     for (final s in specs) {
       final rect = Rect.fromLTWH(s.left, s.top, s.width, s.height);
-      final fill = s.color.withValues(alpha: 0.26 * s.alpha);
+      final fill = s.color.withValues(alpha: 0.26 * s.alpha * s.opacity);
       final paint = Paint()..color = fill;
       switch (s.style) {
         case HanabiBlockStyle.none:
@@ -902,7 +950,8 @@ class _HanabiBlockPainter extends CustomPainter {
               s.width - 4,
               s.height * 0.5 - 2,
             ),
-            paint..color = s.color.withValues(alpha: 0.4 * s.alpha),
+            paint..color =
+                s.color.withValues(alpha: 0.4 * s.alpha * s.opacity),
           );
           break;
         case HanabiBlockStyle.pill:
@@ -947,7 +996,7 @@ class _HanabiBlockPainter extends CustomPainter {
             Paint()
               ..style = PaintingStyle.stroke
               ..strokeWidth = 1.5
-              ..color = s.color.withValues(alpha: 0.7 * s.alpha),
+              ..color = s.color.withValues(alpha: 0.7 * s.alpha * s.opacity),
           );
           break;
         case HanabiBlockStyle.glow:

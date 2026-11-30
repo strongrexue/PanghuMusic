@@ -1615,7 +1615,8 @@ class _MetaphorStageWidgetState extends State<MetaphorStageWidget>
     }
     if (oldWidget.stage.lyrics != widget.stage.lyrics ||
         oldWidget.stage.songId != widget.stage.songId ||
-        oldWidget.stage.lyricsFont != widget.stage.lyricsFont) {
+        oldWidget.stage.lyricsFont != widget.stage.lyricsFont ||
+        oldWidget.stage.bGroupTunings != widget.stage.bGroupTunings) {
       _programKey = null;
       _cacheKey = '';
       _rebuildProgram();
@@ -1623,12 +1624,19 @@ class _MetaphorStageWidgetState extends State<MetaphorStageWidget>
   }
 
   void _rebuildProgram() {
-    final key = '${widget.stage.songId}:${widget.stage.lyrics.lines.length}:${widget.stage.lyricsFont.fontStyle}';
+    final t = widget.stage.bGroupTunings;
+    final cutPace = t.d('metaphor', 'cutPace', 1.0);
+    final negative = t.b('metaphor', 'negative', true);
+    final transitions = t.b('metaphor', 'transitions', true);
+    final key = '${widget.stage.songId}:${widget.stage.lyrics.lines.length}:${widget.stage.lyricsFont.fontStyle}:$cutPace:$negative:$transitions';
     if (_programKey == key && _metaphorProgram != null) return;
     _programKey = key;
     _metaphorProgram = compileMetaphorProgram(
       widget.stage.lyrics.lines,
       seed: metaphorHashSeed(widget.stage.songId),
+      cutPace: cutPace,
+      negative: negative,
+      transitions: transitions,
     );
   }
 
@@ -2168,8 +2176,15 @@ class _MetaphorStageWidgetState extends State<MetaphorStageWidget>
       final shot = findMetaphorShot(cue, resolveMetaphorCueTime(cue, time));
       final pose = metaphorPlannedPose(shot: shot, time: time, layout: _layout!, aspect: aspect);
       _renderField(size, pose, cue, time);
-      final params = metaphorDevelopParams(time: time, audio: _audio, shot: shot)
-          .withFlood(metaphorTransitionFlood(program, index, time));
+      final t = widget.stage.bGroupTunings;
+      final params = metaphorDevelopParams(
+        time: time,
+        audio: _audio,
+        shot: shot,
+        flow: t.d('metaphor', 'flow', 1.0),
+        grain: t.d('metaphor', 'grain', 1.0),
+        halftone: t.d('metaphor', 'halftone', 1.0),
+      ).withFlood(metaphorTransitionFlood(program, index, time));
       return CustomPaint(
         size: size,
         painter: _MetaphorPainter(palette: _palette, params: params, onPaint: _paintDevelop),

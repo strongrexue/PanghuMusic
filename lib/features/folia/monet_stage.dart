@@ -724,6 +724,25 @@ class _MonetStageState extends State<MonetStageWidget>
             cover: _coverUiImage,
             smoothBars: _smoothBars,
             tickMs: DateTime.now().millisecondsSinceEpoch,
+            lyricFontScale: MonetTuning(
+              fontScale: widget.stage.bGroupTunings.d('monet', 'fontScale', 1.2),
+            ).clampedFontScale,
+            mirrorLayout:
+                widget.stage.bGroupTunings.b('monet', 'mirrorLayout', false),
+            keywordColoringEnabled: widget.stage.bGroupTunings.b(
+                'monet', 'keywordColoringEnabled', true),
+            showDescription:
+                widget.stage.bGroupTunings.b('monet', 'showDescription', true),
+            customDescription: widget.stage.bGroupTunings.s(
+                'monet', 'customDescription', ''),
+            showAudioVisualization: widget.stage.bGroupTunings.b(
+                'monet', 'showAudioVisualization', true),
+            audioStyle:
+                widget.stage.bGroupTunings.s('monet', 'audioStyle', 'bar'),
+            portraitStyle:
+                widget.stage.bGroupTunings.s('monet', 'portraitStyle', 'square'),
+            backgroundOverlayOpacity: widget.stage.bGroupTunings.d(
+                'monet', 'backgroundOverlayOpacity', 0.74),
           ),
         );
       },
@@ -744,6 +763,15 @@ class _MonetPainter extends CustomPainter {
     required this.cover,
     required this.smoothBars,
     required this.tickMs,
+    required this.lyricFontScale,
+    required this.mirrorLayout,
+    required this.keywordColoringEnabled,
+    required this.showDescription,
+    required this.customDescription,
+    required this.showAudioVisualization,
+    required this.audioStyle,
+    required this.portraitStyle,
+    required this.backgroundOverlayOpacity,
   });
 
   final FoliaStageContext stage;
@@ -757,12 +785,18 @@ class _MonetPainter extends CustomPainter {
   final ui.Image? cover;
   final List<double> smoothBars;
   final int tickMs;
+  final double lyricFontScale;
+  final bool mirrorLayout;
+  final bool keywordColoringEnabled;
+  final bool showDescription;
+  final String customDescription;
+  final bool showAudioVisualization;
+  final String audioStyle;
+  final String portraitStyle;
+  final double backgroundOverlayOpacity;
 
-  late final MonetTuning _tuning = MonetTuning.defaults;
-  late final MonetBackgroundTuning _bg = MonetBackgroundTuning.defaults;
   late final FoliaLyricsFontSettings _font = stage.lyricsFont;
   late final FoliaSubtitleSettings _sub = stage.subtitleSettings;
-  late final bool _mirror = _tuning.mirrorLayout;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -770,7 +804,7 @@ class _MonetPainter extends CustomPainter {
     final h = size.height;
     final innerWidth = math.min(w, 1280.0);
     final large = monetResolveLargeScreenScale(w);
-    final fs = _tuning.clampedFontScale * _font.fontScale;
+    final fs = lyricFontScale * _font.fontScale;
     final lyricFontPx = monetResolveClampFontPx(1.34, 2.75, 2.28, innerWidth) *
         fs *
         large;
@@ -796,7 +830,8 @@ class _MonetPainter extends CustomPainter {
     final rowWidth = math.min(w, rowMax);
     final rowLeft = (w - rowWidth) / 2;
     final textFrac = 0.58;
-    final textX = _mirror ? rowLeft + rowWidth * (1 - textFrac) : rowLeft;
+    final textX =
+        mirrorLayout ? rowLeft + rowWidth * (1 - textFrac) : rowLeft;
     final textW = rowWidth * textFrac;
     final portraitW = math.min(rowWidth * 0.32, 430 * large);
 
@@ -840,18 +875,18 @@ class _MonetPainter extends CustomPainter {
     canvas.restore();
 
     // Portrait column.
-    final portraitX = _mirror
+    final portraitX = mirrorLayout
         ? rowLeft
         : rowLeft + rowWidth - portraitW;
     _drawPortrait(canvas, portraitX, h * 0.12, portraitW, h * 0.72);
 
     // Description capsule.
-    if (_tuning.showDescription) {
+    if (showDescription) {
       _drawDescription(canvas, textX, h * 0.90, textW, fontFamily, large);
     }
 
     // Spectrum overlay.
-    if (_tuning.showAudioVisualization && _tuning.audioStyle == 'bar') {
+    if (showAudioVisualization && audioStyle == 'bar') {
       _drawSpectrum(canvas, size);
     }
 
@@ -921,7 +956,7 @@ class _MonetPainter extends CustomPainter {
           cover!, src, dst, Paint()..filterQuality = FilterQuality.medium);
       canvas.restore();
     }
-    final overlay = _bg.backgroundOverlayOpacity;
+    final overlay = backgroundOverlayOpacity;
     final grad = LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
@@ -1070,7 +1105,7 @@ class _MonetPainter extends CustomPainter {
     final filled = monetResolveFillWidth(timeSec, start, end,
         monetMeasureGraphemeOffsets(text, baseStyle, TextDirection.ltr));
     if (filled > 0.5) {
-      final brightColor = _tuning.keywordColoringEnabled
+      final brightColor = keywordColoringEnabled
           ? resolveFoliaWordColor(
               text.trim(),
               theme.wordColors,
@@ -1143,7 +1178,7 @@ class _MonetPainter extends CustomPainter {
 
   void _drawPortrait(Canvas canvas, double x, double y, double w, double h) {
     if (cover == null) return;
-    final square = _tuning.portraitStyle == 'square';
+    final square = portraitStyle == 'square';
     final rect = square
         ? Rect.fromLTWH(x, y, w, w)
         : Rect.fromLTWH(x, y, w, h);
@@ -1162,8 +1197,8 @@ class _MonetPainter extends CustomPainter {
 
   void _drawDescription(
       Canvas canvas, double x, double y, double w, String family, double large) {
-    final desc = _tuning.customDescription.isNotEmpty
-        ? _tuning.customDescription
+    final desc = customDescription.isNotEmpty
+        ? customDescription
         : '歌曲描述';
     final style = _style(13 * large, _monetFontFamilies('sans', null, const []),
         color: theme.primary.withValues(alpha: 0.9));
@@ -1222,5 +1257,14 @@ class _MonetPainter extends CustomPainter {
       old.tickMs != tickMs ||
       old.cover != cover ||
       old.bands != bands ||
-      old.power != power;
+      old.power != power ||
+      old.lyricFontScale != lyricFontScale ||
+      old.mirrorLayout != mirrorLayout ||
+      old.keywordColoringEnabled != keywordColoringEnabled ||
+      old.showDescription != showDescription ||
+      old.customDescription != customDescription ||
+      old.showAudioVisualization != showAudioVisualization ||
+      old.audioStyle != audioStyle ||
+      old.portraitStyle != portraitStyle ||
+      old.backgroundOverlayOpacity != backgroundOverlayOpacity;
 }

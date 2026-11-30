@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../player/lyric_parser.dart';
 import 'audio_analysis.dart';
+import 'folia_b_group_params.dart';
 import 'folia_envelope_approximations.dart';
 import 'folia_smart_settings.dart';
 import 'folia_theme.dart';
@@ -50,9 +51,10 @@ class FoliaStageContext {
     this.classicTuning = const ClassicTuning(),
     this.partitaTuning = const PartitaTuning(),
     this.tiltTuning = const TiltTuning(),
+    FoliaBGroupTunings? bGroupTunings,
     this.coverImage,
     this.envelopeSource,
-  });
+  }) : bGroupTunings = bGroupTunings ?? const FoliaBGroupTunings();
 
   final KaraokeLyrics lyrics;
   final FoliaTheme theme;
@@ -100,6 +102,11 @@ class FoliaStageContext {
   final ClassicTuning classicTuning;
   final PartitaTuning partitaTuning;
   final TiltTuning tiltTuning;
+
+  /// B 组 13 样式的统一调参表（表驱动，见 folia_b_group_params.dart）：
+  /// 舞台页从 foliaBGroupTuningsProvider 取当前值传入；
+  /// 调参时舞台实时重建，各 stage 按 key 读取替换硬编码默认值。
+  final FoliaBGroupTunings bGroupTunings;
 
   /// 当前歌曲的封面图（蓝本 common 的 FluidBackground 用它画
   /// 模糊封面层；无封面时流体层只画主题色渐变）。

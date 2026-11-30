@@ -208,6 +208,11 @@ class _NebbiaStageState extends State<NebbiaStageWidget>
   @override
   Widget build(BuildContext context) {
     final stage = widget.stage;
+    final bGroup = stage.bGroupTunings;
+    final writeSpeed = bGroup.d('nebbia', 'writeSpeed', kNebbiaDefaultWriteSpeed);
+    // schema 默认值已按蓝本上限从旧常量 7 改为 6，抽屉默认与无调参时保持一致。
+    final holdSec = bGroup.d('nebbia', 'holdSec', 6.0);
+    final refogSec = bGroup.d('nebbia', 'refogSec', kNebbiaDefaultRefogSec);
     final size = MediaQuery.sizeOf(context);
     final theme = stage.theme.resolveForBrightness(Theme.of(context).brightness);
     final position = stage.positionNow();
@@ -297,6 +302,9 @@ class _NebbiaStageState extends State<NebbiaStageWidget>
               seed: seed,
               paused: paused,
               drops: _dropletsFor(seed, slices.length),
+              writeSpeed: writeSpeed,
+              holdSec: holdSec,
+              refogSec: refogSec,
             ),
             child: const SizedBox.expand(),
           ),
@@ -729,6 +737,9 @@ class _NebbiaWritingPainter extends CustomPainter {
     required this.seed,
     required this.paused,
     required this.drops,
+    required this.writeSpeed,
+    required this.holdSec,
+    required this.refogSec,
   });
 
   final KaraokeLyricLine line;
@@ -741,6 +752,9 @@ class _NebbiaWritingPainter extends CustomPainter {
   final int seed;
   final bool paused;
   final List<_Droplet> drops;
+  final double writeSpeed;
+  final double holdSec;
+  final double refogSec;
 
   @override
   void paint(Canvas canvas, Size canvasSize) {
@@ -750,10 +764,10 @@ class _NebbiaWritingPainter extends CustomPainter {
     final fogStartMs = nebbiaFogStartMs(
       endMs,
       nextStartMs,
-      kNebbiaDefaultHoldSec,
+      holdSec,
     );
-    final refogMs = kNebbiaDefaultRefogSec * 1000;
-    final writeSec = nebbiaWriteSeconds(slices.length, kNebbiaDefaultWriteSpeed);
+    final refogMs = refogSec * 1000;
+    final writeSec = nebbiaWriteSeconds(slices.length, writeSpeed);
 
     for (var i = 0; i < slices.length; i++) {
       final slice = slices[i];
@@ -850,6 +864,9 @@ class _NebbiaWritingPainter extends CustomPainter {
       old.line != line ||
       old.positionMs != positionMs ||
       old.paused != paused ||
+      old.writeSpeed != writeSpeed ||
+      old.holdSec != holdSec ||
+      old.refogSec != refogSec ||
       (old.energy - energy).abs() > 0.02;
 }
 
