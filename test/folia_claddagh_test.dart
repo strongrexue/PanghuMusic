@@ -496,4 +496,102 @@ void main() {
     expect(claddaghGlowFor(focus: 0.1, charProgress: 1).radius, 0);
   });
 
+  test('claddaghRadiusCap：矮屏按高度收紧，宽屏按 560 上限', () {
+    // 1280x720 横屏：宽度上限 563>560，高度上限 720*0.56=403.2→400 生效。
+    expect(
+      claddaghRadiusCap(width: 1280, height: 720, radiusScale: 1),
+      closeTo(400, 1e-9),
+    );
+    // 更矮的窗口随高度缩放。
+    expect(
+      claddaghRadiusCap(width: 1280, height: 600, radiusScale: 1),
+      closeTo(336, 1e-9),
+    );
+    // 窄屏：宽度上限先生效。
+    expect(
+      claddaghRadiusCap(width: 800, height: 720, radiusScale: 1),
+      closeTo(352, 1e-9),
+    );
+    // radiusScale>1 时再按比例收窄，避免放大后越界。
+    expect(
+      claddaghRadiusCap(width: 1280, height: 720, radiusScale: 1.25),
+      closeTo(320, 1e-9),
+    );
+  });
+
+  test('claddaghPastFade：转场中段快速淡出，起始帧保持可见', () {
+    expect(claddaghPastFade(0), closeTo(1, 1e-9)); // 起始帧不突变
+    // 线性式在 diff=0.25 给 0.75；七次方压到 0.133，再乘字身不透明度(<0.3)
+    // 后实际 <0.04，与待唱行分离。
+    expect(claddaghPastFade(0.25), closeTo(0.1335, 1e-3));
+    expect(claddaghPastFade(0.35), lessThan(0.05));
+    expect(claddaghPastFade(0.5), lessThan(0.01));
+    expect(claddaghPastFade(1), 0);
+    expect(claddaghPastFade(1.4), 0); // 越界钳零
+  });
+
+  test('claddaghAdvanceClock：后台回退后首次读数直接重锚', () {
+    // 锚在 200000ms，后台挂起 60s 后真实位置回到 0（seek/重播）。
+    // 旧逻辑会把 pending 冻结、继续外推旧锚点→歌词全黑；观测间隔>1.5s 时必须直接接受 raw=0。
+    final next = claddaghAdvanceClock(
+      raw: 0,
+      wall: 100000 + 60000,
+      lastRawMs: 200000,
+      lastObservedRawWallMs: 100000,
+      anchorMs: 200000,
+      anchorWallMs: 100000,
+      pendingBackwardRawMs: null,
+      pendingBackwardSinceWallMs: null,
+    );
+    expect(next.anchorMs, 0);
+    expect(next.anchorWallMs, 160000);
+    expect(next.pendingBackwardRawMs, isNull);
+  });
+
+  test('claddaghAdvanceClock：真实 seek 大回退双帧确认前不外推旧锚', () {
+    // 非后台场景（观测间隔仅 40ms）：首帧大回退→pending，anchor 保持。
+    final pending = claddaghAdvanceClock(
+      raw: 30000,
+      wall: 100040,
+      lastRawMs: 200000,
+      lastObservedRawWallMs: 100000,
+      anchorMs: 200000,
+      anchorWallMs: 100000,
+      pendingBackwardRawMs: null,
+      pendingBackwardSinceWallMs: null,
+    );
+    expect(pending.anchorMs, 200000); // 未确认，不动
+    expect(pending.pendingBackwardRawMs, 30000);
+
+    // 第二帧小幅前进（<=1500ms）确认 seek。
+    final confirmed = claddaghAdvanceClock(
+      raw: 30100,
+      wall: 100080,
+      lastRawMs: pending.lastRawMs,
+      lastObservedRawWallMs: pending.lastObservedRawWallMs,
+      anchorMs: pending.anchorMs,
+      anchorWallMs: pending.anchorWallMs,
+      pendingBackwardRawMs: pending.pendingBackwardRawMs,
+      pendingBackwardSinceWallMs: pending.pendingBackwardSinceWallMs,
+    );
+    expect(confirmed.anchorMs, 30100);
+    expect(confirmed.pendingBackwardRawMs, isNull);
+  });
+
+  test('claddaghAdvanceClock：停滞的大回退候选超时后强制重锚', () {
+    // raw 停在 0 不动，候选迟迟等不到第二帧→1.5s 后强制接受，避免永久外推旧锚。
+    final timedOut = claddaghAdvanceClock(
+      raw: 0,
+      wall: 100000 + 1600,
+      lastRawMs: 0,
+      lastObservedRawWallMs: 100000,
+      anchorMs: 200000,
+      anchorWallMs: 99000,
+      pendingBackwardRawMs: 0,
+      pendingBackwardSinceWallMs: 100000,
+    );
+    expect(timedOut.anchorMs, 0);
+    expect(timedOut.pendingBackwardRawMs, isNull);
+  });
+
 }

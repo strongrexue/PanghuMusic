@@ -267,6 +267,155 @@ double claddaghGlyphScale({
       layoutScaleFactor;
 }
 
+/// Landscape phones are far shorter than the blueprint's web viewport.
+/// VisualizerCladdagh.tsx:187 sizes Rx from width alone; on a 1280x720 screen
+/// that pushes the -45deg tilted ellipse's top/bottom glyphs off screen (the
+/// upcoming line's first glyphs disappear first). Cap Rx by available height
+/// as well. The numeric scan in claddagh_upcoming_bounds_probe.md found rx<=400
+/// keeps every glyph inside 720p even with the 1.25x vocal swell; scale the
+/// cap with height for shorter windows. Applies before radiusScale/vocal.
+@visibleForTesting
+double claddaghRadiusCap({
+  required double width,
+  required double height,
+  required double radiusScale,
+}) {
+  final widthCap = math.min(width * 0.44, 560.0);
+  final heightCap = math.min(height * 0.56, 400.0);
+  return math.min(widthCap, heightCap / math.max(radiusScale, 0.01));
+}
+
+/// A completed line must vanish before it sweeps into the ellipse's back
+/// vertex, where the upcoming line sits. The blueprint's linear pastFade
+/// (RingLine.tsx:402-405) still leaves 0.08-0.30 opacity mid-transition,
+/// which visibly overlaps the incoming line on short screens. A 7th-power
+/// curve keeps the first frame intact then drops below 0.02 by lineDiff 0.35.
+@visibleForTesting
+double claddaghPastFade(double lineDiffFromCenter) {
+  final pastFade = 1 - lineDiffFromCenter;
+  return pastFade > 0 ? math.pow(pastFade, 7).toDouble() : 0.0;
+}
+
+/// Pure clock-anchor advance, extracted so the background-resume bug can be
+/// regression-tested without a live Ticker. Returns the full next anchor state.
+/// A large wall-clock gap between position observations means the app was
+/// suspended; the next raw reading is trusted outright. A backward jump that
+/// never confirms with a second advancing frame is a real seek and is accepted
+/// after a timeout, so a stale anchor can never be extrapolated across the
+/// whole suspension gap (which used to freeze the ring at the song's end and
+/// blank every lyric).
+@visibleForTesting
+({int lastRawMs, int? lastObservedRawWallMs, int anchorMs, int anchorWallMs,
+  int? pendingBackwardRawMs, int? pendingBackwardSinceWallMs})
+    claddaghAdvanceClock({
+  required int raw,
+  required int wall,
+  required int lastRawMs,
+  required int? lastObservedRawWallMs,
+  required int anchorMs,
+  required int anchorWallMs,
+  required int? pendingBackwardRawMs,
+  required int? pendingBackwardSinceWallMs,
+}) {
+  const maxBackwardJumpMs = 1500;
+  const backgroundClockToleranceMs = 1500;
+
+  ({int anchorMs, int anchorWallMs, int? pendingBackwardRawMs,
+    int? pendingBackwardSinceWallMs}) reanchor(int am, int aw) =>
+    (
+      anchorMs: am,
+      anchorWallMs: aw,
+      pendingBackwardRawMs: null,
+      pendingBackwardSinceWallMs: null,
+    );
+
+  var state = (
+    lastRawMs: lastRawMs,
+    lastObservedRawWallMs: lastObservedRawWallMs,
+    anchorMs: anchorMs,
+    anchorWallMs: anchorWallMs,
+    pendingBackwardRawMs: pendingBackwardRawMs,
+    pendingBackwardSinceWallMs: pendingBackwardSinceWallMs,
+  );
+  // Timeout must be checked on EVERY tick, even when raw is frozen — a
+  // suspended stream leaves raw stuck at the pending value indefinitely.
+  if (pendingBackwardRawMs != null &&
+      pendingBackwardSinceWallMs != null &&
+      wall - pendingBackwardSinceWallMs > backgroundClockToleranceMs) {
+    state = (
+      lastRawMs: raw,
+      lastObservedRawWallMs: wall,
+      anchorMs: raw,
+      anchorWallMs: wall,
+      pendingBackwardRawMs: null,
+      pendingBackwardSinceWallMs: null,
+    );
+    return state;
+  }
+  if (raw != lastRawMs) {
+    final observationGapMs = wall - (lastObservedRawWallMs ?? wall);
+    final backwardJump = state.anchorMs - raw;
+    final re = reanchor(raw, wall);
+    if (observationGapMs > backgroundClockToleranceMs) {
+      state = (
+        lastRawMs: raw,
+        lastObservedRawWallMs: wall,
+        anchorMs: re.anchorMs,
+        anchorWallMs: re.anchorWallMs,
+        pendingBackwardRawMs: re.pendingBackwardRawMs,
+        pendingBackwardSinceWallMs: re.pendingBackwardSinceWallMs,
+      );
+    } else if (backwardJump <= maxBackwardJumpMs) {
+      state = (
+        lastRawMs: raw,
+        lastObservedRawWallMs: wall,
+        anchorMs: re.anchorMs,
+        anchorWallMs: re.anchorWallMs,
+        pendingBackwardRawMs: re.pendingBackwardRawMs,
+        pendingBackwardSinceWallMs: re.pendingBackwardSinceWallMs,
+      );
+    } else if (state.pendingBackwardRawMs == null) {
+      state = (
+        lastRawMs: raw,
+        lastObservedRawWallMs: wall,
+        anchorMs: state.anchorMs,
+        anchorWallMs: state.anchorWallMs,
+        pendingBackwardRawMs: raw,
+        pendingBackwardSinceWallMs: wall,
+      );
+    } else if (raw >= state.pendingBackwardRawMs! &&
+        raw - state.pendingBackwardRawMs! <= maxBackwardJumpMs) {
+      state = (
+        lastRawMs: raw,
+        lastObservedRawWallMs: wall,
+        anchorMs: re.anchorMs,
+        anchorWallMs: re.anchorWallMs,
+        pendingBackwardRawMs: re.pendingBackwardRawMs,
+        pendingBackwardSinceWallMs: re.pendingBackwardSinceWallMs,
+      );
+    } else if (raw > state.anchorMs) {
+      state = (
+        lastRawMs: raw,
+        lastObservedRawWallMs: wall,
+        anchorMs: re.anchorMs,
+        anchorWallMs: re.anchorWallMs,
+        pendingBackwardRawMs: re.pendingBackwardRawMs,
+        pendingBackwardSinceWallMs: re.pendingBackwardSinceWallMs,
+      );
+    } else {
+      state = (
+        lastRawMs: raw,
+        lastObservedRawWallMs: wall,
+        anchorMs: state.anchorMs,
+        anchorWallMs: state.anchorWallMs,
+        pendingBackwardRawMs: raw,
+        pendingBackwardSinceWallMs: state.pendingBackwardSinceWallMs,
+      );
+    }
+  }
+  return state;
+}
+
 /// claddaghTimeline.ts:17-24 — CJK = 1.0, half-width = 0.5.
 double claddaghVisualLength(String text) {
   if (text.isEmpty) return 0;
@@ -758,15 +907,17 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
   late int _lastLineIndex;
 
   // Clock anchor: absolute position from stage.positionNow(), frozen on pause
-  // (same approach as partita/sonnet stages, keeps seeks exact).
-  static const int _maxBackwardJumpMs = 1500;
+  // (same approach as partita/sonnet stages, keeps seeks exact). Advance
+  // policy lives in the pure claddaghAdvanceClock() helper above.
   int _anchorMs = 0;
   int _anchorWallMs = 0;
   int _lastRawMs = -1;
   int? _pendingBackwardRawMs;
+  int? _pendingBackwardSinceWallMs;
+  int? _lastObservedRawWallMs;
 
   late final Ticker _ticker;
-  int _lastTickWallMs = 0;
+  Duration? _lastTickElapsed;
 
   @override
   void initState() {
@@ -784,14 +935,20 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
       damping: 14,
       mass: 0.9,
     );
+    // Ticker stays active like sonnet/classic/fume: tying it to playingNow()
+    // left it stopped after a background resume with no parent rebuild.
     _ticker = createTicker(_onTick);
-    if (widget.stage.playingNow()) _ticker.start();
+    _ticker.start();
   }
 
   void _onTick(Duration elapsed) {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final dt = _lastTickWallMs == 0 ? 0.016 : (now - _lastTickWallMs) / 1000.0;
-    _lastTickWallMs = now;
+    // Use the Ticker's own elapsed, which does not advance while the engine
+    // is muted in the background — a wall-clock delta would inject the whole
+    // suspension gap into the springs on the first resumed frame.
+    final dt = _lastTickElapsed == null
+        ? 0.016
+        : (elapsed - _lastTickElapsed!).inMicroseconds / 1e6;
+    _lastTickElapsed = elapsed;
     final bands = _latestAnalysis?.bands ?? const AudioBands.zero();
     _bassSpring.step(bands.bass, dt);
     _vocalSpring.step(bands.vocal, dt);
@@ -820,39 +977,29 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
         setState(() => _latestAnalysis = frame);
       });
     }
-    if (widget.stage.playingNow()) {
-      if (!_ticker.isActive) _ticker.start();
-    } else if (_ticker.isActive) {
-      _ticker.stop();
-      _lastTickWallMs = 0;
-    }
+    // Ticker is intentionally always active (see initState); playback state
+    // only affects the clock extrapolation in _nowMs().
   }
 
   int _nowMs() {
     final raw = widget.stage.positionNow().inMilliseconds;
     final wall = DateTime.now().millisecondsSinceEpoch;
-    if (raw != _lastRawMs) {
-      _lastRawMs = raw;
-      final backwardJump = _anchorMs - raw;
-      if (backwardJump <= _maxBackwardJumpMs) {
-        _anchorMs = raw;
-        _anchorWallMs = wall;
-        _pendingBackwardRawMs = null;
-      } else if (_pendingBackwardRawMs == null) {
-        _pendingBackwardRawMs = raw;
-      } else if (raw >= _pendingBackwardRawMs! &&
-          raw - _pendingBackwardRawMs! <= _maxBackwardJumpMs) {
-        _anchorMs = raw;
-        _anchorWallMs = wall;
-        _pendingBackwardRawMs = null;
-      } else if (raw > _anchorMs) {
-        _pendingBackwardRawMs = null;
-        _anchorMs = raw;
-        _anchorWallMs = wall;
-      } else {
-        _pendingBackwardRawMs = raw;
-      }
-    }
+    final next = claddaghAdvanceClock(
+      raw: raw,
+      wall: wall,
+      lastRawMs: _lastRawMs,
+      lastObservedRawWallMs: _lastObservedRawWallMs,
+      anchorMs: _anchorMs,
+      anchorWallMs: _anchorWallMs,
+      pendingBackwardRawMs: _pendingBackwardRawMs,
+      pendingBackwardSinceWallMs: _pendingBackwardSinceWallMs,
+    );
+    _lastRawMs = next.lastRawMs;
+    _lastObservedRawWallMs = next.lastObservedRawWallMs;
+    _anchorMs = next.anchorMs;
+    _anchorWallMs = next.anchorWallMs;
+    _pendingBackwardRawMs = next.pendingBackwardRawMs;
+    _pendingBackwardSinceWallMs = next.pendingBackwardSinceWallMs;
     if (!widget.stage.playingNow()) return _anchorMs;
     return _anchorMs + (wall - _anchorWallMs);
   }
@@ -1116,7 +1263,7 @@ class _CladdaghStageState extends State<CladdaghStageWidget>
           distanceOpacity;
       finalOpacity *= lineWindowFade;
       if (lineIndex < centerIndex) {
-        finalOpacity *= math.max(0, 1 - lineDiffFromCenter);
+        finalOpacity *= claddaghPastFade(lineDiffFromCenter);
       }
       finalOpacity *= lengthFadeFactor;
       if (isUpcomingLine) {
@@ -1272,8 +1419,14 @@ class _CladdaghPainter extends CustomPainter {
       size.height / 2 + tuning.positionY,
     );
 
-    // VisualizerCladdagh.tsx:187-188 — Rx = min(width*0.44, 560)*radiusScale.
-    final rx = math.min(size.width * 0.44, 560) * tuning.radiusScale;
+    // VisualizerCladdagh.tsx:187-188 — Rx = min(width*0.44, 560)*radiusScale,
+    // plus a height cap so the tilted ellipse stays inside short landscape
+    // screens (see claddaghRadiusCap).
+    final rx = claddaghRadiusCap(
+      width: size.width,
+      height: size.height,
+      radiusScale: tuning.radiusScale,
+    ) * tuning.radiusScale;
 
     final activeIndex = lyrics.activeIndex(Duration(milliseconds: nowMs));
     final isChorus = false; // FoliaTheme carries no isChorus per line.
