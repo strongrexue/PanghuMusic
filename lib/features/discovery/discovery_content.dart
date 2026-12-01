@@ -12,6 +12,7 @@ import '../../theme/app_motion.dart';
 import '../shell/shell_bottom_area.dart';
 import 'discovery_browse_cache.dart';
 import 'discovery_controller.dart';
+import 'widgets/apple_music_chart_shelf.dart';
 import 'widgets/discovery_helpers.dart';
 import 'widgets/discovery_placeholders.dart';
 import 'widgets/discovery_source_transition.dart';
@@ -51,6 +52,10 @@ class _DiscoverySourcePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Apple Music 的榜单走官方 charts 端点（无需卡密），用独立专区呈现。
+    if (source == MusicSource.am) {
+      return _AppleMusicDiscovery(topPadding: topPadding);
+    }
     // Only platforms with neither a leaderboard nor a playlist catalogue are
     // search-only. 汽水音乐 has no static leaderboard table but does publish a
     // playlist shelf, so it renders the normal page.
@@ -86,6 +91,93 @@ class _DiscoverySourcePage extends ConsumerWidget {
             categoryId: categoryId,
             tagId: tagId,
           ),
+    );
+  }
+}
+
+/// Apple Music 发现页：官方榜单横滑卡片 + 复用现有瀑布流的精选歌单。
+class _AppleMusicDiscovery extends ConsumerWidget {
+  const _AppleMusicDiscovery({required this.topPadding});
+
+  final double topPadding;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return AppRefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(featuredPlaylistsProvider(MusicSource.am));
+        ref.invalidate(appleMusicChartsProvider);
+        await Future.wait([
+          ref.read(appleMusicChartsProvider.future),
+          ref.read(featuredPlaylistsProvider(MusicSource.am).future),
+        ]);
+      },
+      child: CustomScrollView(
+        key: const PageStorageKey('discovery-am-scroll'),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              12,
+              topPadding,
+              12,
+              ShellBottomArea.contentPadding(context, 156),
+            ),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                const SliverToBoxAdapter(child: AppleMusicChartShelf()),
+                const SliverToBoxAdapter(child: SizedBox(height: 20)),
+                SliverToBoxAdapter(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+                      child: Text(
+                        '精选歌单',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+                _AppleMusicFeaturedGrid(
+                  featured: ref.watch(featuredPlaylistsProvider(MusicSource.am)),
+                  onRetry: () =>
+                      ref.invalidate(featuredPlaylistsProvider(MusicSource.am)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// AM 精选歌单区块：榜单歌单即首页精选，直接复用瀑布流卡片与三态。
+class _AppleMusicFeaturedGrid extends ConsumerWidget {
+  const _AppleMusicFeaturedGrid({required this.featured, required this.onRetry});
+
+  final AsyncValue<List<PlaylistSummary>> featured;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final loaded = featured.asData?.value;
+    if (loaded == null) {
+      final status = featured.hasError && !featured.isLoading
+          ? DiscoverySectionError(
+              message: discoveryFriendlyError(featured.error!),
+              onRetry: onRetry,
+            )
+          : const DiscoverySectionLoading();
+      return SliverToBoxAdapter(child: status);
+    }
+    if (loaded.isEmpty) {
+      return const SliverToBoxAdapter(child: DiscoverySectionEmpty());
+    }
+    return SliverMasonryPlaylistGrid(
+      items: loaded,
+      animateInitialItems: false,
     );
   }
 }
