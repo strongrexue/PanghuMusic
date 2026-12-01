@@ -489,6 +489,7 @@ void main() {
 
       await pumpSection(SettingsSection.network);
       expect(find.text('音源管理'), findsOneWidget);
+      expect(find.text('Apple Music'), findsOneWidget);
       final pickerSetting = find.byKey(
         const ValueKey('source-file-picker-setting'),
       );
@@ -506,6 +507,7 @@ void main() {
       await pumpSection(SettingsSection.sync);
       expect(find.text('WebDAV 同步'), findsOneWidget);
       await pumpSection(SettingsSection.playback);
+      expect(find.text('Apple Music'), findsNothing);
       expect(find.text('允许与其他 APP 共同播放'), findsOneWidget);
       expect(find.text('定时关闭音乐'), findsNothing);
       expect(find.text('点击搜索结果内单曲时'), findsNothing);

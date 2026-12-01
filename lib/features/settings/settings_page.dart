@@ -118,6 +118,7 @@ class SettingsPage extends ConsumerWidget {
                                 trailing: Symbols.chevron_right,
                                 destination: '/settings/sources',
                               ),
+                              const AppleMusicSettingsAction(),
                               SettingsSwitchAction(
                                 key: const ValueKey(
                                   'source-file-picker-setting',
@@ -164,7 +165,6 @@ class SettingsPage extends ConsumerWidget {
                           SettingsCard(
                             title: null,
                             children: [
-                              const AppleMusicSettingsAction(),
                               SettingsMenuAction(
                                 key: const ValueKey('search-source-menu'),
                                 menuId: 'search-source-menu',
