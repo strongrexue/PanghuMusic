@@ -189,6 +189,15 @@ void main() {
       ShowValueIndicator.onDrag,
     );
   });
+
+  testWidgets('compact bar shows elapsed and total time', (tester) async {
+    // Compact bar is Folia-landscape only; check at the landscape minimum.
+    await _pumpTransport(tester, compact: true, width: 667);
+    // seedTrack: position 20s, duration 3min.
+    expect(find.text('00:20'), findsOneWidget);
+    expect(find.text('03:00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 PaintPattern _paintsThumbRadius(bool Function(double) matchesRadius) =>
@@ -216,6 +225,8 @@ Future<void> _releaseDrag(WidgetTester tester, double target) {
 Future<_TestPlayerController> _pumpTransport(
   WidgetTester tester, {
   bool disableAnimations = false,
+  bool compact = false,
+  double width = 360,
 }) async {
   final preferences = await SharedPreferences.getInstance();
   final audioHandler = PlayerAudioHandler();
@@ -237,8 +248,13 @@ Future<_TestPlayerController> _pumpTransport(
         ),
         home: MediaQuery(
           data: MediaQueryData(disableAnimations: disableAnimations),
-          child: const Scaffold(
-            body: Center(child: SizedBox(width: 360, child: TransportBar())),
+          child: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: width,
+                child: TransportBar(compact: compact),
+              ),
+            ),
           ),
         ),
       ),

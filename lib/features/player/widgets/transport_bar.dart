@@ -190,6 +190,14 @@ class _TransportBarState extends ConsumerState<TransportBar> {
         }
 
         if (widget.compact) {
+          // Times sit below the slider so they never steal space from the
+          // control buttons. Use the control ink (white on the dark
+          // immersive stage) rather than the theme-muted colour.
+          final compactTimeStyle = TextStyle(
+            color: ink.withValues(alpha: 0.85),
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          );
           // Keep the end buttons clear of a side notch in landscape.
           final viewPadding = MediaQuery.paddingOf(context);
           return Padding(
@@ -266,7 +274,27 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: slider(56, EdgeInsets.zero),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        slider(40, EdgeInsets.zero),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              _formatDuration(
+                                Duration(milliseconds: shownMs.round()),
+                              ),
+                              style: compactTimeStyle,
+                            ),
+                            Text(
+                              _formatDuration(vm.duration),
+                              style: compactTimeStyle,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 _PlaybackModeButton(
