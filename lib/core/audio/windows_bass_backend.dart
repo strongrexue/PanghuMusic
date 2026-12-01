@@ -13,6 +13,51 @@ const int _bassAttribVol = 2;
 const int _bassFxDx8Parameq = 7;
 const int _activeStopped = 0;
 
+int _prefetchSeq = 0;
+
+/// Apple Music Windows 音源在 Dart isolate 内开 HttpServer；FFI 同步拉流会卡死
+/// 事件循环，因此仅 loopback http 走异步预下载路线。
+bool isLoopbackPlaybackUri(Uri uri) =>
+    uri.scheme == 'http' &&
+    (uri.host == '127.0.0.1' || uri.host == 'localhost');
+
+/// 异步把 loopback 音源整首写入系统临时目录的分块 .m4a 文件。
+/// await 期间事件循环空闲，同 isolate 的 HttpServer 可以正常回包。
+Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
+  final client = HttpClient();
+  final path = p.join(
+    (tempDir ?? Directory.systemTemp).path,
+    'panghu_bass_loopback_${DateTime.now().microsecondsSinceEpoch}_${_prefetchSeq++}.m4a',
+  );
+  final file = File(path);
+  try {
+    final request = await client.getUrl(uri);
+    final response = await request.close();
+    if (response.statusCode != HttpStatus.ok) {
+      await response.drain<void>();
+      throw StateError('Loopback audio prefetch failed: HTTP ${response.statusCode}');
+    }
+    final sink = file.openWrite();
+    try {
+      await for (final chunk in response) {
+        sink.add(chunk);
+      }
+    } finally {
+      await sink.close();
+    }
+    return path;
+  } catch (_) {
+    if (file.existsSync()) {
+      try {
+        file.deleteSync();
+      } catch (_) {}
+    }
+    rethrow;
+  } finally {
+    client.close();
+  }
+}
+
 /// BASS 自带的 DX8 参数均衡器参数结构（bass.h BASS_DX8_PARAMEQ）。
 final class _Dx8Parameq extends ffi.Struct {
   @ffi.Float()
@@ -78,6 +123,7 @@ class WindowsBassBackend implements BassBackend {
   final List<int> _eqFx = <int>[];
   Timer? _watchTimer;
   bool _closed = false;
+  String? _loopbackTempPath;
 
   void _bind() {
     _getVersion = _dll.lookupFunction<ffi.Uint32 Function(), int Function()>(
@@ -197,6 +243,16 @@ class WindowsBassBackend implements BassBackend {
       _streamFree(_stream);
       _stream = 0;
     }
+    _deleteLoopbackTempFile();
+  }
+
+  void _deleteLoopbackTempFile() {
+    final path = _loopbackTempPath;
+    _loopbackTempPath = null;
+    if (path == null) return;
+    try {
+      if (File(path).existsSync()) File(path).deleteSync();
+    } catch (_) {}
   }
 
   void _clearEq() {
@@ -246,7 +302,8 @@ class WindowsBassBackend implements BassBackend {
         final isUrl = uri.startsWith('http://') || uri.startsWith('https://');
         // 本地文件是 file:///C:/... 形式，必须转成裸路径再传给 CreateFileW
         final uriObj = Uri.tryParse(uri);
-        final localPath = (uriObj != null && uriObj.scheme == 'file')
+        final isLoopback = uriObj != null && isLoopbackPlaybackUri(uriObj);
+        var localPath = (uriObj != null && uriObj.scheme == 'file')
             ? uriObj.toFilePath()
             : uri;
         _freeCurrentStream();
@@ -254,8 +311,29 @@ class WindowsBassBackend implements BassBackend {
         _processingState = 'loading';
         _playing = false;
 
+        if (isLoopback) {
+          String prefetchedPath;
+          try {
+            prefetchedPath = await prefetchLoopbackUriToFile(uriObj);
+          } catch (error) {
+            _processingState = 'error';
+            throw StateError('Loopback audio prefetch failed: $error');
+          }
+          // dispose() 可能在 await 期间发生：别把临时文件留在已关闭后端上。
+          if (_closed) {
+            try {
+              if (File(prefetchedPath).existsSync()) {
+                File(prefetchedPath).deleteSync();
+              }
+            } catch (_) {}
+            throw StateError('WindowsBassBackend disposed during load');
+          }
+          localPath = prefetchedPath;
+          _loopbackTempPath = localPath;
+        }
+
         int handle;
-        if (isUrl) {
+        if (isUrl && !isLoopback) {
           final urlPtr = uri.toNativeUtf8();
           try {
             handle = _streamCreateUrl(urlPtr, 0, 0, ffi.nullptr, ffi.nullptr);
@@ -273,6 +351,8 @@ class WindowsBassBackend implements BassBackend {
         }
         if (handle == 0) {
           _processingState = 'error';
+          // 包括 loopback 预下载路径在内的临时文件不能残留。
+          _deleteLoopbackTempFile();
           throw StateError('BASS stream create failed: code ${_errorGetCode()}');
         }
         _stream = handle;
