@@ -6,6 +6,8 @@ import 'package:panghu_music/features/folia/folia_smart_settings.dart';
 import 'package:panghu_music/features/folia/sonnet_params_drawer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/prism_test_environment.dart';
+
 void main() {
   group('SmartBeatSettings defaults (blueprint DEFAULT_SMART_BEAT_SETTINGS)', () {
     test('mode off, lens tear on at strength 1', () {
@@ -143,8 +145,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-          child: const MaterialApp(
-            home: Scaffold(
+          child: MaterialApp(
+            builder: buildPrismTestEnvironment,
+            home: const Scaffold(
               body: Align(
                 alignment: Alignment.centerRight,
                 child: SonnetParamsSheet(),

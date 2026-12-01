@@ -1519,8 +1519,3 @@ class TiltTuningNotifier extends Notifier<TiltTuning> {
 
 final tiltTuningProvider =
     NotifierProvider<TiltTuningNotifier, TiltTuning>(TiltTuningNotifier.new);
-
-/// 参数抽屉（右侧）是否打开。⋯ 菜单里的「舞台参数」置 true，
-/// 舞台页监听到后把抽屉叠在舞台右侧；离开 Folia 模式时舞台页
-/// 在 dispose 里复位。
-final foliaParamsDrawerVisibleProvider = StateProvider<bool>((ref) => false);

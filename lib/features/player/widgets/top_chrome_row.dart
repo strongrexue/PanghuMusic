@@ -10,7 +10,7 @@ import '../../cast/cast_session.dart';
 import '../../cast/widgets/cast_device_sheet.dart';
 import '../../cast/widgets/cast_status_strip.dart';
 import '../../equalizer/widgets/equalizer_popup.dart';
-import '../../folia/sonnet_tuning.dart';
+import '../../folia/sonnet_params_drawer.dart';
 import '../../shell/player_pull_scope.dart';
 import '../player_controller.dart';
 import '../sleep_timer_controller.dart';
@@ -429,6 +429,7 @@ class _MoreMenuButtonState extends State<_MoreMenuButton> {
         lightForeground: widget.lightForeground,
       ),
       popupBuilder: (_) => _MoreMenuItems(
+        onOpenFoliaParams: () => _openPanel((_) => const SonnetParamsSheet()),
         onOpenSleepTimer: () =>
             _openPanel((_) => const PlayerSleepTimerPopup()),
         onOpenEqualizer: () => _openPanel(
@@ -444,11 +445,13 @@ class _MoreMenuButtonState extends State<_MoreMenuButton> {
 /// timer's remaining time stays current while the menu is open.
 class _MoreMenuItems extends ConsumerWidget {
   const _MoreMenuItems({
+    required this.onOpenFoliaParams,
     required this.onOpenSleepTimer,
     required this.onOpenEqualizer,
     required this.onOpenCast,
   });
 
+  final VoidCallback onOpenFoliaParams;
   final VoidCallback onOpenSleepTimer;
   final VoidCallback onOpenEqualizer;
   final VoidCallback onOpenCast;
@@ -482,15 +485,13 @@ class _MoreMenuItems extends ConsumerWidget {
               .read(settingsProvider.notifier)
               .setFoliaModeEnabled(!foliaModeEnabled),
         ),
-        // Folia 模式下才有：打开右侧参数抽屉（商籁调音）。
+        // Folia 模式下才有：和定时弹窗一样以 ⋯ 按钮为锚点弹出参数卡片。
         if (foliaModeEnabled)
           prism.PopupMenuItem(
             label: '舞台参数',
             leading: leading(Icons.tune_rounded),
             executeImmediately: true,
-            onPressed: () => ref
-                .read(foliaParamsDrawerVisibleProvider.notifier)
-                .state = true,
+            onPressed: onOpenFoliaParams,
           ),
         prism.PopupMenuItem(
           label: '定时关闭',

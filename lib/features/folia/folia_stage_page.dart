@@ -16,7 +16,6 @@ import 'folia_semantic_colors.dart';
 import 'folia_stage_registry.dart';
 import 'folia_subtitle_overlay.dart';
 import 'folia_theme.dart';
-import 'sonnet_params_drawer.dart' show showFoliaParamsSheet;
 import 'folia_smart_settings.dart';
 import 'sonnet_tuning.dart';
 
@@ -70,10 +69,6 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
   // kept here for the dispose-time restore.
   late final FoliaChromeNotifier _chrome;
 
-  // Same for the parameter sheet flag: leaving folia mode closes
-  // the sheet so it does not pop back open on the next entry.
-  late final StateController<bool> _drawerFlag;
-
   @override
   void initState() {
     super.initState();
@@ -88,14 +83,12 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     _chrome = ref.read(foliaChromeProvider.notifier);
     _chrome.syncPlaying(playing);
     if (playing) _chrome.hide();
-    _drawerFlag = ref.read(foliaParamsDrawerVisibleProvider.notifier);
   }
 
   @override
   void dispose() {
     // Leaving folia mode restores the normal chrome.
     _chrome.show();
-    _drawerFlag.state = false;
     unawaited(_analysis.dispose());
     super.dispose();
   }
@@ -108,17 +101,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       (_, playing) =>
           ref.read(foliaChromeProvider.notifier).syncPlaying(playing),
     );
-    // ⋯ 菜单的「舞台参数」只置 flag；由本页把参数面板以 Prism
-    // sheet 形式推到根导航栈，关闭后复位 flag。
-    ref.listen<bool>(foliaParamsDrawerVisibleProvider, (_, visible) {
-      if (!visible || !mounted) return;
-      unawaited(
-        showFoliaParamsSheet(context).whenComplete(
-          () => ref.read(foliaParamsDrawerVisibleProvider.notifier).state =
-              false,
-        ),
-      );
-    });
+
     final vm = ref.watch(
       playerControllerProvider.select(
         (s) => (

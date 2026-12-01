@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:panghu_music/core/storage/settings_store.dart';
 import 'package:panghu_music/features/folia/sonnet_mg.dart';
 import 'package:panghu_music/features/folia/sonnet_params_drawer.dart';
 import 'package:panghu_music/features/folia/sonnet_tuning.dart';
+import 'package:panghu_music/features/player/widgets/player_popup_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'helpers/prism_test_environment.dart';
 
 void main() {
   group('SonnetTuning defaults (blueprint DEFAULT_SONNET_TUNING)', () {
@@ -284,8 +288,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-          child: const MaterialApp(
-            home: Scaffold(
+          child: MaterialApp(
+            builder: buildPrismTestEnvironment,
+            home: const Scaffold(
               body: Align(
                 alignment: Alignment.centerRight,
                 child: SonnetParamsSheet(),
@@ -374,8 +379,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-          child: const MaterialApp(
-            home: Scaffold(
+          child: MaterialApp(
+            builder: buildPrismTestEnvironment,
+            home: const Scaffold(
               body: Align(
                 alignment: Alignment.centerRight,
                 child: SonnetParamsSheet(),
@@ -387,6 +393,56 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('商籁 · 动画'), findsOneWidget);
       expect(find.text('默认'), findsOneWidget);
+    });
+
+    testWidgets('uses the timer popup card shell without a close button', (
+      tester,
+    ) async {
+      await pumpDrawer(tester);
+      final card = tester.widget<PlayerPopupCard>(
+        find.byKey(const ValueKey('folia-params-popup')),
+      );
+      expect(card.minWidth, 208);
+      expect(card.maxWidth, double.infinity);
+      expect(card.maxHeight, double.infinity);
+      expect(card.scrollable, isFalse);
+      expect(find.byType(PlayerPopupHeader), findsOneWidget);
+      expect(tester.widget<Text>(find.text('商籁 · 动画')).style, isNotNull);
+      expect(find.byTooltip('关闭'), findsNothing);
+      expect(find.byIcon(Icons.close), findsNothing);
+    });
+
+    testWidgets('opens from an anchored popup without a close control', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            builder: buildPrismTestEnvironment,
+            home: Scaffold(
+              body: Center(
+                child: prism.PopupAnchor(
+                  targetBuilder: (open) => FilledButton(
+                    onPressed: open,
+                    child: const Text('打开舞台参数'),
+                  ),
+                  popupBuilder: (_) => const SonnetParamsSheet(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开舞台参数'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('folia-params-popup')), findsOneWidget);
+      expect(find.text('商籁 · 动画'), findsOneWidget);
+      expect(find.text('默认'), findsOneWidget);
+      expect(find.byTooltip('关闭'), findsNothing);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('reset restores blueprint defaults', (tester) async {

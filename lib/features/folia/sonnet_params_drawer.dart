@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../core/storage/settings_store.dart';
-import '../../core/ui/app_sheet.dart';
+import '../player/widgets/player_popup_card.dart';
 import '../../core/ui/app_toast.dart';
 import 'folia_b_group_params.dart';
 import 'folia_smart_settings.dart';
@@ -17,8 +17,9 @@ import 'folia_stage_registry.dart';
 import 'sonnet_mg.dart';
 import 'sonnet_tuning.dart';
 
-// Folia 舞台参数弹窗（⋯ 菜单 → 舞台参数）。容器用系统 Prism sheet，
-// 保留原参数面板的全部控件与 5 个 tab，交互跟随系统弹窗。
+// Folia 舞台参数弹窗（⋯ 菜单 → 舞台参数）。容器与「定时关闭音乐」一致：
+// ⋯ 菜单项走 AnchoredPopupRoute，内容以 PlayerPopupCard 玻璃卡片呈现，
+// 保留原参数面板的全部控件与 5 个 tab。
 //
 // 结构：顶部「样式网格」切换 foliaStyleId，下方 5 个 tab：
 //   动画 / 背景 / 字体 / 字幕 / 全局。
@@ -39,16 +40,6 @@ import 'sonnet_tuning.dart';
 // smartBeatSettingsProvider / gyroTiltSettingsProvider，
 // 舞台页 watch 到后实时重建舞台。
 //
-/// 打开 Folia 舞台参数 Prism sheet。与系统其它设置弹窗共用 showAppSheet，
-/// 拿到 snap detent、拖拽把手、圆角、scrim 和弹簧动画。
-Future<void> showFoliaParamsSheet(BuildContext context) => showAppSheet<void>(
-  context: context,
-  detents: prism.snapSheetDetents,
-  maxHeight: 900,
-  glass: true,
-  builder: (_) => const SonnetParamsSheet(),
-);
-
 const List<String> _foliaParamTabs = ['动画', '背景', '字体', '字幕', '全局'];
 
 // 内置字体样式到 Flutter  fontFamily 名的映射（仅预览用，字体是否可用
@@ -112,68 +103,94 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
       settingsProvider.select((s) => s.foliaBackgroundId),
     );
     final styleLabel = foliaStageRegistry.byId(foliaStyleId)?.label ?? '商籁';
-    // 弹窗外壳由 showAppSheet 提供（Prism SnapSheetRoute：拖拽把手、
-    // 圆角、scrim、弹簧动画和玻璃底板）；这里只保留参数内容。
-    return AppSheetLayout(
-      title: '$styleLabel · ${_foliaParamTabs[_tabController.index]}',
-      trailing: _ResetButton(
-        onPressed: () async {
-          await ref.read(sonnetTuningProvider.notifier).resetToDefaults();
-          await ref.read(sonnetTunablesProvider.notifier).resetToDefaults();
-          await ref
-              .read(foliaCommonBackgroundProvider.notifier)
-              .resetToDefaults();
-          await ref.read(smartBeatSettingsProvider.notifier).resetToDefaults();
-          await ref.read(gyroTiltSettingsProvider.notifier).resetToDefaults();
-          await ref
-              .read(foliaLyricsFontSettingsProvider.notifier)
-              .resetToDefaults();
-          await ref
-              .read(foliaSubtitleSettingsProvider.notifier)
-              .resetToDefaults();
-          await ref.read(fumeTuningProvider.notifier).resetToDefaults();
-          await ref.read(classicTuningProvider.notifier).resetToDefaults();
-          await ref.read(partitaTuningProvider.notifier).resetToDefaults();
-          await ref.read(tiltTuningProvider.notifier).resetToDefaults();
-          await ref
-              .read(foliaBGroupTuningsProvider.notifier)
-              .resetStyle(foliaStyleId);
-        },
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
-          // 网格内部限高并可滚动，避免样式多时吃掉 TabBarView 的视口。
-          _TileGrid(
-            label: '样式',
-            tiles: [
-              for (final style in foliaStageRegistry.styles)
-                (style.id, style.label),
-            ],
-            selectedId: foliaStyleId,
-            onSelected: (id) => unawaited(
-              ref.read(settingsProvider.notifier).setFoliaStyleId(id),
+    // 与定时弹窗同款卡片外壳：圆角玻璃底板、无 X、无拖拽把手，
+    // 宽度交给锚点弹窗路由决定，不自己留白。
+    return PlayerPopupCard(
+      key: const ValueKey('folia-params-popup'),
+      maxWidth: double.infinity,
+      maxHeight: double.infinity,
+      scrollable: false,
+      // 参数面板的 Slider 等 Material 控件需要透明 Material 祖先。
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PlayerPopupHeader(
+              title: '$styleLabel · ${_foliaParamTabs[_tabController.index]}',
+              trailing: _ResetButton(
+                onPressed: () async {
+                  await ref
+                      .read(sonnetTuningProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(sonnetTunablesProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(foliaCommonBackgroundProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(smartBeatSettingsProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(gyroTiltSettingsProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(foliaLyricsFontSettingsProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(foliaSubtitleSettingsProvider.notifier)
+                      .resetToDefaults();
+                  await ref.read(fumeTuningProvider.notifier).resetToDefaults();
+                  await ref
+                      .read(classicTuningProvider.notifier)
+                      .resetToDefaults();
+                  await ref
+                      .read(partitaTuningProvider.notifier)
+                      .resetToDefaults();
+                  await ref.read(tiltTuningProvider.notifier).resetToDefaults();
+                  await ref
+                      .read(foliaBGroupTuningsProvider.notifier)
+                      .resetStyle(foliaStyleId);
+                },
+              ),
             ),
-          ),
-          // 5 个 tab 用系统胶囊分段控件（prism.SegmentedControl），
-          // 选中态文字强调色、外壳跟随主题/玻璃；内容切换仍由
-          // TabController + TabBarView 驱动，header 随 index 变化。
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: prism.SegmentedControl<int>(
-              segments: [
-                for (var i = 0; i < _foliaParamTabs.length; i++)
-                  (i, _foliaParamTabs[i]),
-              ],
-              value: _tabController.index,
-              onChanged: (i) => _tabController.animateTo(i),
-            ),
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
+                  // 网格内部限高并可滚动，避免样式多时吃掉 TabBarView 的视口。
+                  _TileGrid(
+                    label: '样式',
+                    tiles: [
+                      for (final style in foliaStageRegistry.styles)
+                        (style.id, style.label),
+                    ],
+                    selectedId: foliaStyleId,
+                    onSelected: (id) => unawaited(
+                      ref.read(settingsProvider.notifier).setFoliaStyleId(id),
+                    ),
+                  ),
+                  // 5 个 tab 用系统胶囊分段控件（prism.SegmentedControl），
+                  // 选中态文字强调色、外壳跟随主题/玻璃；内容切换仍由
+                  // TabController + TabBarView 驱动，header 随 index 变化。
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: prism.SegmentedControl<int>(
+                      segments: [
+                        for (var i = 0; i < _foliaParamTabs.length; i++)
+                          (i, _foliaParamTabs[i]),
+                      ],
+                      value: _tabController.index,
+                      onChanged: (i) => _tabController.animateTo(i),
+                    ),
+                  ),
+                  Expanded(
+                    child: TabBarView(
+                      controller: _tabController,
+                      children: [
                         // ── 歌词动画 tab ──────────────────────────
                         ListView(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -182,222 +199,289 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                             'classic' => _classicParams(context, ref, classic),
                             'partita' => _partitaParams(context, ref, partita),
                             'tilt' => _tiltParams(context, ref, tilt),
-                            'still' || 'blank' || 'prompt' => <Widget>[
-                              const _Note('该样式没有动画参数'),
-                            ],
+                            'still' ||
+                            'blank' ||
+                            'prompt' => <Widget>[const _Note('该样式没有动画参数')],
                             // B 组样式按统一 schema 渲染各自专属参数；
                             // 商籁/sonnet 仍走下面商籁那一套。
-                            _ => kBGroupParamSpecs.containsKey(foliaStyleId)
-                                ? _bGroupParamWidgets(context, ref,
-                                    foliaStyleId, bGroupTunings)
-                                : [
-                            _Group(
-                              title: '动态与构图',
-                              children: [
-                                _SliderRow(
-                                  label: '镜头运动强度',
-                                  value: tuning.cameraIntensity,
-                                  min: 0,
-                                  max: 0.7,
-                                  divisions: 14,
-                                  format: _times,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) =>
-                                            t.copyWith(cameraIntensity: value),
-                                      ),
-                                ),
-                                _SliderRow(
-                                  label: '文字动势',
-                                  value: tuning.typographyMotion,
-                                  min: 0,
-                                  max: 2,
-                                  divisions: 40,
-                                  format: _times,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) =>
-                                            t.copyWith(typographyMotion: value),
-                                      ),
-                                ),
-                                _SliderRow(
-                                  label: '背景短线密度',
-                                  value: tuning.mgDensity,
-                                  min: 0,
-                                  max: 2,
-                                  divisions: 40,
-                                  format: _times,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(mgDensity: value),
-                                      ),
-                                ),
-                              ],
-                            ),
-                            _Group(
-                              title: '后处理',
-                              children: [
-                                _SwitchRow(
-                                  label: '整体后处理滤镜',
-                                  value: tuning.postProcessEnabled,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(
-                                          postProcessEnabled: value,
-                                        ),
-                                      ),
-                                ),
-                                // 总开关关掉时折叠其下 7 个后处理滑块
-                                // （与字体/字幕 tab 的 if 折叠风格一致）。
-                                if (tuning.postProcessEnabled)
-                                  ..._postSliders(context, ref, tuning),
-                              ],
-                            ),
-                            _Group(
-                              title: '显示内容',
-                              children: [
-                                _SegmentedRow<SonnetOuterFrameMode>(
-                                  label: '外层边框',
-                                  value: tuning.outerFrameMode,
-                                  options: const [
-                                    (SonnetOuterFrameMode.none, '完全隐藏'),
-                                    (SonnetOuterFrameMode.frame, '仅显示框架'),
-                                    (SonnetOuterFrameMode.full, '完全显示'),
-                                  ],
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) =>
-                                            t.copyWith(outerFrameMode: value),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '仅显示文字',
-                                  value: tuning.showOnlyText,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(showOnlyText: value),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '轨迹线',
-                                  value: tuning.showGuide,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(showGuide: value),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '主场景',
-                                  value: tuning.showBackgroundMg,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) =>
-                                            t.copyWith(showBackgroundMg: value),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '文字浮标',
-                                  value: tuning.showFixedGeo,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(showFixedGeo: value),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '巨型装饰镂空文字',
-                                  value: tuning.showGiantDecorativeText,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(
-                                          showGiantDecorativeText: value,
-                                        ),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '背景装饰',
-                                  value: tuning.showBackgroundDecor,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(
-                                          showBackgroundDecor: value,
-                                        ),
-                                      ),
-                                ),
-                                _SwitchRow(
-                                  label: '场景转场',
-                                  value: tuning.enableTransitions,
-                                  onChanged: (value) => ref
-                                      .read(sonnetTuningProvider.notifier)
-                                      .update(
-                                        (t) => t.copyWith(
-                                          enableTransitions: value,
-                                        ),
-                                      ),
-                                ),
-                              ],
-                            ),
-                            _Group(
-                              title: '倍率乘子',
-                              children: [
-                                const _Note('全部是倍率乘子：0 = 关掉该效果，1 = 蓝本原貌，最大 3。'),
-                                ..._tunableSliders(context, ref, tunables),
-                                const _Note(
-                                  '转场位移：蓝本转场帧本身没有位移（x = 0、缩放 = 1），'
-                                  '此项暂无可见效果。',
-                                ),
-                              ],
-                            ),
-                            // 「推镜裂光」从原「智能动感」组拆出，随样式变，
-                            // 归入歌词动画 tab（模式选择留在全局 tab）。
-                            _Group(
-                              title: '推镜裂光',
-                              children: [
-                                _SwitchRow(
-                                  label: '推镜裂光',
-                                  value: smartBeat.lensTearEnabled,
-                                  onChanged: (value) => ref
-                                      .read(smartBeatSettingsProvider.notifier)
-                                      .update(
-                                        (s) =>
-                                            s.copyWith(lensTearEnabled: value),
-                                      ),
-                                ),
-                                // 开关关掉时折叠强度滑块（与后处理、
-                                // 字体/字幕 tab 的 if 折叠风格一致）。
-                                if (smartBeat.lensTearEnabled)
-                                  _SliderRow(
-                                    label: '推镜裂光强度',
-                                    value: smartBeat.lensTearStrength,
-                                    min: 0,
-                                    max: 2,
-                                    divisions: 20,
-                                    format: _times,
-                                    onChanged: (value) => ref
-                                        .read(
-                                          smartBeatSettingsProvider.notifier,
-                                        )
-                                        .update(
-                                          (s) => s.copyWith(
-                                            lensTearStrength: value,
+                            _ =>
+                              kBGroupParamSpecs.containsKey(foliaStyleId)
+                                  ? _bGroupParamWidgets(
+                                      context,
+                                      ref,
+                                      foliaStyleId,
+                                      bGroupTunings,
+                                    )
+                                  : [
+                                      _Group(
+                                        title: '动态与构图',
+                                        children: [
+                                          _SliderRow(
+                                            label: '镜头运动强度',
+                                            value: tuning.cameraIntensity,
+                                            min: 0,
+                                            max: 0.7,
+                                            divisions: 14,
+                                            format: _times,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    cameraIntensity: value,
+                                                  ),
+                                                ),
                                           ),
-                                        ),
-                                  ),
-                                if (!smartBeat.active)
-                                  const _Note('推镜裂光需先把模式设为「开启」才生效。'),
-                              ],
-                            ),
-                          ],
+                                          _SliderRow(
+                                            label: '文字动势',
+                                            value: tuning.typographyMotion,
+                                            min: 0,
+                                            max: 2,
+                                            divisions: 40,
+                                            format: _times,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    typographyMotion: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SliderRow(
+                                            label: '背景短线密度',
+                                            value: tuning.mgDensity,
+                                            min: 0,
+                                            max: 2,
+                                            divisions: 40,
+                                            format: _times,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    mgDensity: value,
+                                                  ),
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      _Group(
+                                        title: '后处理',
+                                        children: [
+                                          _SwitchRow(
+                                            label: '整体后处理滤镜',
+                                            value: tuning.postProcessEnabled,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    postProcessEnabled: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          // 总开关关掉时折叠其下 7 个后处理滑块
+                                          // （与字体/字幕 tab 的 if 折叠风格一致）。
+                                          if (tuning.postProcessEnabled)
+                                            ..._postSliders(
+                                              context,
+                                              ref,
+                                              tuning,
+                                            ),
+                                        ],
+                                      ),
+                                      _Group(
+                                        title: '显示内容',
+                                        children: [
+                                          _SegmentedRow<SonnetOuterFrameMode>(
+                                            label: '外层边框',
+                                            value: tuning.outerFrameMode,
+                                            options: const [
+                                              (
+                                                SonnetOuterFrameMode.none,
+                                                '完全隐藏',
+                                              ),
+                                              (
+                                                SonnetOuterFrameMode.frame,
+                                                '仅显示框架',
+                                              ),
+                                              (
+                                                SonnetOuterFrameMode.full,
+                                                '完全显示',
+                                              ),
+                                            ],
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    outerFrameMode: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '仅显示文字',
+                                            value: tuning.showOnlyText,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    showOnlyText: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '轨迹线',
+                                            value: tuning.showGuide,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    showGuide: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '主场景',
+                                            value: tuning.showBackgroundMg,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    showBackgroundMg: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '文字浮标',
+                                            value: tuning.showFixedGeo,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    showFixedGeo: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '巨型装饰镂空文字',
+                                            value:
+                                                tuning.showGiantDecorativeText,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    showGiantDecorativeText:
+                                                        value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '背景装饰',
+                                            value: tuning.showBackgroundDecor,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    showBackgroundDecor: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          _SwitchRow(
+                                            label: '场景转场',
+                                            value: tuning.enableTransitions,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  sonnetTuningProvider.notifier,
+                                                )
+                                                .update(
+                                                  (t) => t.copyWith(
+                                                    enableTransitions: value,
+                                                  ),
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      _Group(
+                                        title: '倍率乘子',
+                                        children: [
+                                          const _Note(
+                                            '全部是倍率乘子：0 = 关掉该效果，1 = 蓝本原貌，最大 3。',
+                                          ),
+                                          ..._tunableSliders(
+                                            context,
+                                            ref,
+                                            tunables,
+                                          ),
+                                          const _Note(
+                                            '转场位移：蓝本转场帧本身没有位移（x = 0、缩放 = 1），'
+                                            '此项暂无可见效果。',
+                                          ),
+                                        ],
+                                      ),
+                                      // 「推镜裂光」从原「智能动感」组拆出，随样式变，
+                                      // 归入歌词动画 tab（模式选择留在全局 tab）。
+                                      _Group(
+                                        title: '推镜裂光',
+                                        children: [
+                                          _SwitchRow(
+                                            label: '推镜裂光',
+                                            value: smartBeat.lensTearEnabled,
+                                            onChanged: (value) => ref
+                                                .read(
+                                                  smartBeatSettingsProvider
+                                                      .notifier,
+                                                )
+                                                .update(
+                                                  (s) => s.copyWith(
+                                                    lensTearEnabled: value,
+                                                  ),
+                                                ),
+                                          ),
+                                          // 开关关掉时折叠强度滑块（与后处理、
+                                          // 字体/字幕 tab 的 if 折叠风格一致）。
+                                          if (smartBeat.lensTearEnabled)
+                                            _SliderRow(
+                                              label: '推镜裂光强度',
+                                              value: smartBeat.lensTearStrength,
+                                              min: 0,
+                                              max: 2,
+                                              divisions: 20,
+                                              format: _times,
+                                              onChanged: (value) => ref
+                                                  .read(
+                                                    smartBeatSettingsProvider
+                                                        .notifier,
+                                                  )
+                                                  .update(
+                                                    (s) => s.copyWith(
+                                                      lensTearStrength: value,
+                                                    ),
+                                                  ),
+                                            ),
+                                          if (!smartBeat.active)
+                                            const _Note('推镜裂光需先把模式设为「开启」才生效。'),
+                                        ],
+                                      ),
+                                    ],
                           },
                         ),
                         // ── 背景 tab ─────────────────────────────
@@ -575,8 +659,12 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                         ),
                       ],
                     ),
-          ),
-        ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -693,9 +781,8 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
             max: 1,
             divisions: 20,
             format: _percent,
-            onChanged: (v) => notifier.update(
-              (f) => f.copyWith(backgroundObjectOpacity: v),
-            ),
+            onChanged: (v) =>
+                notifier.update((f) => f.copyWith(backgroundObjectOpacity: v)),
           ),
           _SliderRow(
             label: '文字停留比例',
@@ -724,9 +811,8 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
               (FumeCameraTrackingMode.stepped, '定格'),
               (FumeCameraTrackingMode.smooth, '平滑'),
             ],
-            onChanged: (v) => notifier.update(
-              (f) => f.copyWith(cameraTrackingMode: v),
-            ),
+            onChanged: (v) =>
+                notifier.update((f) => f.copyWith(cameraTrackingMode: v)),
           ),
           _SliderRow(
             label: '当前句辉光强度',
@@ -778,17 +864,13 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
             max: 2,
             divisions: 40,
             format: _times,
-            onChanged: (v) => notifier.update(
-              (t) => t.copyWith(breathingFloatMultiplier: v),
-            ),
+            onChanged: (v) =>
+                notifier.update((t) => t.copyWith(breathingFloatMultiplier: v)),
           ),
           _SegmentedRow<bool>(
             label: '排版模式',
             value: classic.useLegacyLayout,
-            options: const [
-              (false, '自适应'),
-              (true, '旧版'),
-            ],
+            options: const [(false, '自适应'), (true, '旧版')],
             onChanged: (v) =>
                 notifier.update((t) => t.copyWith(useLegacyLayout: v)),
           ),
@@ -846,9 +928,9 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
             max: 180,
             divisions: 36,
             format: _times,
-            onChanged: (v) => notifier.update((t) => t.copyWith(
-              staggerMin: v.clamp(0, t.staggerMax),
-            )),
+            onChanged: (v) => notifier.update(
+              (t) => t.copyWith(staggerMin: v.clamp(0, t.staggerMax)),
+            ),
           ),
           _SliderRow(
             label: '错位最大值',
@@ -857,9 +939,9 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
             max: 180,
             divisions: 36,
             format: _times,
-            onChanged: (v) => notifier.update((t) => t.copyWith(
-              staggerMax: v.clamp(t.staggerMin, 180),
-            )),
+            onChanged: (v) => notifier.update(
+              (t) => t.copyWith(staggerMax: v.clamp(t.staggerMin, 180)),
+            ),
           ),
           _SwitchRow(
             label: '防止文字重叠',
@@ -1655,7 +1737,10 @@ class _Group extends StatelessWidget {
               color: scheme.onSurface,
             ),
           ),
-          Divider(height: 16, color: scheme.outlineVariant.withValues(alpha: 0.4)),
+          Divider(
+            height: 16,
+            color: scheme.outlineVariant.withValues(alpha: 0.4),
+          ),
           ...children,
         ],
       ),
