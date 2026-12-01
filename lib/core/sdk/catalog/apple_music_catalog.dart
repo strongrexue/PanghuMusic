@@ -96,9 +96,9 @@ class AppleMusicCatalog {
     final groups = _map(result['results']);
     return {
       for (final type in selected)
-        if (_rows(_map(groups[type])).isNotEmpty)
+        if (_chartRows(groups[type]).isNotEmpty)
           type: [
-            for (final row in _rows(_map(groups[type])))
+            for (final row in _chartRows(groups[type]))
               if (_summary(row, type) case final PlaylistSummary summary)
                 summary,
           ],
@@ -424,6 +424,17 @@ class AppleMusicCatalog {
       result['data'] is List
       ? (result['data'] as List).whereType<Map<String, dynamic>>()
       : const [];
+
+  /// Apple 官方 charts 的 results[type] 是 Chart 对象数组；兼容旧的单 Chart Map。
+  static Iterable<Map<String, dynamic>> _chartRows(Object? value) {
+    if (value is List) {
+      return [
+        for (final chart in value)
+          if (chart is Map<String, dynamic>) ..._rows(chart),
+      ];
+    }
+    return _rows(_map(value));
+  }
 
   static String? _optionalText(Map<String, dynamic> row, List<String> keys) {
     final text = _text(row, keys);

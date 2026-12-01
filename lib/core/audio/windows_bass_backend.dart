@@ -24,7 +24,10 @@ bool isLoopbackPlaybackUri(Uri uri) =>
 /// 异步把 loopback 音源整首写入系统临时目录的分块 .m4a 文件。
 /// await 期间事件循环空闲，同 isolate 的 HttpServer 可以正常回包。
 Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
-  final client = HttpClient();
+  final client = HttpClient()
+    // loopback 请求不能走系统代理：有代理环境下 HttpClient 默认读 http_proxy，
+    // 会把 127.0.0.1 也发给代理，代理返回 503，本地流根本收不到请求。
+    ..findProxy = (_) => 'DIRECT';
   final path = p.join(
     (tempDir ?? Directory.systemTemp).path,
     'panghu_bass_loopback_${DateTime.now().microsecondsSinceEpoch}_${_prefetchSeq++}.m4a',

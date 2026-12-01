@@ -151,32 +151,51 @@ void main() {
       expect(request.headers['X-Api-Key'], isNull);
       return {
         'results': {
-          'playlists': {
-            'chart': 'most-played',
-            'data': [
-              {
-                'id': 'pl.chart',
-                'type': 'playlists',
-                'attributes': {
-                  'name': '热门歌单',
-                  'curatorName': 'Apple Music',
-                  'artwork': {'url': 'https://example.com/{w}x{h}bb.jpg'},
+          'playlists': [
+            {
+              'chart': 'most-played',
+              'data': [
+                {
+                  'id': 'pl.chart',
+                  'type': 'playlists',
+                  'attributes': {
+                    'name': '热门歌单',
+                    'curatorName': 'Apple Music',
+                    'artwork': {'url': 'https://example.com/{w}x{h}bb.jpg'},
+                  },
                 },
-              },
-              {'id': 'bad-id', 'attributes': {'name': '无效'}},
-            ],
-          },
-          'albums': {
-            'chart': 'most-played',
-            'data': [
-              {
-                'id': '123',
-                'type': 'albums',
-                'attributes': {'name': '热门专辑', 'artistName': '歌手'},
-              },
-            ],
-          },
-          'songs': {'chart': 'most-played', 'data': []},
+                {'id': 'bad-id', 'attributes': {'name': '无效'}},
+              ],
+            },
+            {
+              'chart': 'most-played',
+              'data': [
+                {
+                  'id': 'pl.chart2',
+                  'type': 'playlists',
+                  'attributes': {
+                    'name': '热门歌单2',
+                    'curatorName': 'Apple Music',
+                  },
+                },
+              ],
+            },
+          ],
+          'albums': [
+            {
+              'chart': 'most-played',
+              'data': [
+                {
+                  'id': '123',
+                  'type': 'albums',
+                  'attributes': {'name': '热门专辑', 'artistName': '歌手'},
+                },
+              ],
+            },
+          ],
+          'songs': [
+            {'chart': 'most-played', 'data': []},
+          ],
         },
       };
     });
@@ -185,8 +204,8 @@ void main() {
       limit: 30,
     );
     expect(groups.keys, unorderedEquals(['playlists', 'albums']));
-    expect(groups['playlists']!.single.id, 'pl.chart');
-    expect(groups['playlists']!.single.coverUrl, isNotNull);
+    expect(groups['playlists']!.map((s) => s.id), ['pl.chart', 'pl.chart2']);
+    expect(groups['playlists']!.first.coverUrl, isNotNull);
     expect(groups['albums']!.single.id, '123');
   });
 
@@ -195,19 +214,21 @@ void main() {
       expect(request.uri.path, '/v1/catalog/cn/charts');
       return {
         'results': {
-          'playlists': {
-            'chart': 'most-played',
-            'data': [
-              {
-                'id': 'pl.chart',
-                'type': 'playlists',
-                'attributes': {
-                  'name': '热门歌单',
-                  'curatorName': 'Apple Music',
+          'playlists': [
+            {
+              'chart': 'most-played',
+              'data': [
+                {
+                  'id': 'pl.chart',
+                  'type': 'playlists',
+                  'attributes': {
+                    'name': '热门歌单',
+                    'curatorName': 'Apple Music',
+                  },
                 },
-              },
-            ],
-          },
+              ],
+            },
+          ],
         },
       };
     });
@@ -219,6 +240,31 @@ void main() {
       final charts = await api.appleMusicCharts();
       expect(charts['playlists']?.single.id, 'pl.chart');
     }
+  });
+
+  test('charts still accepts the legacy single-chart map shape', () async {
+    final catalog = _catalog((request) {
+      expect(request.uri.path, '/v1/catalog/cn/charts');
+      return {
+        'results': {
+          'playlists': {
+            'chart': 'most-played',
+            'data': [
+              {
+                'id': 'pl.legacy',
+                'type': 'playlists',
+                'attributes': {
+                  'name': '旧格式歌单',
+                  'curatorName': 'Apple Music',
+                },
+              },
+            ],
+          },
+        },
+      };
+    });
+    final groups = await catalog.charts(types: const {'playlists'});
+    expect(groups['playlists']?.single.id, 'pl.legacy');
   });
 
   test('audio trait variants keep lossless and hi-res qualities', () async {
