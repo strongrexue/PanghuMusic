@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/models/enums.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/services/log_category.dart';
 import '../stats/models/stats_models.dart' as stats;
@@ -494,6 +495,9 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
       resolvedDuration = await _loadSourceBounded(
         sourceUri,
         formatHint: item.extras?['quality']?.toString(),
+        shortNetworkPrebuffer: item.extras?['source'] == MusicSource.am.label &&
+            sourceUri.scheme == 'http' &&
+            sourceUri.host == InternetAddress.loopbackIPv4.address,
         loadGeneration: loadGeneration,
       );
     } catch (_) {
@@ -514,10 +518,9 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<Duration?> _loadSourceBounded(
     Uri sourceUri, {
     String? formatHint,
+    required bool shortNetworkPrebuffer,
     required int loadGeneration,
   }) async {
-    // Apple Music uses a local loopback HTTP proxy with a short-lived segment
-    // index; our BASS engine already uses a short network buffer for it.
     if (!_engineInitialized) await initializeEngine();
     // A newer transition may have started while the BASS engine was
     // initializing. Do not let this stale request become the active stream.
@@ -531,7 +534,11 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
             'format=${formatHint ?? 'unknown'}',
       ),
     );
-    final loading = _player.load(sourceUri, formatHint: formatHint);
+    final loading = _player.load(
+      sourceUri,
+      formatHint: formatHint,
+      shortNetworkPrebuffer: shortNetworkPrebuffer,
+    );
     try {
       final resolvedDuration = await loading.timeout(timeout);
       stopwatch.stop();

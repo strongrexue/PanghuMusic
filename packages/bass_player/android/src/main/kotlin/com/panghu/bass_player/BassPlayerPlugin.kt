@@ -233,7 +233,8 @@ class BassPlayerPlugin :
                     .entries
                     .associate { it.key.toString() to it.value.toString() }
                 val formatHint = call.argument<String>("formatHint")
-                postResult(result) { load(uri, headers, formatHint, generation) }
+                val shortNetworkPrebuffer = call.argument<Boolean>("shortNetworkPrebuffer") == true
+                postResult(result) { load(uri, headers, formatHint, shortNetworkPrebuffer, generation) }
             }
             "setGrooveShift" -> postResult(result) {
                 grooveShift.configure(call.argument<Boolean>("enabled") == true)
@@ -405,6 +406,7 @@ class BassPlayerPlugin :
         source: String,
         headers: Map<String, String>,
         formatHint: String?,
+        shortNetworkPrebuffer: Boolean,
         generation: Int,
     ): Map<String, Any?> {
         initializeEngine()
@@ -443,13 +445,15 @@ class BassPlayerPlugin :
                         else -> {
                             requestToken = Any()
                             pendingNetworkRequest = requestToken
-                            createNetworkStream(
-                                format,
-                                urlWithHeaders(source, headers),
-                                flags,
-                                requestToken,
-                                generation,
-                            )
+                            withShortNetworkPrebuffer(shortNetworkPrebuffer) {
+                                createNetworkStream(
+                                    format,
+                                    urlWithHeaders(source, headers),
+                                    flags,
+                                    requestToken,
+                                    generation,
+                                )
+                            }
                         }
                     }
                 }
@@ -1604,6 +1608,23 @@ class BassPlayerPlugin :
         engineHandler.post { tracePlayback(if (available) "network_available" else "network_lost", emptyMap()) }
     }
 
+    private inline fun withShortNetworkPrebuffer(enabled: Boolean, openStream: () -> Int): Int {
+        if (!enabled) return openStream()
+        val option = BASS.BASS_CONFIG_NET_BUFFER or BASS.BASS_CONFIG_THREAD
+        val previous = BASS.BASS_GetConfig(option)
+        val bufferMs = SHORT_NETWORK_PREBUFFER_MS * 100 / NETWORK_PREBUFFER_PERCENT
+        if (previous < 0 || !BASS.BASS_SetConfig(option, bufferMs)) {
+            Log.w(TAG, "Unable to set short network prebuffer: ${BASS.BASS_ErrorGetCode()}")
+            return openStream()
+        }
+        // BASS captures the buffer length when the stream is created.
+        return try {
+            openStream()
+        } finally {
+            BASS.BASS_SetConfig(option, previous)
+        }
+    }
+
     private fun createNetworkStream(
         format: String,
         request: String,
@@ -1851,6 +1872,8 @@ class BassPlayerPlugin :
         const val CANCELLED = -2
 
         const val STREAM_CACHE_DIRECTORY = "bass-stream"
+        const val NETWORK_PREBUFFER_PERCENT = 20
+        const val SHORT_NETWORK_PREBUFFER_MS = 5_000
         const val SOURCE_OPEN_TIMEOUT_MS = 8_000L
         const val STREAM_CREATE_BUDGET_MS = 10_000L
         const val SEEK_PROBE_BYTES = 64L * 1024

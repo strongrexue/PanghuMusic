@@ -357,6 +357,7 @@ class BassPlayer {
     Uri source, {
     Map<String, String> headers = const {},
     String? formatHint,
+    bool shortNetworkPrebuffer = false,
   }) async {
     await initialize();
     _applyLocalState(
@@ -372,6 +373,7 @@ class BassPlayer {
       'uri': source.toString(),
       'headers': headers,
       'formatHint': formatHint,
+      if (shortNetworkPrebuffer) 'shortNetworkPrebuffer': true,
     });
     _updateFromMap(raw, notifyPlayback: true);
     return _snapshot.duration;
