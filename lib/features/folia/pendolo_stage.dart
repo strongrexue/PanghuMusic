@@ -1118,6 +1118,10 @@ PendoloClockworkAnchors resolvePendoloClockworkAnchors(
 }
 
 class PendoloClockworkPainter extends CustomPainter {
+  /// 中心暗晕固定用蓝本默认背景色（baseThemes.ts:11 #09090b），
+  /// 不随浅色主题（daylight #F5F5F4）变白，否则暗晕反转成亮白斑。
+  static const Color gradientInk = Color(0xFF09090B);
+
   PendoloClockworkPainter({
     required this.layout,
     required this.anchors,
@@ -1179,6 +1183,10 @@ class PendoloClockworkPainter extends CustomPainter {
     final esc = frame.escapementAngle;
 
     // 中心径向渐变：0:.72 / .35:.52 / .7:.20 / 1:0
+    // 蓝本设计意图是「暗晕/暗角」(pendoloClockworkDraw2d.ts:197-211
+    // "Optional Central Dark Radial Gradient")，默认背景 #09090b。
+    // 固定用该深色，不随浅色主题（daylight #F5F5F4）变白，否则暗晕
+    // 会反转成中心亮白斑。
     if (showGradient) {
       canvas.drawCircle(
         center,
@@ -1186,10 +1194,10 @@ class PendoloClockworkPainter extends CustomPainter {
         Paint()
           ..shader = RadialGradient(
             colors: [
-              _withAlpha(background, 0.72),
-              _withAlpha(background, 0.52),
-              _withAlpha(background, 0.20),
-              _withAlpha(background, 0),
+              _withAlpha(gradientInk, 0.72),
+              _withAlpha(gradientInk, 0.52),
+              _withAlpha(gradientInk, 0.20),
+              _withAlpha(gradientInk, 0),
             ],
             stops: const [0, 0.35, 0.7, 1],
           ).createShader(Rect.fromCircle(center: center, radius: anchors.gradientR)),

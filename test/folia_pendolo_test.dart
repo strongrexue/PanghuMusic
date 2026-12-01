@@ -366,4 +366,9 @@ void main() {
     expect(after.frame.secondGearAngle, closeTo(before.frame.secondGearAngle, 1e-12));
     expect(after.frame.escapementAngle, closeTo(before.frame.escapementAngle, 1e-12));
   });
+
+  test('中心暗晕固定用蓝本深色，不随浅色主题变白', () {
+    expect(PendoloClockworkPainter.gradientInk, const Color(0xFF09090B));
+    expect(PendoloClockworkPainter.gradientInk.computeLuminance(), lessThan(0.05));
+  });
 }
