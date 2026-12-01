@@ -72,6 +72,56 @@ Color _mixColor(Color a, Color b, double t) {
   return Color.lerp(a, b, _clampDouble(t, 0, 1)) ?? a;
 }
 
+/// 浅色主题下，把 common 背景的暗角与中心反差柔化。
+///
+/// common 背景在浅色下底色是 #F5F5F4（亮度≈245），其 vignette 中心 40%
+/// 半径完全透明、四角压到 0.6 黑（亮度≈130）。这层「中心近白 + 四角重暗」
+/// 的反差被用户看成中央白斑。这里只作用于时计舞台、只在浅色主题生效：
+/// 轻微压暗中心 + 轻微提亮四角，把反差缩小而不遮住背景模式（common/
+/// monet/latent）。暗色主题蓝本本就是暗底，不受此问题影响，直接跳过。
+void paintPendoloLightVignetteSoften(
+  Canvas canvas,
+  Size size,
+  Color background,
+) {
+  if (background.computeLuminance() <= 0.4) return;
+  final w = size.width;
+  final h = size.height;
+  final shortest = w < h ? w : h;
+  final radius = shortest > 0 ? math.sqrt(w * w + h * h) / 2 / shortest : 1.0;
+  final rect = Offset.zero & size;
+  const ink = Color(0xFF09090B);
+  const light = Color(0xFFF5F5F4);
+  // ① 轻压中心：近白斑 → 柔和浅灰。
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: radius,
+        colors: [
+          ink.withValues(alpha: 0.12),
+          ink.withValues(alpha: 0),
+        ],
+        stops: const [0, 0.55],
+      ).createShader(rect),
+  );
+  // ② 轻提四角：抬亮暗角，进一步缩小中心与边缘的反差。
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: radius,
+        colors: [
+          light.withValues(alpha: 0),
+          light.withValues(alpha: 0.24),
+        ],
+        stops: const [0.45, 1],
+      ).createShader(rect),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 字体注入：与 still_stage.dart:127-188 / tilt_stage.dart:205-253 保持一致。
 // 这些 helper 是私有的，按项目惯例在样式文件内复制，不跨文件 import。
@@ -1175,6 +1225,10 @@ class PendoloClockworkPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // 局部柔化 common 浅底的中心/暗角反差（只浅色主题生效，见函数注释）。
+    // 画在最底层：位于 common 背景之上、齿轮与歌词之下。
+    paintPendoloLightVignetteSoften(canvas, size, background);
+
     final r = layout.baseRadius;
     final cx = layout.centerX;
     final cy = layout.centerY;
