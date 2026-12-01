@@ -77,6 +77,48 @@ class AppleMusicCatalog {
     );
   }
 
+  /// Apple Music 官方榜单（most-played）。可按类型取最热专辑/歌单/歌曲，
+  /// 复用网页播放器的 AMPWebPlay 令牌，无需卡密。
+  Future<Map<String, List<PlaylistSummary>>> charts({
+    Set<String> types = const {'albums', 'playlists', 'songs'},
+    int limit = 30,
+  }) async {
+    final selected = types.map((t) => t.toLowerCase()).toSet()
+      ..removeWhere((t) => !{'albums', 'playlists', 'songs'}.contains(t));
+    if (selected.isEmpty) return const {};
+    final size = limit.clamp(1, 100);
+    final result = await _catalogGet(
+      _catalogUri('charts', {
+        'types': selected.join(','),
+        'limit': size.toString(),
+      }),
+    );
+    final groups = _map(result['results']);
+    return {
+      for (final type in selected)
+        if (_rows(_map(groups[type])).isNotEmpty)
+          type: [
+            for (final row in _rows(_map(groups[type])))
+              if (_summary(row, type) case final PlaylistSummary summary)
+                summary,
+          ],
+    };
+  }
+
+  /// 目录模式的精选歌单：官方最热歌单榜单按页取，无需卡密。
+  Future<List<PlaylistSummary>> featuredPlaylists({
+    int page = 1,
+    int limit = 30,
+  }) async {
+    final size = limit.clamp(1, 100);
+    final groups = await charts(types: const {'playlists'}, limit: 100);
+    final items = groups['playlists'] ?? const <PlaylistSummary>[];
+    final start = (page < 1 ? 0 : page - 1) * size;
+    return start >= items.length
+        ? const <PlaylistSummary>[]
+        : items.skip(start).take(size).toList();
+  }
+
   Future<PlaylistInfo> detail(
     String id, {
     required OnlineCollectionKind kind,
@@ -319,8 +361,19 @@ class AppleMusicCatalog {
       if (!_catalogId.hasMatch(id) || name.isEmpty) continue;
       final duration = attributes['durationInMillis'];
       final traits = attributes['audioTraits'];
-      final hiRes = traits is List && traits.contains('hi-res-lossless');
-      final lossless = hiRes || (traits is List && traits.contains('lossless'));
+      final hiRes = _hasAudioTrait(traits, const {
+        'hi-res-lossless',
+        'high-resolution-lossless',
+        'hires-lossless',
+        'master',
+      });
+      final lossless =
+          hiRes ||
+          _hasAudioTrait(traits, const {
+            'lossless',
+            'apple-lossless',
+            'lossless-stereo',
+          });
       final album = Uri.tryParse(_text(attributes, ['url']));
       final albumId =
           album != null &&
@@ -346,6 +399,17 @@ class AppleMusicCatalog {
         picUrl: _artwork(attributes),
       );
     }
+  }
+
+  /// Apple Music 的 audioTraits 允许大小写/分隔符变体（如 Dolby Atmos 相关
+  /// 标记与 lossless 并列出现），按小写并归一分隔符后匹配，避免漏判无损。
+  static bool _hasAudioTrait(Object? traits, Set<String> expected) {
+    if (traits is! List) return false;
+    return traits.any((value) {
+      if (value is! String) return false;
+      final normalized = value.toLowerCase().replaceAll('_', '-').trim();
+      return expected.contains(normalized);
+    });
   }
 
   static String? _artwork(Map<String, dynamic> attributes) {

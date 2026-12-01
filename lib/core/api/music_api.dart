@@ -343,13 +343,27 @@ class MusicApi {
     );
   }
 
+  /// Apple Music 官方榜单：专辑 / 歌单 / 歌曲 most-played。
+  /// 目录模式用网页令牌直接请求 amp-api；其他服务模式无对应接口，返回空。
+  Future<Map<String, List<PlaylistSummary>>> appleMusicCharts({
+    int limit = 30,
+  }) async {
+    if (await _activeAppleMusicService != AppleMusicService.directory) {
+      return const <String, List<PlaylistSummary>>{};
+    }
+    return _appleCatalog.charts(limit: limit);
+  }
+
   Future<List<PlaylistSummary>> featuredPlaylists({
     required MusicSource source,
     int page = 1,
     int limit = 20,
     String? categoryId,
     String? tagId,
-  }) {
+  }) async {
+    if (source == MusicSource.am) {
+      return _appleCatalog.featuredPlaylists(page: page, limit: limit);
+    }
     return PlaylistCatalogSdk.featured(
       source,
       page: page,

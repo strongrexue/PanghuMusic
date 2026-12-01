@@ -173,6 +173,11 @@ final featuredPlaylistsProvider =
           );
     });
 
+final appleMusicChartsProvider =
+    FutureProvider<Map<String, List<PlaylistSummary>>>(
+      (ref) => ref.watch(musicApiProvider).appleMusicCharts(),
+    );
+
 final leaderboardBoardsProvider =
     FutureProvider.family<List<LeaderboardSummary>, MusicSource>((ref, source) {
       return ref.watch(musicApiProvider).getLeaderboards(source);

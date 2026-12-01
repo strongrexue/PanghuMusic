@@ -140,6 +140,89 @@ void main() {
     },
   );
 
+  test('charts returns playlists and albums from the public catalogue', () async {
+    final catalog = _catalog((request) {
+      expect(request.uri.host, 'amp-api.music.apple.com');
+      expect(request.uri.path, '/v1/catalog/cn/charts');
+      expect(request.uri.queryParameters['types'], 'playlists,albums');
+      expect(request.uri.queryParameters['limit'], '30');
+      expect(request.headers['Authorization'], 'Bearer $_webToken');
+      expect(request.headers['X-Api-Key'], isNull);
+      return {
+        'results': {
+          'playlists': {
+            'chart': 'most-played',
+            'data': [
+              {
+                'id': 'pl.chart',
+                'type': 'playlists',
+                'attributes': {
+                  'name': '热门歌单',
+                  'curatorName': 'Apple Music',
+                  'artwork': {'url': 'https://example.com/{w}x{h}bb.jpg'},
+                },
+              },
+              {'id': 'bad-id', 'attributes': {'name': '无效'}},
+            ],
+          },
+          'albums': {
+            'chart': 'most-played',
+            'data': [
+              {
+                'id': '123',
+                'type': 'albums',
+                'attributes': {'name': '热门专辑', 'artistName': '歌手'},
+              },
+            ],
+          },
+          'songs': {'chart': 'most-played', 'data': []},
+        },
+      };
+    });
+    final groups = await catalog.charts(
+      types: {'playlists', 'albums'},
+      limit: 30,
+    );
+    expect(groups.keys, unorderedEquals(['playlists', 'albums']));
+    expect(groups['playlists']!.single.id, 'pl.chart');
+    expect(groups['playlists']!.single.coverUrl, isNotNull);
+    expect(groups['albums']!.single.id, '123');
+  });
+
+  test('audio trait variants keep lossless and hi-res qualities', () async {
+    final catalog = _catalog((request) {
+      return {
+        'results': {
+          'songs': {
+            'data': [
+              _song('1', traits: ['LOSSLESS', 'lossy-stereo']),
+              _song('2', traits: ['high-resolution-lossless']),
+              _song('3', traits: ['lossy-stereo', 'atmos']),
+            ],
+          },
+        },
+      };
+    });
+    final result = await catalog.searchSongs('测试', 1, 10);
+    expect(result.songs.map((song) => song.id), [
+      'am_1',
+      'am_2',
+      'am_3',
+    ]);
+    expect(result.songs[0].sortedQualities.map((q) => q.type), [
+      Quality.flac,
+      Quality.k320,
+    ]);
+    expect(result.songs[1].sortedQualities.map((q) => q.type), [
+      Quality.hires,
+      Quality.flac,
+      Quality.k320,
+    ]);
+    expect(result.songs[2].sortedQualities.map((q) => q.type), [
+      Quality.k320,
+    ]);
+  });
+
   test(
     'public playlist detail follows the cursor and preserves repeated songs',
     () async {
@@ -372,7 +455,10 @@ String _jwtPart(Map<String, String> values) =>
 final _webToken =
     '${_jwtPart({'alg': 'ES256'})}.${_jwtPart({'iss': 'AMPWebPlay'})}.fixture';
 
-Map<String, Object> _song(String id) => {
+Map<String, Object> _song(
+  String id, {
+  List<String> traits = const ['lossless', 'lossy-stereo'],
+}) => {
   'id': id,
   'type': 'songs',
   'attributes': {
@@ -380,7 +466,7 @@ Map<String, Object> _song(String id) => {
     'artistName': '歌手',
     'albumName': '专辑',
     'durationInMillis': 297000,
-    'audioTraits': ['lossless', 'lossy-stereo'],
+    'audioTraits': traits,
   },
 };
 
