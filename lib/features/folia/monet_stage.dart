@@ -670,14 +670,15 @@ class _MonetStageState extends State<MonetStageWidget>
     if (!mounted) return;
     final cover = info.image;
     setState(() => _coverUiImage = cover);
-    // 蓝本 monetBackgroundPaint.ts:94-218：封面裁满屏后灰度/饱和/wash 水洗，
-    // 不是原封面直贴。用主题原色做水洗（与蓝本 theme 原色一致）。
+    // 蓝本 monetBackgroundPaint.ts:198-218：先画到 1920x1080 画布并 blur(6px)，
+    // 再逐像素灰度/饱和/wash 水洗，最后叠 overlay。不是原封面直贴。
     final theme = widget.stage.theme;
-    monetTreatCoverImage(
+    monetBuildBackgroundImage(
       cover,
       background: theme.background,
       primary: theme.primary,
       accent: theme.accent,
+      blurPx: 6,
       grayscale: 0,
       saturation: 1.05,
       wash: 0.34,
@@ -927,60 +928,16 @@ class _MonetPainter extends CustomPainter {
   }
 
   void _drawBackground(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    canvas.drawRect(Offset.zero & size, Paint()..color = theme.background);
-    // 蓝本 monetBackgroundPaint.ts:198-218：背景用封面派生的水洗图，不是原封面直贴。
-    final bg = bgCover;
-    if (bg != null) {
-      final src = Rect.fromLTWH(
-          0, 0, bg.width.toDouble(), bg.height.toDouble());
-      final scale = math.max(w / bg.width, h / bg.height);
-      final cw = bg.width * scale;
-      final ch = bg.height * scale;
-      final dst = Rect.fromLTWH((w - cw) / 2, (h - ch) / 2, cw, ch);
-      canvas.save();
-      canvas.clipRect(Offset.zero & size);
-      canvas.drawImageRect(
-          bg, src, dst, Paint()..filterQuality = FilterQuality.medium);
-      canvas.restore();
-    }
-    final overlay = backgroundOverlayOpacity;
-    final grad = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [
-        theme.accent.withValues(alpha: 0.08 + overlay * 0.62),
-        theme.background.withValues(alpha: 0.16 + overlay * 0.58),
-        theme.primary.withValues(alpha: 0.06 + overlay * 0.36),
-      ],
-      stops: const [0, 0.44, 1],
+    paintMonetBackgroundLayer(
+      canvas,
+      size,
+      bgCover: bgCover,
+      background: theme.background,
+      primary: theme.primary,
+      accent: theme.accent,
+      backgroundOverlayOpacity: backgroundOverlayOpacity,
     );
-    canvas.drawRect(Offset.zero & size, Paint()..shader = grad.createShader(Offset.zero & size));
-    // right veil
-    canvas.drawRect(
-      Rect.fromLTWH(w * 0.45, 0, w * 0.55, h),
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: [
-            theme.background.withValues(alpha: 0),
-            theme.background.withValues(alpha: 0.18 + overlay * 0.38),
-          ],
-        ).createShader(Rect.fromLTWH(w * 0.45, 0, w * 0.55, h)),
-    );
-    // 18 thin vertical streaks (monetBackgroundPaint.ts).
-    for (var i = 0; i < 18; i++) {
-      final x = (i * 127) % w;
-      final y = ((i * 211) % h.toInt()).toDouble() - 40;
-      canvas.drawRect(
-        Rect.fromLTWH(x, y, 1, h * 0.28),
-        Paint()..color = theme.background.withValues(alpha: 0.1 + overlay * 0.08),
-      );
-    }
   }
-
   void _drawFloatingDecor(Canvas canvas, Size size) {
     // Flutter FoliaTheme has no `lyricsIcons`, so the blueprint's particle
     // layer (MonetFloatingDecor.tsx) has no source and is intentionally omitted.

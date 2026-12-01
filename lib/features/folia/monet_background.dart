@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -163,6 +164,271 @@ Future<ui.Image> monetTreatCoverImage(
     Uint8List.fromList(treated),
     cover.width,
     cover.height,
+    ui.PixelFormat.rgba8888,
+    completer.complete,
+  );
+  return completer.future;
+}
+
+/// Composites the full Monet background layer onto [canvas], matching
+/// `MonetBackgroundLayer.tsx:232-292`. The treated cover is confined to the
+/// left ~60% at low opacity with a horizontal fade and three darkening
+/// gradients — this is what keeps the result from reading as the raw cover.
+void paintMonetBackgroundLayer(
+  ui.Canvas canvas,
+  Size size, {
+  required ui.Image? bgCover,
+  required Color background,
+  required Color primary,
+  required Color accent,
+  required double backgroundOverlayOpacity,
+}) {
+  final w = size.width;
+  final h = size.height;
+  final overlay = backgroundOverlayOpacity.clamp(0.0, 1.0);
+  final rect = Offset.zero & size;
+
+  // Blueprint :238-244 + :98-101: base fill + 135deg fallback gradient.
+  canvas.drawRect(rect, Paint()..color = background);
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          accent.withValues(alpha: 0.22),
+          background.withValues(alpha: 0.96),
+          primary.withValues(alpha: 0.18),
+        ],
+        stops: const [0, 0.5, 1],
+      ).createShader(rect),
+  );
+
+  // Blueprint :246-272: treated cover only in left 60%, low opacity, masked
+  // with a rightward fade (:250-251).
+  final bg = bgCover;
+  if (bg != null) {
+    final paneW = w * 0.60;
+    final imageOpacity = 0.3 + overlay * 0.16;
+    final paneRect = Rect.fromLTWH(0, 0, paneW, h);
+    final src = Rect.fromLTWH(0, 0, bg.width.toDouble(), bg.height.toDouble());
+    final scale = math.max(paneW / bg.width, h / bg.height);
+    final cw = bg.width * scale;
+    final ch = bg.height * scale;
+    final dst = Rect.fromLTWH((paneW - cw) / 2, (h - ch) / 2, cw, ch);
+
+    canvas.saveLayer(paneRect, Paint());
+    canvas.saveLayer(
+      paneRect,
+      Paint()..color = Color.fromRGBO(255, 255, 255, imageOpacity),
+    );
+    canvas.clipRect(paneRect);
+    canvas.drawImageRect(bg, src, dst, Paint()..filterQuality = FilterQuality.medium);
+    // Horizontal fade mask: 0%→100%, 48%→94%, 74%→46%, 100%→0.
+    canvas.drawRect(
+      paneRect,
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: const [
+            Color(0xFFFFFFFF),
+            Color(0xFFF0F0F0),
+            Color(0xFF757575),
+            Color(0x00000000),
+          ],
+          stops: const [0, 0.48, 0.74, 1],
+        ).createShader(paneRect),
+    );
+    canvas.restore();
+    canvas.restore();
+  }
+
+  // Canvas-layer paintMonetOverlay (monetBackgroundPaint.ts:162-191).
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          accent.withValues(alpha: 0.08 + overlay * 0.62),
+          background.withValues(alpha: 0.16 + overlay * 0.58),
+          primary.withValues(alpha: 0.06 + overlay * 0.36),
+        ],
+        stops: const [0, 0.44, 1],
+      ).createShader(rect),
+  );
+  // left bloom radial gradient (:170-174).
+  final bloomCenter = Offset(w * 0.18, h * 0.34);
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = RadialGradient(
+        center: Alignment((bloomCenter.dx / w) * 2 - 1, (bloomCenter.dy / h) * 2 - 1),
+        radius: (w * 0.55) / math.min(w, h),
+        colors: [
+          accent.withValues(alpha: overlay * 0.42),
+          background.withValues(alpha: 0),
+        ],
+      ).createShader(rect),
+  );
+  // right veil (:176-180).
+  final veilRect = Rect.fromLTWH(w * 0.45, 0, w * 0.55, h);
+  canvas.drawRect(
+    veilRect,
+    Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          background.withValues(alpha: 0),
+          background.withValues(alpha: 0.18 + overlay * 0.38),
+        ],
+      ).createShader(veilRect),
+  );
+  // 18 thin vertical streaks (:186-191).
+  for (var i = 0; i < 18; i++) {
+    final x = (i * 127) % w;
+    final y = ((i * 211) % h.toInt()).toDouble() - 40;
+    canvas.drawRect(
+      Rect.fromLTWH(x.toDouble(), y, 1, h * 0.28),
+      Paint()..color = background.withValues(alpha: 0.1 + overlay * 0.08),
+    );
+  }
+
+  // Blueprint :274-279: horizontal darkening gradient.
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          background.withValues(alpha: 0.14),
+          background.withValues(alpha: 0.28),
+          background.withValues(alpha: 0.62),
+          background.withValues(alpha: 0.86),
+        ],
+        stops: const [0, 0.28, 0.64, 1],
+      ).createShader(rect),
+  );
+  // Blueprint :280-287: accent radial at 18% 34%.
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(-0.64, -0.32),
+        radius: 1.0,
+        colors: [
+          accent.withValues(alpha: 0.18),
+          accent.withValues(alpha: 0),
+        ],
+      ).createShader(rect),
+  );
+  // Blueprint :102-105 + :288-291: readability gradient.
+  canvas.drawRect(
+    rect,
+    Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          background.withValues(alpha: 0.18),
+          background.withValues(alpha: 0.32),
+          background.withValues(alpha: 0.66),
+          background.withValues(alpha: 0.82),
+        ],
+        stops: const [0, 0.34, 0.70, 1],
+      ).createShader(rect),
+  );
+}
+
+/// Blueprint `paintMonetBackground` (monetBackgroundPaint.ts:198-218): paints
+/// the cover cropped to a 1920x1080 canvas WITH a blur filter, then applies the
+/// pixel colour treatment. The blur is what keeps the result from reading as
+/// the raw cover image; `monetTreatCoverImage` alone only recolours pixels.
+Future<ui.Image> monetBuildBackgroundImage(
+  ui.Image cover, {
+  required Color background,
+  required Color primary,
+  required Color accent,
+  double blurPx = 6,
+  double grayscale = 0,
+  double saturation = 1.05,
+  double wash = 0.34,
+}) async {
+  const canvasW = 1920;
+  const canvasH = 1080;
+
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  // Blueprint :206-207: fill the theme background beneath the blurred cover.
+  canvas.drawRect(
+    Rect.fromLTWH(0, 0, canvasW.toDouble(), canvasH.toDouble()),
+    Paint()..color = background,
+  );
+
+  // Blueprint drawCoverCropped :39-57 + ctx.filter = blur(blurPx) :210-212.
+  final iw = cover.width.toDouble();
+  final ih = cover.height.toDouble();
+  if (iw > 0 && ih > 0) {
+    final scale = math.max(canvasW / iw, canvasH / ih);
+    final dw = iw * scale;
+    final dh = ih * scale;
+    final dst = Rect.fromLTWH((canvasW - dw) / 2, (canvasH - dh) / 2, dw, dh);
+    final paint = Paint()..filterQuality = FilterQuality.high;
+    if (blurPx > 0) {
+      paint.imageFilter = ui.ImageFilter.blur(
+        sigmaX: blurPx,
+        sigmaY: blurPx,
+      );
+    }
+    canvas.drawImageRect(
+      cover,
+      Rect.fromLTWH(0, 0, iw, ih),
+      dst,
+      paint,
+    );
+  }
+
+  final rendered = await recorder.endRecording().toImage(canvasW, canvasH);
+  final byteData =
+      await rendered.toByteData(format: ui.ImageByteFormat.rawRgba);
+  rendered.dispose();
+  if (byteData == null) {
+    throw StateError('Failed to read raw RGBA pixels from monet background.');
+  }
+
+  final treated = monetTreatRgbaBytes(
+    byteData.buffer.asUint8List(),
+    background: [
+      (background.r * 255).round(),
+      (background.g * 255).round(),
+      (background.b * 255).round(),
+    ],
+    primary: [
+      (primary.r * 255).round(),
+      (primary.g * 255).round(),
+      (primary.b * 255).round(),
+    ],
+    accent: [
+      (accent.r * 255).round(),
+      (accent.g * 255).round(),
+      (accent.b * 255).round(),
+    ],
+    grayscale: grayscale,
+    saturation: saturation,
+    wash: wash,
+  );
+
+  final completer = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    Uint8List.fromList(treated),
+    canvasW,
+    canvasH,
     ui.PixelFormat.rgba8888,
     completer.complete,
   );

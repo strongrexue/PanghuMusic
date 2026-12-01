@@ -110,6 +110,67 @@ void main() {
     });
   });
 
+  group('monetBuildBackgroundImage', () {
+    test('blurPx smooths high-frequency cover detail (blueprint blur(6px))',
+        () async {
+      // Checkerboard cover: adjacent pixels alternate black/white. With a
+      // blur the treated background must have far less adjacent-pixel
+      // variation than the unblurred one, i.e. it no longer reads as a cover.
+      // Same size as the blueprint canvas so scale=1 and the 2px checker
+      // stays high-frequency relative to blur(6px).
+      final checker = await _checkerImage(1920, 1080);
+      final sharp = await monetBuildBackgroundImage(
+        checker,
+        background: const Color(0xFF14283C),
+        primary: const Color(0xFFC8B4A0),
+        accent: const Color(0xFF5A7896),
+        blurPx: 0,
+        grayscale: 0,
+        saturation: 1,
+        wash: 0,
+      );
+      final soft = await monetBuildBackgroundImage(
+        checker,
+        background: const Color(0xFF14283C),
+        primary: const Color(0xFFC8B4A0),
+        accent: const Color(0xFF5A7896),
+        blurPx: 6,
+        grayscale: 0,
+        saturation: 1,
+        wash: 0,
+      );
+
+      Future<double> adjacentVariation(ui.Image image) async {
+        final w = image.width;
+        final h = image.height;
+        final byteData =
+            await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        final data = byteData!.buffer.asUint8List();
+        var total = 0.0;
+        var count = 0;
+        for (var y = 0; y < h; y++) {
+          for (var x = 1; x < w; x++) {
+            final a = (y * w + x) * 4;
+            final b = (y * w + x - 1) * 4;
+            total += (data[a] - data[b]).abs() +
+                (data[a + 1] - data[b + 1]).abs() +
+                (data[a + 2] - data[b + 2]).abs();
+            count++;
+          }
+        }
+        return total / count;
+      }
+
+      final sharpVariation = await adjacentVariation(sharp);
+      final softVariation = await adjacentVariation(soft);
+      expect(softVariation, lessThan(sharpVariation * 0.5),
+          reason: 'blur(6px) must suppress the cover\'s high-frequency detail');
+      checker.dispose();
+      sharp.dispose();
+      soft.dispose();
+    });
+  });
+
   group('monetTreatCoverImage', () {
     test('decodes a treated image with identical dimensions', () async {
       final cover = await _solidImage(3, 2, const [100, 150, 200, 255]);
@@ -132,6 +193,29 @@ void main() {
       treated.dispose();
     });
   });
+}
+
+Future<ui.Image> _checkerImage(int width, int height) async {
+  final pixels = Uint8List(width * height * 4);
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      final i = (y * width + x) * 4;
+      final v = ((x ~/ 2 + y ~/ 2) % 2 == 0) ? 255 : 0;
+      pixels[i] = v;
+      pixels[i + 1] = v;
+      pixels[i + 2] = v;
+      pixels[i + 3] = 255;
+    }
+  }
+  final completer = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    pixels,
+    width,
+    height,
+    ui.PixelFormat.rgba8888,
+    completer.complete,
+  );
+  return completer.future;
 }
 
 Future<ui.Image> _solidImage(int width, int height, List<int> rgba) async {
