@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:test/test.dart';
 
+import 'package:panghu_music/core/api/music_api.dart';
 import 'package:panghu_music/core/models/apple_music_service.dart';
 import 'package:panghu_music/core/models/enums.dart';
 import 'package:panghu_music/core/models/online_collection_kind.dart';
@@ -187,6 +188,37 @@ void main() {
     expect(groups['playlists']!.single.id, 'pl.chart');
     expect(groups['playlists']!.single.coverUrl, isNotNull);
     expect(groups['albums']!.single.id, '123');
+  });
+
+  test('charts do not depend on the selected Apple Music playback service', () async {
+    final catalog = _catalog((request) {
+      expect(request.uri.path, '/v1/catalog/cn/charts');
+      return {
+        'results': {
+          'playlists': {
+            'chart': 'most-played',
+            'data': [
+              {
+                'id': 'pl.chart',
+                'type': 'playlists',
+                'attributes': {
+                  'name': '热门歌单',
+                  'curatorName': 'Apple Music',
+                },
+              },
+            ],
+          },
+        },
+      };
+    });
+    for (final service in AppleMusicService.values) {
+      final api = MusicApi(
+        appleMusic: catalog,
+        appleMusicService: Future.value(service),
+      );
+      final charts = await api.appleMusicCharts();
+      expect(charts['playlists']?.single.id, 'pl.chart');
+    }
   });
 
   test('audio trait variants keep lossless and hi-res qualities', () async {

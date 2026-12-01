@@ -257,6 +257,44 @@ void main() {
   );
 
   testWidgets(
+    'Apple Music source shows a clear message when charts and playlists are empty',
+    (tester) async {
+      await _useViewport(tester, const Size(390, 844));
+      final prefs = await _freshPreferences();
+      final fake = _FakeDiscoveryApi();
+      final container = ProviderContainer(
+        overrides: [
+          discoverySourcesProvider.overrideWithValue([
+            MusicSource.am,
+          ]),
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          musicApiProvider.overrideWithValue(fake),
+          appleMusicChartsProvider.overrideWith((_) async {
+            return const <String, List<PlaylistSummary>>{};
+          }),
+          featuredPlaylistsProvider(MusicSource.am).overrideWith((_) async {
+            return const <PlaylistSummary>[];
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: _appWithContainer(container, const DiscoveryContent()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('暂无 Apple Music 排行榜'), findsOneWidget);
+      expect(find.text('暂时没有精选歌单'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'opening an online playlist uses a spring cover and a light page fade',
     (tester) async {
       await _useViewport(tester, const Size(390, 844));

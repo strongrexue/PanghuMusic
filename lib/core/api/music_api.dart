@@ -344,15 +344,11 @@ class MusicApi {
   }
 
   /// Apple Music 官方榜单：专辑 / 歌单 / 歌曲 most-played。
-  /// 目录模式用网页令牌直接请求 amp-api；其他服务模式无对应接口，返回空。
+  /// 榜单与歌单搜索/精选一样走公开目录（网页令牌），当前选中的播放服务
+  /// （卡密 ikun/ceru）只影响播放与下载，不影响目录浏览。
   Future<Map<String, List<PlaylistSummary>>> appleMusicCharts({
     int limit = 30,
-  }) async {
-    if (await _activeAppleMusicService != AppleMusicService.directory) {
-      return const <String, List<PlaylistSummary>>{};
-    }
-    return _appleCatalog.charts(limit: limit);
-  }
+  }) => _appleCatalog.charts(limit: limit);
 
   Future<List<PlaylistSummary>> featuredPlaylists({
     required MusicSource source,

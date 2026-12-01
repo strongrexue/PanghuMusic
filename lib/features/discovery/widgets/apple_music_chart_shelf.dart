@@ -14,7 +14,7 @@ import 'discovery_playlist_cover.dart';
 import 'discovery_prism_surface.dart';
 
 /// Apple Music 官方排行榜（most-played）：专辑 / 歌单 / 歌曲各一组横向卡片。
-/// 目录模式的数据来自 amp-api charts，无需卡密；服务模式无榜单，整块不显示。
+/// 榜单数据始终来自公开 amp-api charts，与当前播放服务（卡密）无关。
 class AppleMusicChartShelf extends ConsumerWidget {
   const AppleMusicChartShelf({super.key});
 
@@ -27,18 +27,19 @@ class AppleMusicChartShelf extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final charts = ref.watch(appleMusicChartsProvider);
+    void retryCharts() => ref.invalidate(appleMusicChartsProvider);
     return charts.when(
       loading: () => const _ShelfLoading(),
-      error: (_, _) => _ShelfError(
-        onRetry: () => ref.invalidate(appleMusicChartsProvider),
-      ),
+      error: (_, _) => _ShelfError(onRetry: retryCharts),
       data: (groups) {
         final sections = [
           for (final (type, title) in _sections)
             if (groups[type]?.isNotEmpty ?? false)
               (title, groups[type]!),
         ];
-        if (sections.isEmpty) return const SizedBox.shrink();
+        if (sections.isEmpty) {
+          return _ShelfEmpty(onRetry: retryCharts);
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -69,14 +70,36 @@ class _ShelfError extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
+  Widget build(BuildContext context) => _ShelfStatus(
+    message: 'Apple Music 排行榜加载失败',
+    onRetry: onRetry,
+  );
+}
+
+class _ShelfEmpty extends StatelessWidget {
+  const _ShelfEmpty({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => _ShelfStatus(
+    message: '暂无 Apple Music 排行榜',
+    onRetry: onRetry,
+  );
+}
+
+class _ShelfStatus extends StatelessWidget {
+  const _ShelfStatus({required this.message, required this.onRetry});
+
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 20),
     child: Column(
       children: [
-        Text(
-          'Apple Music 排行榜加载失败',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
+        Text(message, style: Theme.of(context).textTheme.bodyMedium),
         const SizedBox(height: 8),
         IconButton.filledTonal(
           tooltip: '重新加载',
