@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:bass_player/bass_player.dart' as bass;
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -527,6 +528,58 @@ void main() {
       }
       expect(requested, ['flac']);
       expect(released, hasLength(2));
+    },
+  );
+
+  test(
+    'flac consumer load failure is cached so the next play starts at 320k',
+    () async {
+      if (Platform.isWindows) return;
+      final requested = <String>[];
+      var flacLoads = 0;
+      var k320Loads = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') return null;
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final ref = await container(dio: _mediaDio(requested));
+      final resolver = ref.read(musicUrlResolverProvider);
+      Future<void> playHighest() async {
+        final result = await resolver.useFirstAvailable(
+          music: _song,
+          quality: Quality.flac,
+          use: (_, url) async {
+            switch (url.type) {
+              case Quality.flac:
+                if (flacLoads++ == 0) {
+                  throw const bass.BassPlayerException(
+                    code: 1,
+                    message: 'BASS load stream error 0: BASS operation failed',
+                  );
+                }
+                fail('flac must not be retried after a load failure');
+              case Quality.k320:
+                k320Loads++;
+              default:
+                fail('unexpected quality ${url.type}');
+            }
+            await url.release!();
+          },
+        );
+        expect(result.value, isNull);
+      }
+
+      await playHighest();
+      expect(flacLoads, 1);
+      expect(k320Loads, 1);
+      expect(requested, ['flac', '320k']);
+
+      requested.clear();
+      await playHighest();
+      expect(flacLoads, 1);
+      expect(k320Loads, 2);
+      expect(requested, ['320k']);
     },
   );
 

@@ -7,6 +7,19 @@ import 'dart:typed_data';
 import 'windows_mp4.dart';
 import 'windows_temari.dart';
 
+Future<Uint8List> readExactly(Stream<List<int>> source, int length) async {
+  final result = BytesBuilder(copy: false);
+  var total = 0;
+  await for (final chunk in source) {
+    result.add(chunk);
+    total += chunk.length;
+    if (total >= length) break;
+  }
+  final bytes = result.takeBytes();
+  if (bytes.length < length) return bytes;
+  return Uint8List.sublistView(bytes, 0, length);
+}
+
 final class AppleSegment {
   const AppleSegment(this.uri, this.start, this.end, this.keyUri);
 
@@ -550,25 +563,11 @@ Future<Uint8List> _fetchRange(HttpClient client, String url, int start, int end)
       throw const WindowsAppleStreamException('Apple Music 分片范围不符');
     }
   }
-  final bytes = await _readExactly(response, length);
+  final bytes = await readExactly(response, length);
   if (bytes.length != length) {
     throw const WindowsAppleStreamException('Apple Music 分片响应不完整');
   }
   return bytes;
-}
-
-Future<Uint8List> _readExactly(HttpClientResponse response, int length) async {
-  final result = BytesBuilder(copy: false);
-  var total = 0;
-  await for (final chunk in response) {
-    result.add(chunk);
-    total += chunk.length;
-    if (total >= length) break;
-  }
-  response.drain<void>();
-  final bytes = result.takeBytes();
-  if (bytes.length < length) return bytes;
-  return Uint8List.sublistView(bytes, 0, length);
 }
 
 Future<Map<String, WindowsTemariTemplate>> _loadTemplates({

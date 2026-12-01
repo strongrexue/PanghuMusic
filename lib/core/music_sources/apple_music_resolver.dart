@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:bass_player/bass_player.dart' show BassPlayerException;
+
 import '../models/apple_music_service.dart';
 import '../models/enums.dart';
 import '../models/music_info.dart';
@@ -23,6 +25,7 @@ const _logScope = 'music-source-apple';
 const _ceruRetryTimeout = Duration(seconds: 10);
 const _mediaCacheTtl = Duration(minutes: 5);
 const _failedQualityCacheTtl = Duration(hours: 12);
+const _consumerFailureCacheTtl = Duration(minutes: 10);
 
 final _mediaCache = <String, _CachedAppleMedia>{};
 final _failedQualities = <String, _QualityFailure>{};
@@ -126,6 +129,49 @@ Future<({AppleMusicService service, String card})> _playbackAccess(
   return (service: service, card: card);
 }
 
+/// Only a definite decoder/load failure proves an Apple quality is unplayable.
+/// Network trouble is shared by every quality, so caching it would pin the
+/// resolver to a broken connection instead of downgrading.
+bool _isAppleQualityIncompatible(Object error) {
+  if (error is BassPlayerException) {
+    // Device/output errors affect every quality; only a stream/decode error
+    // proves this particular Apple quality is unplayable.
+    return error.code != 3 &&
+        error.code != 9 &&
+        error.code != 11 &&
+        error.code != 23 &&
+        error.code != 32 &&
+        error.code != 40;
+  }
+  if (error is PlatformException) {
+    return error.code == 'APPLE_STREAM' ||
+        error.code == 'BASS_ERROR_FILEFORM' ||
+        error.code == 'BASS_ERROR_UNKSTREAM';
+  }
+  final message = error.toString().toLowerCase();
+  return (message.contains('bass') &&
+          (message.contains('load') || message.contains('stream'))) ||
+      message.contains('unsupported file') ||
+      message.contains('format is not supported');
+}
+
+void _cacheConsumerFailure(
+  Object error,
+  Quality candidate,
+  int candidateIndex,
+  String songKey,
+) {
+  if (!_isAppleQualityIncompatible(error) ||
+      candidateIndex < 0 ||
+      candidateIndex + 1 >= kAppleMusicQualities.length) {
+    return;
+  }
+  _failedQualities[songKey] = _QualityFailure(
+    successorIndex: candidateIndex + 1,
+    expiresAt: DateTime.now().add(_consumerFailureCacheTtl),
+  );
+}
+
 Future<Quality> highestAppleMusicQuality(
   Ref ref,
   MusicInfo music, {
@@ -183,6 +229,9 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
     final attempt =
         'service=${service.name} songId=$songId quality=${candidate.code}';
     final candidateIndex = kAppleMusicQualities.indexOf(candidate);
+    // A downgrade from an earlier quality stays in force even when this
+    // candidate succeeds; the consumer-failure cache expires on its own.
+    final downgraded = failed != null && failed.expiresAt.isAfter(DateTime.now());
     final timeout = retryingAfterTimeout ? _ceruRetryTimeout : null;
     final elapsed = Stopwatch()..start();
     var stage = 'resolve_url';
@@ -212,9 +261,10 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
         release: release,
       );
       _cachedPreparations.remove(preparationKey);
+      final cachedDowngraded = downgraded && candidate != kAppleMusicQualities.first;
       try {
         final value = await use(source, resolved);
-        _failedQualities.remove(songKey);
+        if (!cachedDowngraded) _failedQualities.remove(songKey);
         return MusicSourceFallbackResult(
           source: source,
           value: value,
@@ -225,6 +275,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
             !shouldFallbackOnConsumerError(error)) {
           rethrow;
         }
+        _cacheConsumerFailure(error, candidate, candidateIndex, songKey);
       }
     }
     _cachedPreparations.remove(preparationKey)?.release();
@@ -315,7 +366,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
       if (isCancelled?.call() ?? false) {
         throw const MusicSourceFallbackCancelledException();
       }
-      _failedQualities.remove(songKey);
+      if (!downgraded) _failedQualities.remove(songKey);
       _cachedPreparations.remove(preparationKey);
       return MusicSourceFallbackResult(
         source: source,
@@ -367,8 +418,9 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
       );
       final transient = error is CeruRequestException &&
           (error.isReceiveTimeout || error.stopsQualityFallback);
-      if (stage != 'consumer' &&
-          !transient &&
+      if (stage == 'consumer') {
+        _cacheConsumerFailure(error, candidate, candidateIndex, songKey);
+      } else if (!transient &&
           candidateIndex >= 0 &&
           candidateIndex + 1 < kAppleMusicQualities.length) {
         _failedQualities[songKey] = _QualityFailure(
