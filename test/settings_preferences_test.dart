@@ -546,6 +546,7 @@ void main() {
         MusicSource.tx,
         MusicSource.wy,
         MusicSource.qs,
+        MusicSource.am,
       ]) {
         expect(await notifier.setSearchSourceEnabled(source, false), isTrue);
       }

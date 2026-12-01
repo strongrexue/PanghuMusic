@@ -20,7 +20,7 @@ class AppleMusicSettingsAction extends ConsumerWidget {
     return SettingsAction(
       icon: Icons.library_music_outlined,
       title: 'Apple Music',
-      value: service.when(
+      subtitle: service.when(
         data: (value) =>
             value == AppleMusicService.directory ? '未导入卡密' : value.label,
         loading: () => '正在读取',
