@@ -103,11 +103,11 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
       settingsProvider.select((s) => s.foliaBackgroundId),
     );
     final styleLabel = foliaStageRegistry.byId(foliaStyleId)?.label ?? '商籁';
-    // 与定时弹窗同款卡片外壳：圆角玻璃底板、无 X、无拖拽把手，
-    // 宽度交给锚点弹窗路由决定，不自己留白。
+    // 与定时弹窗同款卡片外壳：圆角玻璃底板、无 X、无拖拽把手。
+    // maxWidth 保持 PlayerPopupCard 默认值（与定时弹窗一致：304dp），
+    // 高度交给锚点弹窗路由约束；内容自己滚动，避免双层滚动。
     return PlayerPopupCard(
       key: const ValueKey('folia-params-popup'),
-      maxWidth: double.infinity,
       maxHeight: double.infinity,
       scrollable: false,
       // 参数面板的 Slider 等 Material 控件需要透明 Material 祖先。

@@ -403,7 +403,8 @@ void main() {
         find.byKey(const ValueKey('folia-params-popup')),
       );
       expect(card.minWidth, 208);
-      expect(card.maxWidth, double.infinity);
+      // 与定时弹窗一致：宽度走 PlayerPopupCard 默认值 304dp。
+      expect(card.maxWidth, 304);
       expect(card.maxHeight, double.infinity);
       expect(card.scrollable, isFalse);
       expect(find.byType(PlayerPopupHeader), findsOneWidget);
