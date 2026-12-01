@@ -45,3 +45,10 @@ add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
     "${CMAKE_CURRENT_SOURCE_DIR}/bass.dll"
     "$<TARGET_FILE_DIR:${BINARY_NAME}>/bass.dll"
 )
+
+# Copy the Temari cdylib used by the Windows Apple Music stream.
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_SOURCE_DIR}/../packages/apple_music_stream/windows/x64/temari.dll"
+    "$<TARGET_FILE_DIR:${BINARY_NAME}>/temari.dll"
+)

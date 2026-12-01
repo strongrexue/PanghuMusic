@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+
+import 'src/windows_stream.dart';
 
 class AppleMusicStream {
   const AppleMusicStream._();
 
   static const _channel = MethodChannel('cy_shine_music/apple_music_stream');
+  static final Map<String, WindowsAppleStreamSession> _windowsSessions = {};
 
   static Future<String> prepare({
     required String id,
@@ -15,6 +20,19 @@ class AppleMusicStream {
     String? codec,
     void Function(Map<Object?, Object?>)? onTimings,
   }) async {
+    if (Platform.isWindows) {
+      final session = await WindowsAppleStreamSession.prepare(
+        url: url,
+        adamId: adamId,
+        keyEndpoint: keyEndpoint,
+        card: card,
+        service: service,
+        codec: codec,
+        onTimings: (timings) => onTimings?.call(timings),
+      );
+      _windowsSessions[id] = session;
+      return session.url;
+    }
     try {
       final result = await _channel.invokeMethod<Object>('prepare', {
         'id': id,
@@ -44,6 +62,12 @@ class AppleMusicStream {
     }
   }
 
-  static Future<void> release(String id) =>
-      _channel.invokeMethod<void>('release', {'id': id});
+  static Future<void> release(String id) async {
+    if (Platform.isWindows) {
+      final session = _windowsSessions.remove(id);
+      await session?.release();
+      return;
+    }
+    await _channel.invokeMethod<void>('release', {'id': id});
+  }
 }
