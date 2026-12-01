@@ -1101,6 +1101,10 @@ const List<List<double>> _skyBase = <List<double>>[
   <double>[0.90, 0.55, 0.27],
 ];
 
+/// color.ts:135 — the backdrop the palette is measured against. The night sky
+/// is always dark (hanabiSky.ts:40-48 ignores app brightness), so this is fixed.
+const Color hanabiSkyBackdrop = Color(0xFF0B0D24);
+
 /// New independent sky function — the legacy `hanabiSkyColors` is untouched.
 LinearGradient hanabiSkyGradient(Color accent) {
   final hsl = _hslOf(accent);

@@ -479,12 +479,9 @@ List<double> _wordScales(
 }
 
 double _luminance(Color c) {
-  double channel(double v) {
-    final x = v / 255.0;
-    return x <= 0.03928
-        ? x / 12.92
-        : math.pow((x + 0.055) / 1.055, 2.4).toDouble();
-  }
+  // color.r/g/b are already normalized 0..1 in this Flutter version.
+  double channel(double v) =>
+      v <= 0.03928 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
 
   return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
 }
@@ -525,6 +522,26 @@ Color _vivid(Color base, double saturation, double lightness) =>
     HSLColor.fromColor(
       base,
     ).withSaturation(saturation).withLightness(lightness).toColor();
+
+/// color.ts:94-98 — the two fixed inks and the block contrast floor.
+const Color hanabiDarkInk = Color(0xFF2B1F3D);
+const Color hanabiLightInk = Color(0xFFFFFFFF);
+const double hanabiMinBlockContrast = 3.2;
+
+/// separate (color.ts:101-110): push a block's lightness away from `ink` in
+/// 0.04 steps (max 20) until it clears [hanabiMinBlockContrast]; otherwise fall
+/// back to pure black / white.
+Color _separate(Color block, Color ink) {
+  if (_contrast(block, ink) >= hanabiMinBlockContrast) return block;
+  final hsl = HSLColor.fromColor(block);
+  final darker = _luminance(ink) > 0.5;
+  for (var step = 1; step <= 20; step++) {
+    final lightness = _clamp01(hsl.lightness + (darker ? -0.04 : 0.04) * step);
+    final candidate = hsl.withLightness(lightness).toColor();
+    if (_contrast(candidate, ink) >= hanabiMinBlockContrast) return candidate;
+  }
+  return darker ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
+}
 
 Color _spark(Color base) {
   final hsl = HSLColor.fromColor(base);
@@ -642,15 +659,12 @@ HanabiPalette resolveHanabiPalette({
   required Color primary,
   required Color accent,
   required Color secondary,
-  required Brightness backgroundBrightness,
+  required Color background,
 }) {
-  final dark = backgroundBrightness == Brightness.dark;
-  final backdrop = dark ? const Color(0xFF0B0D24) : const Color(0xFFF3EFE9);
-  final paper = _ensureContrast(
-    dark ? const Color(0xFFF5F1E8) : const Color(0xFF1C1917),
-    backdrop,
-    4.5,
-  );
+  final backdrop = background;
+  final paper = _luminance(background) > 0.4
+      ? hanabiDarkInk
+      : hanabiLightInk;
   final mode = colorMode.toLowerCase().trim();
 
   final themeBlocks = <Color>[
@@ -699,11 +713,26 @@ HanabiPalette resolveHanabiPalette({
     rawGlow = _ensureContrast(_mixHue(role.glow, accent, 0.4), backdrop, 2.0);
   }
 
+  // color.ts:256-257 — pick the ink that keeps the highest worst-case
+  // contrast against every block, instead of deriving it from `primary`.
+  double worst(Color ink) {
+    var min = double.infinity;
+    for (final block in rawBlocks) {
+      final ratio = _contrast(block, ink);
+      if (ratio < min) min = ratio;
+    }
+    return min.isFinite ? min : 0.0;
+  }
+
+  final ink = worst(hanabiDarkInk) >= worst(hanabiLightInk)
+      ? hanabiDarkInk
+      : hanabiLightInk;
+
   return HanabiPalette(
     paper: paper,
-    ink: _ensureContrast(primary, backdrop, 3.0),
+    ink: ink,
     blocks: rawBlocks
-        .map((c) => _ensureContrast(c, backdrop, 2.5))
+        .map((c) => _separate(c, ink))
         .toList(growable: false),
     sparks: rawSparks
         .map((c) => _ensureContrast(c, backdrop, 2.0))

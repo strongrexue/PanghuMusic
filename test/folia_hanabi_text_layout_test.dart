@@ -10,6 +10,15 @@ const int _seed = 20261130;
 
 late final HanabiPalette _palette;
 
+/// WCAG contrast ratio, mirrors color.ts:88-91.
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final hi = la > lb ? la : lb;
+  final lo = la > lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 List<KaraokeWordTiming> _words([List<String>? texts]) =>
     (texts ?? const <String>['花火', 'はなび', '夏', 'night'])
         .asMap()
@@ -55,7 +64,7 @@ void main() {
       primary: const Color(0xFFFFFFFF),
       accent: const Color(0xFFFF8A3D),
       secondary: const Color(0xFF66C2FF),
-      backgroundBrightness: Brightness.dark,
+      background: const Color(0xFF0B0D24),
     );
   });
 
@@ -259,12 +268,19 @@ void main() {
           primary: const Color(0xFF1C1917),
           accent: const Color(0xFFFF8A3D),
           secondary: const Color(0xFF66C2FF),
-          backgroundBrightness: Brightness.light,
+          background: const Color(0xFFF3EFE9),
         );
         expect(palette.blocks.length, 3);
         expect(palette.sparks.length, greaterThanOrEqualTo(3));
-        expect(palette.ink.computeLuminance(), lessThan(0.5));
+        // Light backdrop => dark ink (color.ts:255).
         expect(palette.paper.computeLuminance(), lessThan(0.5));
+        // Every block is pushed clear of the ink (color.ts:101-110).
+        for (final block in palette.blocks) {
+          expect(
+            _contrastRatio(block, palette.ink),
+            greaterThanOrEqualTo(3.2 - 1e-6),
+          );
+        }
       }
     });
 
@@ -274,20 +290,39 @@ void main() {
         primary: Colors.white,
         accent: Colors.amber,
         secondary: Colors.blueGrey,
-        backgroundBrightness: Brightness.dark,
+        background: const Color(0xFF0B0D24),
       );
       final light = resolveHanabiPalette(
         colorMode: 'theme',
         primary: Colors.black,
         accent: Colors.amber,
         secondary: Colors.blueGrey,
-        backgroundBrightness: Brightness.light,
+        background: const Color(0xFFF3EFE9),
       );
+      // Paper follows the backdrop, not the app UI brightness.
       expect(dark.paper.computeLuminance(), greaterThan(0.5));
       expect(light.paper.computeLuminance(), lessThan(0.5));
       expect(dark.accent.toARGB32(), isA<int>());
       expect(dark.glow.toARGB32(), isA<int>());
       expect(dark.ink.toARGB32(), isA<int>());
+    });
+
+    test('dark sky keeps lyric ink readable regardless of app brightness', () {
+      // Regression: a light app theme used to yield near-black paper on the
+      // always-dark night sky, making every lyric invisible.
+      final palette = resolveHanabiPalette(
+        colorMode: 'mixed',
+        primary: const Color(0xFF1C1917),
+        accent: const Color(0xFFFF8A3D),
+        secondary: const Color(0xFF66C2FF),
+        background: const Color(0xFF0B0D24),
+      );
+      // Glyph base color is palette.paper (text_layout.dart:1916).
+      expect(
+        _contrastRatio(palette.paper, const Color(0xFF0B0D24)),
+        greaterThan(4.0),
+      );
+      expect(palette.paper.computeLuminance(), greaterThan(0.5));
     });
 
     test('block specs honor opacity and zero when invisible', () {

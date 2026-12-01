@@ -819,7 +819,10 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
       primary: theme.primary,
       accent: theme.accent,
       secondary: theme.secondaryColor,
-      backgroundBrightness: Theme.of(context).brightness,
+      // The sky is always the dark night gradient (hanabiSky.ts:40-48 ignores
+      // brightness), so the palette must be resolved against that backdrop —
+      // not the app UI brightness, which would hand back dark ink on a dark sky.
+      background: collage.hanabiSkyBackdrop,
     );
     final unit = math.max(1.0, math.min(size.width, size.height));
 
