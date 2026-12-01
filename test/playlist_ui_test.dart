@@ -27,6 +27,7 @@ import 'package:panghu_music/features/playlists/playlist_management_page.dart';
 import 'package:panghu_music/features/playlists/playlist_models.dart';
 import 'package:panghu_music/features/playlists/playlist_store.dart';
 import 'package:panghu_music/features/playlists/widgets/playlist_management_menu.dart';
+import 'package:panghu_music/features/songs/liked_songs_store.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import 'helpers/prism_test_environment.dart';
@@ -392,6 +393,53 @@ void main() {
     );
     expect(find.text('歌单还是空的'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('playlist song without embedded musicInfo can be liked', (
+    tester,
+  ) async {
+    await _useCompactViewport(tester);
+    final track = PlaylistTrack(
+      musicId: 'song-no-music-info',
+      name: '无元数据歌曲',
+      singer: '歌手',
+      albumName: '专辑',
+      sourceCode: MusicSource.wy.code,
+      qualityCode: Quality.k320.code,
+    );
+    final prefs = await _prefsWith([
+      _playlist(id: 'favorite-fix', name: '我的收藏', tracks: [track]),
+    ]);
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      _testAppWithContainer(
+        container,
+        const PlaylistDetailPage(playlistId: 'favorite-fix'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final likeFinder = find.byKey(
+      const ValueKey('playlist-like-music:wy:song-no-music-info'),
+    );
+    expect(likeFinder, findsOneWidget);
+    final likeButton = tester.widget<prism.IconButton>(likeFinder);
+    expect(likeButton.onPressed, isNotNull);
+    expect(find.byTooltip('喜欢'), findsWidgets);
+
+    await tester.tap(likeFinder);
+    await tester.pumpAndSettle();
+
+    final liked = container.read(likedSongsProvider);
+    expect(liked, hasLength(1));
+    expect(liked.single.musicId, 'song-no-music-info');
+    expect(liked.single.musicInfo?.id, 'song-no-music-info');
+    expect(liked.single.musicInfo?.source, MusicSource.wy);
+    expect(songIdentityKey(liked.single), 'music:wy:song-no-music-info');
   });
 
   testWidgets('visible missing playlist cover is resolved and persisted', (

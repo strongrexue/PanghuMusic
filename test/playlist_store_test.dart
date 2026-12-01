@@ -14,6 +14,7 @@ import 'package:panghu_music/features/playlists/lx_playlist_import.dart';
 import 'package:panghu_music/features/playlists/online_playlist_updater.dart';
 import 'package:panghu_music/features/playlists/playlist_models.dart';
 import 'package:panghu_music/features/playlists/playlist_store.dart';
+import 'package:panghu_music/features/songs/liked_songs_store.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -730,6 +731,40 @@ void main() {
       expect(entry!.savedPath, isNull);
       expect(entry.musicInfo?.id, 'remote-1');
       expect(entry.qualityCode, Quality.k320.code);
+    });
+
+    test('builds a likable entry from flat fields without musicInfo', () {
+      final track = PlaylistTrack(
+        musicId: 'flat-1',
+        name: '轻量导入歌曲',
+        singer: '歌手',
+        albumName: '专辑',
+        sourceCode: MusicSource.am.code,
+        qualityCode: Quality.k192.code,
+      );
+
+      final entry = track.toQueueEntry(playlistId: 'playlist-1');
+
+      expect(entry, isNotNull);
+      expect(entry!.savedPath, isNull);
+      expect(entry.musicId, 'flat-1');
+      expect(entry.musicInfo?.id, 'flat-1');
+      expect(entry.musicInfo?.source, MusicSource.am);
+      expect(entry.musicInfo?.bestQuality, Quality.k192);
+      expect(songIdentityKey(entry), 'music:am:flat-1');
+    });
+
+    test('rejects rows without a music id or local path', () {
+      final track = PlaylistTrack(
+        musicId: '',
+        name: '占位歌曲',
+        singer: '',
+        albumName: '',
+        sourceCode: MusicSource.all.code,
+        qualityCode: Quality.k128.code,
+      );
+
+      expect(track.toQueueEntry(playlistId: 'playlist-1'), isNull);
     });
   });
 }

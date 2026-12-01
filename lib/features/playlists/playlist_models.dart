@@ -166,7 +166,10 @@ class PlaylistTrack {
         path != null && path.isNotEmpty && isLocalAudioSourceAvailable(path)
         ? path
         : null;
-    if (savedPath == null && musicInfo == null) return null;
+    final storedMusic = musicInfo;
+    if (savedPath == null && storedMusic == null && musicId.trim().isEmpty) {
+      return null;
+    }
     return DownloadHistoryEntry(
       id: 'playlist:$playlistId:$identityKey',
       musicId: musicId,
@@ -179,10 +182,36 @@ class PlaylistTrack {
       createdAt: DateTime.fromMillisecondsSinceEpoch(0),
       savedPath: savedPath,
       picUrl: picUrl,
-      musicJson: musicJson == null
-          ? null
-          : Map<String, dynamic>.from(musicJson!),
+      musicJson: savedPath == null && storedMusic == null
+          ? _minimalMusicJson()
+          : (musicJson == null ? null : Map<String, dynamic>.from(musicJson!)),
     );
+  }
+
+  /// Saved playlists can contain rows without an embedded `musicInfo` (legacy
+  /// rows, lightweight imports, tracks added from a local-only source). Build a
+  /// minimal online payload from the flat fields so those songs can still be
+  /// liked, played and downloaded from 我的喜欢.
+  Map<String, dynamic> _minimalMusicJson() {
+    final source = MusicSource.fromCode(sourceCode);
+    final songId = musicId.trim();
+    final quality = Quality.fromCode(qualityCode);
+    final cover = picUrl?.trim();
+    return <String, dynamic>{
+      'id': songId,
+      'name': name,
+      'singer': singer,
+      'source': source.code,
+      if (cover != null && cover.isNotEmpty) 'picUrl': cover,
+      'meta': <String, dynamic>{
+        'songId': songId,
+        'albumName': albumName,
+        'qualitys': [
+          <String, dynamic>{'type': quality.code},
+        ],
+        if (cover != null && cover.isNotEmpty) 'picUrl': cover,
+      },
+    };
   }
 
   Map<String, dynamic> toJson() => {
