@@ -266,7 +266,7 @@ void main() {
     });
   });
 
-  group('SonnetParamsDrawer widget', () {
+  group('SonnetParamsSheet widget', () {
     late SharedPreferences prefs;
 
     setUp(() async {
@@ -288,7 +288,7 @@ void main() {
             home: Scaffold(
               body: Align(
                 alignment: Alignment.centerRight,
-                child: SonnetParamsDrawer(),
+                child: SonnetParamsSheet(),
               ),
             ),
           ),
@@ -346,7 +346,7 @@ void main() {
     testWidgets('toggling a switch updates the tuning live', (tester) async {
       await pumpDrawer(tester);
       final container = ProviderScope.containerOf(
-        tester.element(find.byType(SonnetParamsDrawer)),
+        tester.element(find.byType(SonnetParamsSheet)),
       );
       expect(container.read(sonnetTuningProvider).showGuide, isTrue);
       // 开关行已改成自绘 Row（label + Switch），不再用 SwitchListTile。
@@ -378,7 +378,7 @@ void main() {
             home: Scaffold(
               body: Align(
                 alignment: Alignment.centerRight,
-                child: SonnetParamsDrawer(),
+                child: SonnetParamsSheet(),
               ),
             ),
           ),
@@ -392,7 +392,7 @@ void main() {
     testWidgets('reset restores blueprint defaults', (tester) async {
       await pumpDrawer(tester);
       final container = ProviderScope.containerOf(
-        tester.element(find.byType(SonnetParamsDrawer)),
+        tester.element(find.byType(SonnetParamsSheet)),
       );
       await container
           .read(sonnetTuningProvider.notifier)

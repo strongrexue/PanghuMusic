@@ -16,7 +16,7 @@ import 'folia_semantic_colors.dart';
 import 'folia_stage_registry.dart';
 import 'folia_subtitle_overlay.dart';
 import 'folia_theme.dart';
-import 'sonnet_params_drawer.dart';
+import 'sonnet_params_drawer.dart' show showFoliaParamsSheet;
 import 'folia_smart_settings.dart';
 import 'sonnet_tuning.dart';
 
@@ -70,8 +70,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
   // kept here for the dispose-time restore.
   late final FoliaChromeNotifier _chrome;
 
-  // Same for the parameter drawer flag: leaving folia mode closes
-  // the drawer so it does not pop back open on the next entry.
+  // Same for the parameter sheet flag: leaving folia mode closes
+  // the sheet so it does not pop back open on the next entry.
   late final StateController<bool> _drawerFlag;
 
   @override
@@ -108,6 +108,17 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       (_, playing) =>
           ref.read(foliaChromeProvider.notifier).syncPlaying(playing),
     );
+    // ⋯ 菜单的「舞台参数」只置 flag；由本页把参数面板以 Prism
+    // sheet 形式推到根导航栈，关闭后复位 flag。
+    ref.listen<bool>(foliaParamsDrawerVisibleProvider, (_, visible) {
+      if (!visible || !mounted) return;
+      unawaited(
+        showFoliaParamsSheet(context).whenComplete(
+          () => ref.read(foliaParamsDrawerVisibleProvider.notifier).state =
+              false,
+        ),
+      );
+    });
     final vm = ref.watch(
       playerControllerProvider.select(
         (s) => (
@@ -180,8 +191,7 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
         () => _analysis.latest?.bands ?? const AudioBands.zero(),
       ),
     );
-    final drawerVisible = ref.watch(foliaParamsDrawerVisibleProvider);
-    // The folia background chosen in the params drawer's background
+    // The folia background chosen in the params sheet's background
     // tab: an opaque bottom layer that replaces the player page's
     // background (the KTV photo) while in folia mode. Unregistered
     // ids fall back to 'common'. KTV and portrait keep their own
@@ -197,7 +207,6 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
         children: [
           backgroundLayer,
           const _FoliaStatus(text: '歌词加载中'),
-          ..._drawerOverlay(drawerVisible),
         ],
       );
     }
@@ -207,7 +216,6 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
         children: [
           backgroundLayer,
           _FoliaStatus(text: vm.localWithoutLyrics ? '本地播放 · 未找到歌词' : '暂无歌词'),
-          ..._drawerOverlay(drawerVisible),
         ],
       );
     }
@@ -268,33 +276,8 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
           bottom: 0,
           child: _FoliaProgressLine(),
         ),
-        ..._drawerOverlay(drawerVisible),
       ],
     );
-  }
-
-  /// Parameter drawer overlay (right side, 640px max): a scrim over
-  /// the stage — tap it to close — with the drawer above it. The
-  /// stage keeps playing and animating on the left while the drawer
-  /// is open; every drawer change rebuilds the stage live.
-  List<Widget> _drawerOverlay(bool visible) {
-    if (!visible) return const [];
-    return [
-      Positioned.fill(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () =>
-              ref.read(foliaParamsDrawerVisibleProvider.notifier).state = false,
-          child: Container(color: Colors.black.withValues(alpha: 0.35)),
-        ),
-      ),
-      const Positioned(
-        top: 0,
-        bottom: 0,
-        right: 0,
-        child: SonnetParamsDrawer(),
-      ),
-    ];
   }
 }
 

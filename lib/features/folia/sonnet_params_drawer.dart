@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../core/storage/settings_store.dart';
+import '../../core/ui/app_sheet.dart';
 import '../../core/ui/app_toast.dart';
 import 'folia_b_group_params.dart';
 import 'folia_smart_settings.dart';
@@ -17,7 +17,8 @@ import 'folia_stage_registry.dart';
 import 'sonnet_mg.dart';
 import 'sonnet_tuning.dart';
 
-// 商籁参数抽屉（方案 B：右侧抽屉，⋯ 菜单 → 舞台参数）。
+// Folia 舞台参数弹窗（⋯ 菜单 → 舞台参数）。容器用系统 Prism sheet，
+// 保留原参数面板的全部控件与 5 个 tab，交互跟随系统弹窗。
 //
 // 结构：顶部「样式网格」切换 foliaStyleId，下方 5 个 tab：
 //   动画 / 背景 / 字体 / 字幕 / 全局。
@@ -38,9 +39,16 @@ import 'sonnet_tuning.dart';
 // smartBeatSettingsProvider / gyroTiltSettingsProvider，
 // 舞台页 watch 到后实时重建舞台。
 //
-// 宽：屏宽 ×40%，夹在 300–460dp 之间。800dp 横屏手机上是
-// 320dp（占屏 40%），舞台左侧留 480dp（60%）；宽屏封顶
-// 460dp。下限 300dp 保证滑块行可用。
+/// 打开 Folia 舞台参数 Prism sheet。与系统其它设置弹窗共用 showAppSheet，
+/// 拿到 snap detent、拖拽把手、圆角、scrim 和弹簧动画。
+Future<void> showFoliaParamsSheet(BuildContext context) => showAppSheet<void>(
+  context: context,
+  detents: prism.snapSheetDetents,
+  maxHeight: 900,
+  glass: true,
+  builder: (_) => const SonnetParamsSheet(),
+);
+
 const List<String> _foliaParamTabs = ['动画', '背景', '字体', '字幕', '全局'];
 
 // 内置字体样式到 Flutter  fontFamily 名的映射（仅预览用，字体是否可用
@@ -56,14 +64,14 @@ final _fontPreviewTextProvider = StateProvider<String>((ref) => '神文之诗');
 final _fontCustomExpandedProvider = StateProvider<bool>((ref) => false);
 final _subtitleFontCustomExpandedProvider = StateProvider<bool>((ref) => false);
 
-class SonnetParamsDrawer extends ConsumerStatefulWidget {
-  const SonnetParamsDrawer({super.key});
+class SonnetParamsSheet extends ConsumerStatefulWidget {
+  const SonnetParamsSheet({super.key});
 
   @override
-  ConsumerState<SonnetParamsDrawer> createState() => _SonnetParamsDrawerState();
+  ConsumerState<SonnetParamsSheet> createState() => _SonnetParamsSheetState();
 }
 
-class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
+class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
 
@@ -104,110 +112,68 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
       settingsProvider.select((s) => s.foliaBackgroundId),
     );
     final styleLabel = foliaStageRegistry.byId(foliaStyleId)?.label ?? '商籁';
-    final scheme = Theme.of(context).colorScheme;
-    final width = (MediaQuery.sizeOf(context).width * 0.40).clamp(300.0, 460.0);
-    // 磨砂玻璃：BackdropFilter 模糊背后的舞台 + 半透明 surface。
-    // surface 本身跟随亮暗（浅色白玻璃、深色黑玻璃）。模糊取
-    // 10px：背后舞台一直在动，强度再大就吃性能；再小则看不出
-    // 玻璃感。左侧一条细边分隔舞台与抽屉。
-    return SizedBox(
-      width: width,
-      height: double.infinity,
-      child: ClipRect(
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            decoration: BoxDecoration(
-              color: scheme.surface.withValues(alpha: 0.75),
-              border: Border(
-                left: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                ),
-              ),
+    // 弹窗外壳由 showAppSheet 提供（Prism SnapSheetRoute：拖拽把手、
+    // 圆角、scrim、弹簧动画和玻璃底板）；这里只保留参数内容。
+    return AppSheetLayout(
+      title: '$styleLabel · ${_foliaParamTabs[_tabController.index]}',
+      trailing: _ResetButton(
+        onPressed: () async {
+          await ref.read(sonnetTuningProvider.notifier).resetToDefaults();
+          await ref.read(sonnetTunablesProvider.notifier).resetToDefaults();
+          await ref
+              .read(foliaCommonBackgroundProvider.notifier)
+              .resetToDefaults();
+          await ref.read(smartBeatSettingsProvider.notifier).resetToDefaults();
+          await ref.read(gyroTiltSettingsProvider.notifier).resetToDefaults();
+          await ref
+              .read(foliaLyricsFontSettingsProvider.notifier)
+              .resetToDefaults();
+          await ref
+              .read(foliaSubtitleSettingsProvider.notifier)
+              .resetToDefaults();
+          await ref.read(fumeTuningProvider.notifier).resetToDefaults();
+          await ref.read(classicTuningProvider.notifier).resetToDefaults();
+          await ref.read(partitaTuningProvider.notifier).resetToDefaults();
+          await ref.read(tiltTuningProvider.notifier).resetToDefaults();
+          await ref
+              .read(foliaBGroupTuningsProvider.notifier)
+              .resetStyle(foliaStyleId);
+        },
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
+          // 网格内部限高并可滚动，避免样式多时吃掉 TabBarView 的视口。
+          _TileGrid(
+            label: '样式',
+            tiles: [
+              for (final style in foliaStageRegistry.styles)
+                (style.id, style.label),
+            ],
+            selectedId: foliaStyleId,
+            onSelected: (id) => unawaited(
+              ref.read(settingsProvider.notifier).setFoliaStyleId(id),
             ),
-            // 透明 Material：Switch 等 Material 控件的水波纹画在最近的
-            // Material 祖先上，玻璃层本身是 DecoratedBox，没有它
-            //  ink 会被玻璃背景盖住。
-            child: Material(
-              color: Colors.transparent,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Header(
-                    title:
-                        '$styleLabel · '
-                        '${_foliaParamTabs[_tabController.index]}',
-                    onReset: () async {
-                      await ref
-                          .read(sonnetTuningProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(sonnetTunablesProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(foliaCommonBackgroundProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(smartBeatSettingsProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(gyroTiltSettingsProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(foliaLyricsFontSettingsProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(foliaSubtitleSettingsProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(fumeTuningProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(classicTuningProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(partitaTuningProvider.notifier)
-                          .resetToDefaults();
-                      await ref
-                          .read(tiltTuningProvider.notifier)
-                          .resetToDefaults();
-                      // 只重置当前样式的 B 组参数，不影响其它样式调的值。
-                      await ref
-                          .read(foliaBGroupTuningsProvider.notifier)
-                          .resetStyle(foliaStyleId);
-                    },
-                  ),
-                  // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
-                  // 网格内部限高并可滚动，避免样式多时吃掉 TabBarView 的视口。
-                  _TileGrid(
-                    label: '样式',
-                    tiles: [
-                      for (final style in foliaStageRegistry.styles)
-                        (style.id, style.label),
-                    ],
-                    selectedId: foliaStyleId,
-                    onSelected: (id) => unawaited(
-                      ref.read(settingsProvider.notifier).setFoliaStyleId(id),
-                    ),
-                  ),
-                  // 5 个 tab 用系统胶囊分段控件（prism.SegmentedControl），
-                  // 选中态文字强调色、外壳跟随主题/玻璃；内容切换仍由
-                  // TabController + TabBarView 驱动，header 随 index 变化。
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: prism.SegmentedControl<int>(
-                      segments: [
-                        for (var i = 0; i < _foliaParamTabs.length; i++)
-                          (i, _foliaParamTabs[i]),
-                      ],
-                      value: _tabController.index,
-                      onChanged: (i) => _tabController.animateTo(i),
-                    ),
-                  ),
-                  Expanded(
-                    child: TabBarView(
-                      controller: _tabController,
-                      children: [
+          ),
+          // 5 个 tab 用系统胶囊分段控件（prism.SegmentedControl），
+          // 选中态文字强调色、外壳跟随主题/玻璃；内容切换仍由
+          // TabController + TabBarView 驱动，header 随 index 变化。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: prism.SegmentedControl<int>(
+              segments: [
+                for (var i = 0; i < _foliaParamTabs.length; i++)
+                  (i, _foliaParamTabs[i]),
+              ],
+              value: _tabController.index,
+              onChanged: (i) => _tabController.animateTo(i),
+            ),
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
                         // ── 歌词动画 tab ──────────────────────────
                         ListView(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -609,12 +575,8 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1655,51 +1617,21 @@ class _FontTile extends StatelessWidget {
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({
-    required this.title,
-    required this.onReset,
-  });
+class _ResetButton extends StatelessWidget {
+  const _ResetButton({required this.onPressed});
 
-  final String title;
-  final VoidCallback onReset;
+  final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-      child: Row(
-        children: [
-          // 标题可省：窄抽屉里标题 + 默认按钮不能互相挤截。
-          // 样式对齐 app 系统：标题用 titleLarge 加粗并取 onSurface，
-          // 收敛层级、避免默认主题下标题发灰发飘。
-          Expanded(
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
-              ),
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-            ),
-          ),
-          // 「默认」紧凑按钮：收掉多余内边距，对齐 app 设置的
-          // 轻量文字按钮风格。关闭改走舞台 scrim，不再放 × 键。
-          TextButton(
-            onPressed: onReset,
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 36),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: const Text('默认'),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => TextButton(
+    onPressed: onPressed,
+    style: TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    child: const Text('默认'),
+  );
 }
 
 class _Group extends StatelessWidget {

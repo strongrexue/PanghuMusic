@@ -126,7 +126,7 @@ void main() {
     });
   });
 
-  group('SonnetParamsDrawer smart groups', () {
+  group('SonnetParamsSheet smart groups', () {
     late SharedPreferences prefs;
 
     setUp(() async {
@@ -147,7 +147,7 @@ void main() {
             home: Scaffold(
               body: Align(
                 alignment: Alignment.centerRight,
-                child: SonnetParamsDrawer(),
+                child: SonnetParamsSheet(),
               ),
             ),
           ),
@@ -186,7 +186,7 @@ void main() {
     testWidgets('turning smart beat on writes the mode', (tester) async {
       await pumpDrawer(tester);
       final container = ProviderScope.containerOf(
-        tester.element(find.byType(SonnetParamsDrawer)),
+        tester.element(find.byType(SonnetParamsSheet)),
       );
       expect(container.read(smartBeatSettingsProvider).mode, SmartBeatMode.off);
       // 模式分段控件在「全局」tab。
