@@ -4,6 +4,20 @@ import 'package:flutter/services.dart';
 
 import 'src/windows_stream.dart';
 
+export 'src/windows_mp4.dart'
+    show
+        AppleInitSegment,
+        AppleTrackMetadata,
+        Mp4Box,
+        boxBytes,
+        findMp4Box,
+        makeMp4Box,
+        mp4Children,
+        parseAppleInitSegment,
+        readAscii,
+        readMp4Box,
+        readU32,
+        writeU32;
 export 'src/windows_stream.dart' show readExactly, windowsTemplatePayload;
 
 class AppleMusicStream {

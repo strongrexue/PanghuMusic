@@ -205,6 +205,56 @@ AppleInitSegment parseAppleInitSegment(Uint8List data) {
   );
 }
 
+const List<int> _aacSampleRates = <int>[96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+Uint8List _descriptor(int tag, List<int> payload) {
+  final bytes = <int>[tag, 0x80, 0x80, 0x80, payload.length & 0x7f, ...payload];
+  return Uint8List.fromList(bytes);
+}
+
+/// 合成一份 AAC-LC 的 esds，供缺少解码配置的样本描述使用。
+Uint8List _aacEsds({required int sampleRate, required int channels}) {
+  var rateIndex = _aacSampleRates.indexOf(sampleRate);
+  if (rateIndex < 0) {
+    var best = 0;
+    var distance = 1 << 30;
+    for (var i = 0; i < _aacSampleRates.length; i++) {
+      final diff = (_aacSampleRates[i] - sampleRate).abs();
+      if (diff < distance) {
+        distance = diff;
+        best = i;
+      }
+    }
+    rateIndex = best;
+  }
+  final channelConfig = channels >= 1 && channels <= 7 ? channels : 2;
+  final audioSpecificConfig = (2 << 11) | (rateIndex << 7) | (channelConfig << 3);
+  final decoderSpecific = _descriptor(5, <int>[(audioSpecificConfig >> 8) & 0xff, audioSpecificConfig & 0xff]);
+  final decoderConfig = _descriptor(4, <int>[
+    0x40,
+    0x15,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    ...decoderSpecific,
+  ]);
+  final esDescriptor = _descriptor(3, <int>[0, 1, 0, ...decoderConfig]);
+  final slConfig = _descriptor(6, <int>[0x02]);
+  return makeMp4Box('esds', <Uint8List>[
+    Uint8List.fromList(<int>[0, 0, 0, 0]),
+    esDescriptor,
+    slConfig,
+  ]);
+}
+
 Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
   if (box.type == 'pssh') return Uint8List(0);
   if (box.type == 'sbgp' || box.type == 'sgpd') {
@@ -214,11 +264,12 @@ Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
       return Uint8List(0);
     }
   }
-  if (box.type == 'enca' || box.type == 'encv') {
+  if (box.type == 'enca' || box.type == 'encv' || box.type == 'mp4a') {
     if (box.end - box.body < 28) {
       throw const WindowsAppleStreamException('样本描述不完整');
     }
     var format = 'mp4a';
+    var hasEsds = false;
     final children = <Uint8List>[boxBytes(data, Mp4Box('raw', box.body, box.body + 28, box.body, 0))];
     for (final child in mp4Children(data, box, box.body + 28)) {
       if (child.type == 'sinf') {
@@ -227,8 +278,19 @@ Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
           format = readAscii(data, frma.body, 4);
         }
       } else {
+        if (child.type == 'esds' || (child.type == 'wave' && findMp4Box(data, child, 'esds') != null)) {
+          hasEsds = true;
+        }
         children.add(_transformAppleInit(data, child));
       }
+    }
+    // Apple 的加密初始化段常把解码配置留在 sinf 里，转成明文样本描述后会缺 esds，
+    // 播放器会直接判文件格式错误，这里按样本描述头里的采样率与声道补一份。
+    if (format == 'mp4a' && !hasEsds) {
+      children.add(_aacEsds(
+        sampleRate: readU32(data, box.body + 24) >> 16,
+        channels: readU16(data, box.body + 16),
+      ));
     }
     return makeMp4Box(format, children);
   }

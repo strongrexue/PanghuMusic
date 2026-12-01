@@ -404,13 +404,12 @@ class _PlaybackQueueEntryTile extends ConsumerWidget {
       if (album.trim().isNotEmpty) album.trim(),
     ].join(' · ');
 
-    return prism.Card(
-      radius: _queueEntryRadius,
-      isSelected: active,
+    return prism.PressSurface(
+      fill: Colors.transparent,
+      shape: prism.AppShape.all(_queueEntryRadius),
+      padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
       onPressed: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
-        child: Row(
+      child: Row(
           children: [
             _QueueArtwork(
               path: entry.savedPath,
@@ -472,7 +471,6 @@ class _PlaybackQueueEntryTile extends ConsumerWidget {
               ),
           ],
         ),
-      ),
     );
   }
 }
