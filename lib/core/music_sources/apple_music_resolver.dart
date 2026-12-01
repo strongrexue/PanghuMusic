@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:apple_music_stream/apple_music_stream.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +11,7 @@ import '../models/enums.dart';
 import '../models/music_info.dart';
 import '../models/music_url.dart';
 import '../sdk/catalog/ceru_apple_music_client.dart';
+import '../sdk/catalog/ikun_apple_music_client.dart';
 import '../services/app_logger.dart';
 import '../storage/apple_music_card_store.dart';
 import 'music_source_models.dart';
@@ -19,6 +21,81 @@ final _ikunSource = _sourceRecord(AppleMusicService.ikun);
 final _ceruSource = _sourceRecord(AppleMusicService.ceru);
 const _logScope = 'music-source-apple';
 const _ceruRetryTimeout = Duration(seconds: 10);
+const _mediaCacheTtl = Duration(minutes: 5);
+const _failedQualityCacheTtl = Duration(hours: 12);
+
+final _mediaCache = <String, _CachedAppleMedia>{};
+final _failedQualities = <String, _QualityFailure>{};
+final _cachedPreparations = <String, _CachedPreparation>{};
+
+final appleMusicQualityCache = AppleMusicQualityCacheProbe._();
+
+class AppleMusicQualityCacheProbe {
+  const AppleMusicQualityCacheProbe._();
+
+  bool allowsProbe(
+    AppleMusicService service,
+    String card,
+    MusicInfo music,
+    Quality quality,
+  ) {
+    final failure = _failedQualities['${service.name}/$card/${music.meta.songId}'];
+    if (failure == null || !failure.expiresAt.isAfter(DateTime.now())) {
+      return true;
+    }
+    return kAppleMusicQualities.indexOf(quality) >= failure.successorIndex;
+  }
+}
+
+@visibleForTesting
+void clearAppleMusicResolverCaches() {
+  _mediaCache.clear();
+  _failedQualities.clear();
+  for (final entry in _cachedPreparations.values) {
+    unawaited(entry.release());
+  }
+  _cachedPreparations.clear();
+}
+
+String appleMusicQualityKey(
+  AppleMusicService service,
+  String card,
+  MusicInfo music,
+  Quality quality,
+) => '${service.name}/$card/${music.meta.songId}/${quality.code}';
+
+String appleMusicPreparationKey(
+  AppleMusicService service,
+  String card,
+  MusicInfo music,
+  Quality quality,
+) => '${appleMusicQualityKey(service, card, music, quality)}/prepared';
+
+Future<AppleMusicMedia?> prefetchAppleMusicMedia({
+  required AppleMusicService service,
+  required String card,
+  required MusicInfo music,
+  required Quality quality,
+  IkunAppleMusicClient? ikun,
+  CeruAppleMusicClient? ceru,
+  Duration? timeout,
+  bool Function()? isCancelled,
+}) async {
+  final key = appleMusicQualityKey(service, card, music, quality);
+  final cached = _mediaCache[key];
+  if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
+    return cached.media;
+  }
+  final media = ikun != null
+      ? await ikun.getMedia(card, music, quality)
+      : await ceru!.getMedia(card, music, quality, timeout: timeout);
+  if (isCancelled?.call() ?? false) return null;
+  _mediaCache[key] = _CachedAppleMedia(
+    media: media,
+    expiresAt: DateTime.now().add(_mediaCacheTtl),
+  );
+  return media;
+}
 
 MusicSourceRecord _sourceRecord(AppleMusicService service) => MusicSourceRecord(
   id: 'builtin-${service.name}-apple-music',
@@ -88,9 +165,13 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
   final failures = <MusicSourceAttemptFailure>[];
   final songId = int.tryParse(music.meta.songId.toString()) ?? 'invalid';
   var retryingAfterTimeout = false;
-  for (final candidate in kAppleMusicQualities.skip(
-    kAppleMusicQualities.indexOf(normalized),
-  )) {
+  final songKey = '${service.name}/$card/${music.meta.songId}';
+  final failed = _failedQualities[songKey];
+  final startIndex = failed != null &&
+          failed.expiresAt.isAfter(DateTime.now())
+      ? failed.successorIndex
+      : kAppleMusicQualities.indexOf(normalized);
+  for (final candidate in kAppleMusicQualities.skip(startIndex)) {
     if (isCancelled?.call() ?? false) {
       throw const MusicSourceFallbackCancelledException();
     }
@@ -101,6 +182,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
     Timer? cancellation;
     final attempt =
         'service=${service.name} songId=$songId quality=${candidate.code}';
+    final candidateIndex = kAppleMusicQualities.indexOf(candidate);
     final timeout = retryingAfterTimeout ? _ceruRetryTimeout : null;
     final elapsed = Stopwatch()..start();
     var stage = 'resolve_url';
@@ -112,10 +194,53 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
         '${timeout == null ? '' : ' timeoutMs=${timeout.inMilliseconds}'}',
       ),
     );
+    final mediaKey = appleMusicQualityKey(service, card, music, candidate);
+    final preparationKey = appleMusicPreparationKey(
+      service,
+      card,
+      music,
+      candidate,
+    );
+    final cachedPreparation = _cachedPreparations[preparationKey];
+    if (cachedPreparation != null &&
+        cachedPreparation.expiresAt.isAfter(DateTime.now()) &&
+        cachedPreparation.service == service) {
+      release = cachedPreparation.release;
+      final resolved = MusicUrl(
+        url: cachedPreparation.url,
+        type: cachedPreparation.quality,
+        release: release,
+      );
+      _cachedPreparations.remove(preparationKey);
+      try {
+        final value = await use(source, resolved);
+        _failedQualities.remove(songKey);
+        return MusicSourceFallbackResult(
+          source: source,
+          value: value,
+          attemptedSourceIds: [source.id],
+        );
+      } catch (error) {
+        if (shouldFallbackOnConsumerError != null &&
+            !shouldFallbackOnConsumerError(error)) {
+          rethrow;
+        }
+      }
+    }
+    _cachedPreparations.remove(preparationKey)?.release();
     try {
-      final media = ikun != null
-          ? await ikun.getMedia(card, music, candidate)
-          : await ceru!.getMedia(card, music, candidate, timeout: timeout);
+      final cached = _mediaCache[mediaKey];
+      final media = cached != null && cached.expiresAt.isAfter(DateTime.now())
+          ? cached.media
+          : await _fetchAndCacheMedia(
+              mediaKey,
+              card: card,
+              music: music,
+              quality: candidate,
+              ikun: ikun,
+              ceru: ceru,
+              timeout: timeout,
+            );
       if (isCancelled?.call() ?? false) {
         throw const MusicSourceFallbackCancelledException();
       }
@@ -177,12 +302,21 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
         ),
       );
       final resolved = MusicUrl(url: url, type: candidate, release: release);
+      _cachedPreparations[preparationKey] = _CachedPreparation(
+        url: url,
+        quality: candidate,
+        release: release,
+        service: service,
+        expiresAt: DateTime.now().add(_mediaCacheTtl),
+      );
       stage = 'consumer';
       elapsed.reset();
       final value = await use(source, resolved);
       if (isCancelled?.call() ?? false) {
         throw const MusicSourceFallbackCancelledException();
       }
+      _failedQualities.remove(songKey);
+      _cachedPreparations.remove(preparationKey);
       return MusicSourceFallbackResult(
         source: source,
         value: value,
@@ -214,6 +348,13 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
           !shouldFallbackOnConsumerError(error)) {
         rethrow;
       }
+      final cached = _cachedPreparations.remove(preparationKey);
+      if (cached != null && !identical(cached.release, release)) {
+        await cached.release();
+      }
+      if (stage == 'resolve_url') {
+        _mediaCache.remove(mediaKey);
+      }
       final safeError = error is PlatformException
           ? AppleMusicException(error.message ?? 'Apple Music 音频准备失败')
           : error;
@@ -224,6 +365,17 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
           error: safeError,
         ),
       );
+      final transient = error is CeruRequestException &&
+          (error.isReceiveTimeout || error.stopsQualityFallback);
+      if (stage != 'consumer' &&
+          !transient &&
+          candidateIndex >= 0 &&
+          candidateIndex + 1 < kAppleMusicQualities.length) {
+        _failedQualities[songKey] = _QualityFailure(
+          successorIndex: candidateIndex + 1,
+          expiresAt: DateTime.now().add(_failedQualityCacheTtl),
+        );
+      }
       if (stage == 'resolve_url' && error is CeruRequestException) {
         if (error.stopsQualityFallback ||
             (retryingAfterTimeout && error.isReceiveTimeout)) {
@@ -238,9 +390,58 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
   throw MusicSourceFallbackException(failures);
 }
 
+Future<AppleMusicMedia> _fetchAndCacheMedia(
+  String key, {
+  required String card,
+  required MusicInfo music,
+  required Quality quality,
+  required IkunAppleMusicClient? ikun,
+  required CeruAppleMusicClient? ceru,
+  Duration? timeout,
+}) async {
+  final media = ikun != null
+      ? await ikun.getMedia(card, music, quality)
+      : await ceru!.getMedia(card, music, quality, timeout: timeout);
+  _mediaCache[key] = _CachedAppleMedia(
+    media: media,
+    expiresAt: DateTime.now().add(_mediaCacheTtl),
+  );
+  return media;
+}
+
 String _timingFields(Map<Object?, Object?>? timings) => [
   for (final stage in ['playlist', 'init', 'template', 'index'])
     for (final suffix in ['Ms', 'Error', 'Status'])
       if (timings?['$stage$suffix'] case final Object value)
         ' $stage$suffix=$value',
 ].join();
+
+class _CachedAppleMedia {
+  const _CachedAppleMedia({required this.media, required this.expiresAt});
+
+  final AppleMusicMedia media;
+  final DateTime expiresAt;
+}
+
+class _QualityFailure {
+  const _QualityFailure({required this.successorIndex, required this.expiresAt});
+
+  final int successorIndex;
+  final DateTime expiresAt;
+}
+
+class _CachedPreparation {
+  const _CachedPreparation({
+    required this.url,
+    required this.quality,
+    required this.release,
+    required this.service,
+    required this.expiresAt,
+  });
+
+  final String url;
+  final Quality quality;
+  final Future<void> Function() release;
+  final AppleMusicService service;
+  final DateTime expiresAt;
+}

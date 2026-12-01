@@ -11,10 +11,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/models/apple_music_service.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/lyric_info.dart';
 import '../../core/models/music_info.dart';
+import '../../core/music_sources/apple_music_resolver.dart';
 import '../../core/music_sources/music_url_resolver.dart';
+import '../../core/storage/apple_music_card_store.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/services/local_audio_source.dart';
 import '../../core/services/network_type_service.dart';
@@ -60,6 +63,7 @@ const _bassErrorReinit = 11;
 const _bassErrorDevice = 23;
 const _bassErrorNoNetwork = 32;
 const _bassErrorTimeout = 40;
+const _nextTrackPrefetchDelay = Duration(seconds: 3);
 
 final playbackStallRecoveryDelayProvider = Provider<Duration>(
   (_) => _stalledPlaybackRecoveryDelay,
@@ -190,7 +194,9 @@ class PlayerController extends StateNotifier<PlayerState>
         if ((wasPlaying && !playerState.playing) ||
             playerState.processingState == BassProcessingState.completed) {
           _persistPositionCheckpoint();
+          _cancelNextPrefetch();
         }
+        if (playerState.playing) _scheduleNextPrefetch();
         if (playerState.processingState == BassProcessingState.completed) {
           _autoAdvanceAfterCompletion();
         }
@@ -475,6 +481,9 @@ class PlayerController extends StateNotifier<PlayerState>
   Timer? _positionCheckpointTimer;
   Timer? _stallRecoveryTimer;
   Timer? _networkRetryTimer;
+  Timer? _nextPrefetchTimer;
+  Object? _nextPrefetchToken;
+  String? _nextPrefetchTokenKey;
   Future<void> _persistChain = Future<void>.value();
   Object? _requestToken;
   Object? _transportSuppressionToken;
@@ -846,6 +855,7 @@ class PlayerController extends StateNotifier<PlayerState>
       );
       _publishMediaMetadata(finalItem);
       _syncQueueAvailability();
+      _scheduleNextPrefetch();
       _persistFullSession();
       if (!identical(_requestToken, token)) return false;
       if (autoPlay &&
@@ -2086,6 +2096,85 @@ class PlayerController extends StateNotifier<PlayerState>
     return _queueIndex + 1 < _queue.length ? _queueIndex + 1 : 0;
   }
 
+  void _cancelNextPrefetch() {
+    _nextPrefetchTimer?.cancel();
+    _nextPrefetchTimer = null;
+    _nextPrefetchToken = Object();
+  }
+
+  void _scheduleNextPrefetch() {
+    if (!state.playing || state.loading || state.track?.isLocal != false) {
+      _cancelNextPrefetch();
+      return;
+    }
+    final index = _nextQueueIndex(automatic: true);
+    if (index == null || index < 0 || index >= _queue.length) {
+      _cancelNextPrefetch();
+      return;
+    }
+    final entry = _queue[index];
+    final music = entry.musicInfo;
+    if (music == null || music.source != MusicSource.am) {
+      _cancelNextPrefetch();
+      return;
+    }
+    final key = '${music.source.name}:${music.meta.songId}';
+    if (identical(_nextPrefetchTokenKey, key) &&
+        _nextPrefetchTimer != null &&
+        _nextPrefetchTimer!.isActive) {
+      return;
+    }
+    _cancelNextPrefetch();
+    final token = _nextPrefetchToken;
+    _nextPrefetchTokenKey = key;
+    _nextPrefetchTimer = Timer(_nextTrackPrefetchDelay, () {
+      _nextPrefetchTimer = null;
+      unawaited(_prefetchNextTrack(music, token));
+    });
+  }
+
+  Future<void> _prefetchNextTrack(MusicInfo music, Object? token) async {
+    try {
+      final service = await _ref.read(appleMusicServiceProvider.future);
+      if (service == AppleMusicService.directory) return;
+      final card = await _ref.read(appleMusicCardFor(service).future);
+      if (card == null || card.isEmpty) return;
+      if (!identical(token, _nextPrefetchToken)) return;
+      final quality = await readMusicUrlResolverForTrack(
+        _ref,
+        music.source,
+      ).highestQualityFor(music);
+      if (!identical(token, _nextPrefetchToken)) return;
+      final selected = switch (quality) {
+        Quality.master || Quality.hires || Quality.flac24bit => Quality.hires,
+        Quality.flac || Quality.ape || Quality.wav => Quality.flac,
+        _ => Quality.k320,
+      };
+      final cached = appleMusicQualityCache.allowsProbe(
+        service,
+        card,
+        music,
+        selected,
+      );
+      if (!cached) return;
+      await prefetchAppleMusicMedia(
+        service: service,
+        card: card,
+        music: music,
+        quality: selected,
+        ikun: service == AppleMusicService.ikun
+            ? _ref.read(ikunAppleMusicClientProvider)
+            : null,
+        ceru: service == AppleMusicService.ceru
+            ? _ref.read(ceruAppleMusicClientProvider)
+            : null,
+        isCancelled: () => !identical(token, _nextPrefetchToken),
+      );
+    } catch (_) {
+      // Prefetch is best-effort; the normal resolver handles playback errors.
+    }
+  }
+
   int? _nextQueueIndexAfterFailure() {
     if (_queue.isEmpty) return null;
     if (!_hasCurrentQueueTrack) return 0;
@@ -2697,6 +2786,7 @@ class PlayerController extends StateNotifier<PlayerState>
     _positionCheckpointTimer?.cancel();
     _stallRecoveryTimer?.cancel();
     _networkRetryTimer?.cancel();
+    _cancelNextPrefetch();
     _audioHandler.unbindTransportCallbacks(this);
     unawaited(_audioHandler.cancelGrooveShift());
     for (final subscription in _subscriptions) {

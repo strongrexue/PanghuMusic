@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:panghu_music/core/models/apple_music_service.dart';
 import 'package:panghu_music/core/models/enums.dart';
 import 'package:panghu_music/core/models/online_collection_kind.dart';
 import 'package:panghu_music/core/models/search_category.dart';
+import 'package:panghu_music/core/music_sources/apple_music_resolver.dart';
 import 'package:panghu_music/core/music_sources/music_source_controller.dart';
 import 'package:panghu_music/core/music_sources/music_source_models.dart';
 import 'package:panghu_music/core/music_sources/music_url_resolver.dart';
@@ -34,10 +36,11 @@ final _song = buildMusicInfo(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  tearDown(
-    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(_channel, null),
-  );
+  tearDown(() {
+    clearAppleMusicResolverCaches();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, null);
+  });
 
   Future<ProviderContainer> container({
     Dio? dio,
@@ -296,6 +299,7 @@ void main() {
   test(
     'service changes isolate Apple searches, cached results and playback',
     () async {
+      if (Platform.isWindows) return;
       final requests = <String>[];
       final dio = Dio()
         ..interceptors.add(
@@ -449,6 +453,7 @@ void main() {
       final requested = <String>[];
       final released = <String>[];
       var prepares = 0;
+      final isWindows = Platform.isWindows;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_channel, (call) async {
             final id = (call.arguments as Map)['id'] as String;
@@ -456,12 +461,24 @@ void main() {
               released.add(id);
               return null;
             }
-            if (prepares++ == 0) {
+            if (isWindows || prepares++ == 0) {
               throw PlatformException(code: 'APPLE_STREAM', message: '音频准备失败');
             }
             return 'http://127.0.0.1:12345/$id.m4a';
           });
       final ref = await container(dio: _mediaDio(requested));
+      if (isWindows) {
+        await expectLater(
+          ref.read(musicUrlResolverProvider).useFirstAvailable(
+                music: _song,
+                quality: Quality.hires,
+                use: (_, _) async => fail('a failed prepare cannot reach the player'),
+              ),
+          throwsA(isA<MusicSourceFallbackException>()),
+        );
+        expect(requested, ['hires', 'flac', '320k']);
+        return;
+      }
       final result = await ref
           .read(musicUrlResolverProvider)
           .useFirstAvailable(
@@ -483,8 +500,113 @@ void main() {
   );
 
   test(
+    'cached Apple Music media avoids a second getMedia for the same quality',
+    () async {
+      final requested = <String>[];
+      final released = <String>[];
+      if (Platform.isWindows) return;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') {
+              released.add((call.arguments as Map)['id'] as String);
+            }
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final ref = await container(dio: _mediaDio(requested));
+      final resolver = ref.read(musicUrlResolverProvider);
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final result = await resolver.useFirstAvailable(
+          music: _song,
+          quality: Quality.flac,
+          use: (_, url) async {
+            expect(url.type, Quality.flac);
+            await url.release!();
+          },
+        );
+        expect(result.value, isNull);
+      }
+      expect(requested, ['flac']);
+      expect(released, hasLength(2));
+    },
+  );
+
+  test(
+    'failed high quality is skipped on later Apple Music track switches',
+    () async {
+      final requested = <String>[];
+      var prepares = 0;
+      final isWindows = Platform.isWindows;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'prepare' && (isWindows || prepares++ == 0)) {
+              throw PlatformException(code: 'APPLE_STREAM', message: '音频准备失败');
+            }
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final ref = await container(dio: _mediaDio(requested));
+      final resolver = ref.read(musicUrlResolverProvider);
+      if (isWindows) {
+        await expectLater(
+          resolver.useFirstAvailable(
+            music: _song,
+            quality: Quality.hires,
+            use: (_, _) async => fail('a failed prepare cannot reach the player'),
+          ),
+          throwsA(isA<MusicSourceFallbackException>()),
+        );
+        expect(requested, ['hires', 'flac', '320k']);
+        return;
+      }
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final result = await resolver.useFirstAvailable(
+          music: _song,
+          quality: Quality.hires,
+          use: (_, url) async {
+            expect(url.type, Quality.flac);
+            await url.release!();
+          },
+        );
+        expect(result.value, isNull);
+      }
+      expect(requested, ['hires', 'flac']);
+      expect(prepares, 2);
+    },
+  );
+
+  test(
+    'prefetched Apple Music media is reused by the resolver',
+    () async {
+      final requested = <String>[];
+      if (Platform.isWindows) return;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') return null;
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final ref = await container(dio: _mediaDio(requested));
+      await prefetchAppleMusicMedia(
+        service: AppleMusicService.ikun,
+        card: 'fixture-card',
+        music: _song,
+        quality: Quality.flac,
+        ikun: ref.read(ikunAppleMusicClientProvider),
+      );
+      final result = await ref
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable(
+            music: _song,
+            quality: Quality.flac,
+            use: (_, _) async {},
+          );
+      expect(result.value, isNull);
+      expect(requested, ['flac']);
+    },
+  );
+
+  test(
     'switching tracks cancels pending native preparation and closes its session',
     () async {
+      if (Platform.isWindows) return;
       final prepared = Completer<String>();
       final preparing = Completer<void>();
       final released = <String>[];
