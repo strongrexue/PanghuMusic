@@ -274,24 +274,30 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                    // Keep the slider at its original 56px centre line; the
+                    // times float below it instead of pushing it upward.
+                    child: Stack(
                       children: [
-                        slider(40, EdgeInsets.zero),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              _formatDuration(
-                                Duration(milliseconds: shownMs.round()),
+                        slider(56, EdgeInsets.zero),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _formatDuration(
+                                  Duration(milliseconds: shownMs.round()),
+                                ),
+                                style: compactTimeStyle,
                               ),
-                              style: compactTimeStyle,
-                            ),
-                            Text(
-                              _formatDuration(vm.duration),
-                              style: compactTimeStyle,
-                            ),
-                          ],
+                              Text(
+                                _formatDuration(vm.duration),
+                                style: compactTimeStyle,
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
