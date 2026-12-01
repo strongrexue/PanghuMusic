@@ -16,10 +16,10 @@ class SourceFilterChips extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final selected = ref.watch(searchControllerProvider).source;
     final settings = ref.watch(settingsProvider);
+    final enabled = ref.watch(effectiveSearchSourcesProvider);
     final sources = [
       MusicSource.all,
-      for (final source in settings.discoverySourceOrder)
-        if (settings.enabledSearchSources.contains(source)) source,
+      ...{...settings.discoverySourceOrder, ...enabled}.where(enabled.contains),
     ];
     final selectedIndex = sources.indexOf(selected);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);

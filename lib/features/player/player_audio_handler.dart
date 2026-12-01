@@ -475,20 +475,34 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     _broadcastState(_player.snapshot);
   }
 
+  Future<void> Function()? _streamRelease;
+
   Future<Duration?> load({
     required MediaItem item,
     required Uri sourceUri,
     int? queueIndex,
+    Future<void> Function()? release,
   }) async {
     final loadGeneration = ++_loadGeneration;
+    final previousRelease = _streamRelease;
+    _streamRelease = release;
     _retryAfterSourceFailure = null;
     _queueIndex = queueIndex;
     _publishMediaItem(item);
-    final resolvedDuration = await _loadSourceBounded(
-      sourceUri,
-      formatHint: item.extras?['quality']?.toString(),
-      loadGeneration: loadGeneration,
-    );
+    final Duration? resolvedDuration;
+    try {
+      resolvedDuration = await _loadSourceBounded(
+        sourceUri,
+        formatHint: item.extras?['quality']?.toString(),
+        loadGeneration: loadGeneration,
+      );
+    } catch (_) {
+      await release?.call();
+      if (loadGeneration == _loadGeneration) _streamRelease = null;
+      rethrow;
+    } finally {
+      await previousRelease?.call();
+    }
     if (loadGeneration != _loadGeneration) return resolvedDuration;
     _trackTransitionActive = false;
     _clearTransitionSnapshot();
@@ -502,6 +516,8 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     String? formatHint,
     required int loadGeneration,
   }) async {
+    // Apple Music uses a local loopback HTTP proxy with a short-lived segment
+    // index; our BASS engine already uses a short network buffer for it.
     if (!_engineInitialized) await initializeEngine();
     // A newer transition may have started while the BASS engine was
     // initializing. Do not let this stale request become the active stream.
@@ -891,12 +907,27 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     return null;
   }
 
+  Future<void> clearCurrentTrack() {
+    _loadGeneration++;
+    _pauseGeneration++;
+    _resumeAfterInterruption = false;
+    _trackTransitionActive = false;
+    _clearTransitionSnapshot();
+    _currentMediaItem = null;
+    _queueIndex = null;
+    mediaItem.add(null);
+    return stop();
+  }
+
   @override
   Future<void> stop() async {
+    final release = _streamRelease;
+    _streamRelease = null;
     _retryAfterSourceFailure = null;
     _logTransport('stop');
     await _player.stop();
     await super.stop();
+    await release?.call();
   }
 
   @override
@@ -929,6 +960,8 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     await _becomingNoisySubscription?.cancel();
     await _devicesChangedSubscription?.cancel();
     await _player.dispose();
+    await _streamRelease?.call();
+    _streamRelease = null;
   }
 
   void _clearTransitionSnapshot() {

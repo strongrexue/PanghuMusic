@@ -126,6 +126,7 @@ class LeaderboardSdk {
         load: jsonLoader ?? SdkHttp.getJson,
       ),
       MusicSource.qs => _getQs(board, maxTracks: maxTracks),
+      MusicSource.am => throw UnsupportedError('Apple Music 暂不支持排行榜'),
       MusicSource.all => throw Exception('排行榜不支持“全部”音源'),
     };
   }

@@ -34,6 +34,8 @@ class MusicSdkAggregator {
         return QsSdk.search(keyword, page: page, limit: limit);
       case MusicSource.all:
         throw ArgumentError('use search() for source=all');
+      case MusicSource.am:
+        throw UnsupportedError('Apple Music 搜索需要 ikun 卡密');
     }
   }
 
@@ -53,6 +55,8 @@ class MusicSdkAggregator {
         return QsSdk.tip(keyword);
       case MusicSource.all:
         throw ArgumentError('use tip() for source=all');
+      case MusicSource.am:
+        return Future.value(const []);
     }
   }
 
@@ -200,6 +204,8 @@ class MusicSdkAggregator {
         return QsSdk.getLyric(info);
       case MusicSource.all:
         throw ArgumentError('lyric requires a concrete source');
+      case MusicSource.am:
+        throw UnsupportedError('Apple Music 歌词需要 ikun 卡密');
     }
   }
 
@@ -233,6 +239,8 @@ class MusicSdkAggregator {
           return await WySdk.getPicUrl(info);
         case MusicSource.qs:
           return await QsSdk.getPicUrl(info);
+        case MusicSource.am:
+          return cached;
         case MusicSource.all:
           return null;
       }

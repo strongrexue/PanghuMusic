@@ -59,6 +59,8 @@ const String _kEnabledSearchSourcesKey = 'enabled_search_source_codes';
 // saved an enabled-source list never learn about it. This flag makes the
 // one-time opt-in run exactly once.
 const String _kQsSearchAddedKey = 'qs_search_added_v1';
+// Apple Music is another late-added search platform; merge it in once.
+const String _kAppleMusicSearchAddedKey = 'apple_music_search_added_v1';
 // iOS 存量迁移标记：早期版本把 Android 路径写进 download_dir/local_music_dirs。
 const String _kIosDirMigratedKey = 'ios_default_dir_migrated_v1';
 const String _kDefaultSearchSourceKey = 'default_search_source';
@@ -542,7 +544,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     );
     final downloadDir = defaults.downloadDir;
     final onlineQuality = _migrateOnlinePlaybackQuality(_prefs);
-    final enabledSearchSources = _migrateQsSearchSource(
+    final enabledSearchSources = _migrateAddedSearchSources(
       _prefs,
       decodeEnabledSearchSources(
         _prefs.getStringList(_kEnabledSearchSourcesKey),
@@ -1464,15 +1466,19 @@ bool _migrateAppUpdateStartupCheck(SharedPreferences prefs) {
 
 /// A saved list only ever contains the sources that existed when the user last
 /// touched the setting, so a newly added platform has to be merged in once.
-/// Without this an upgrade keeps 汽水音乐 out of search with no way to tell why.
-Set<MusicSource> _migrateQsSearchSource(
+Set<MusicSource> _migrateAddedSearchSources(
   SharedPreferences prefs,
   Set<MusicSource> current,
 ) {
-  if (prefs.getBool(_kQsSearchAddedKey) == true) return current;
+  final addQs = prefs.getBool(_kQsSearchAddedKey) != true;
+  final addAppleMusic = prefs.getBool(_kAppleMusicSearchAddedKey) != true;
+  if (!addQs && !addAppleMusic) return current;
   final merged = Set<MusicSource>.unmodifiable({
     for (final source in kManageableSearchSources)
-      if (current.contains(source) || source == MusicSource.qs) source,
+      if (current.contains(source) ||
+          (addQs && source == MusicSource.qs) ||
+          (addAppleMusic && source == MusicSource.am))
+        source,
   });
   unawaited(
     prefs.setStringList(
@@ -1480,7 +1486,10 @@ Set<MusicSource> _migrateQsSearchSource(
       merged.map((source) => source.code).toList(growable: false),
     ),
   );
-  unawaited(prefs.setBool(_kQsSearchAddedKey, true));
+  if (addQs) unawaited(prefs.setBool(_kQsSearchAddedKey, true));
+  if (addAppleMusic) {
+    unawaited(prefs.setBool(_kAppleMusicSearchAddedKey, true));
+  }
   return merged;
 }
 
@@ -1603,6 +1612,7 @@ const List<MusicSource> kDefaultDiscoverySourceOrder = <MusicSource>[
   MusicSource.kg,
   MusicSource.mg,
   MusicSource.qs,
+  MusicSource.am,
 ];
 
 List<MusicSource> decodeDiscoverySourceOrder(List<String>? codes) {
@@ -1625,3 +1635,7 @@ List<MusicSource> normalizeDiscoverySourceOrder(Iterable<MusicSource> sources) {
   }
   return List<MusicSource>.unmodifiable(order);
 }
+
+final effectiveSearchSourcesProvider = Provider<Set<MusicSource>>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.enabledSearchSources));
+});

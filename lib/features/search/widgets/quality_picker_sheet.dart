@@ -105,6 +105,7 @@ class _QualityPickerSheetState extends ConsumerState<QualityPickerSheet> {
                       'download-quality-option-${option.type.code}',
                     ),
                     option: option,
+                    source: widget.music.source,
                     selected: false,
                     showSelection: false,
                     onPressed: _submitting
@@ -330,9 +331,10 @@ class _QualityPickerSheetState extends ConsumerState<QualityPickerSheet> {
 
   String _qualityLabel(QualityOption option) {
     final size = option.size?.trim();
-    return size == null || size.isEmpty
-        ? option.type.code
-        : '${option.type.code} · $size';
+    final label = widget.music.source == MusicSource.am
+        ? qualityName(option.type, source: MusicSource.am)
+        : option.type.code;
+    return size == null || size.isEmpty ? label : '$label · $size';
   }
 
   Future<void> _onConfirm() => _download(_selected);

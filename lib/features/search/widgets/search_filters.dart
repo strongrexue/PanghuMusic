@@ -23,9 +23,7 @@ class SearchPlatformMenu extends ConsumerWidget {
       searchControllerProvider.select((s) => s.isSearchActive),
     );
     final discoverySource = ref.watch(selectedDiscoverySourceProvider);
-    final enabled = ref.watch(
-      settingsProvider.select((s) => s.enabledSearchSources),
-    );
+    final enabled = ref.watch(effectiveSearchSourcesProvider);
     final order = ref.watch(
       settingsProvider.select((s) => s.discoverySourceOrder),
     );
@@ -115,9 +113,7 @@ class SearchPlatformMenu extends ConsumerWidget {
                 if (isSearchActive) {
                   ref.read(searchControllerProvider.notifier).setSource(source);
                 }
-                // A concrete platform is also the next discovery default.
-                // Aggregate search has no corresponding discovery page.
-                if (source != MusicSource.all) {
+                if (order.contains(source)) {
                   ref.read(selectedDiscoverySourceProvider.notifier).state =
                       source;
                 }

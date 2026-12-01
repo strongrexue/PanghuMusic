@@ -720,7 +720,7 @@ class PlayerController extends StateNotifier<PlayerState>
     }
 
     try {
-      final resolver = _ref.read(musicUrlResolverProvider);
+      final resolver = readMusicUrlResolverForTrack(_ref, music.source);
       if (quality == null &&
           playbackPreference == OnlinePlaybackQuality.highest) {
         // Catalogue quality lists can be absent (Soda) or incomplete. Start
@@ -761,9 +761,7 @@ class PlayerController extends StateNotifier<PlayerState>
 
       final coverFuture = fetchCover();
 
-      final fallback = await _ref
-          .read(musicUrlResolverProvider)
-          .useFirstAvailable(
+      final fallback = await resolver.useFirstAvailable(
             music: music,
             quality: selectedQuality,
             excludedSourceIds: excludedSourceIds,
@@ -795,6 +793,7 @@ class PlayerController extends StateNotifier<PlayerState>
                   item: initialItem,
                   sourceUri: Uri.parse(resolved.url),
                   queueIndex: _hasCurrentQueueTrack ? _queueIndex : null,
+                  release: resolved.release,
                 );
               }
               return resolved;

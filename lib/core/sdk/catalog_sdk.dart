@@ -14,8 +14,9 @@ class CatalogSdk {
     if (category == SearchCategory.songs || category == SearchCategory.all) {
       return true;
     }
-    // Soda offers singers, albums and a browsable playlist feed.
-    if (source == MusicSource.qs) {
+    // Soda and Apple Music offer singers, albums and a browsable playlist
+    // feed through the local catalogue layer.
+    if (source == MusicSource.qs || source == MusicSource.am) {
       return true;
     }
     return const {

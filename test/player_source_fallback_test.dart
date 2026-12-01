@@ -1588,6 +1588,7 @@ class _FakeAudioHandler extends PlayerAudioHandler {
     required MediaItem item,
     required Uri sourceUri,
     int? queueIndex,
+    Future<void> Function()? release,
   }) async {
     loadedUris.add(sourceUri);
     await loadGate?.future;

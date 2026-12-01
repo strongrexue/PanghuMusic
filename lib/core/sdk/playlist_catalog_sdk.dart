@@ -76,7 +76,7 @@ class PlaylistCatalogSdk {
         tag != null && tag.isKeyword
             ? await _featuredQsByKeyword(requestedPage, limit, tag.keyword!)
             : await _featuredQs(requestedPage, limit),
-      MusicSource.all => const <PlaylistSummary>[],
+      MusicSource.am || MusicSource.all => const <PlaylistSummary>[],
     };
     final seen = <String>{};
     return [

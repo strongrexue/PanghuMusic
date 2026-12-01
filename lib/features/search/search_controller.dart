@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/dio_factory.dart';
 import '../../core/api/music_api.dart';
+import '../../core/models/apple_music_service.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/search_response.dart';
 import '../../core/models/search_category.dart';
 import '../../core/services/app_logger.dart';
+import '../../core/storage/apple_music_card_store.dart';
 import '../../core/storage/settings_store.dart';
 
 class SearchQuery {
@@ -115,7 +117,7 @@ class SearchController extends Notifier<SearchState> {
       _inFlight.clear();
     });
     ref.listen<Set<MusicSource>>(
-      settingsProvider.select((settings) => settings.enabledSearchSources),
+      effectiveSearchSourcesProvider,
       (previous, next) {
         _activeRequest = Object();
         _settingsRevision++;
@@ -124,6 +126,7 @@ class SearchController extends Notifier<SearchState> {
         _responseCache.removeWhere(
           (query, _) =>
               query.source == MusicSource.all ||
+              query.source == MusicSource.am ||
               (query.source != MusicSource.all && !next.contains(query.source)),
         );
         final activeSource = state.isSearchActive
@@ -153,6 +156,33 @@ class SearchController extends Notifier<SearchState> {
         state = state.copyWith(source: source);
       },
     );
+    ref.listen<AsyncValue<AppleMusicService>>(
+      appleMusicServiceProvider,
+      (previous, next) {
+        final service = next.asData?.value;
+        final priorService = previous?.valueOrNull;
+        if (service == null || priorService == null || priorService == service) {
+          return;
+        }
+        bool usesApple(MusicSource source) =>
+            source == MusicSource.am || source == MusicSource.all;
+        _settingsRevision++;
+        _responseCache.removeWhere((query, _) => usesApple(query.source));
+        _inFlight.removeWhere((query, _) => usesApple(query.source));
+        if (!usesApple(state.source) || !state.isSearchActive) return;
+        _activeRequest = Object();
+        _categoryPages.clear();
+        state = state.copyWith(
+          page: 1,
+          loading: false,
+          error: null,
+          response: null,
+        );
+        if (state.keyword.trim().isNotEmpty) {
+          unawaited(search(keyword: state.keyword, source: state.source));
+        }
+      },
+    );
     ref.listen<List<MusicSource>>(
       settingsProvider.select((settings) => settings.discoverySourceOrder),
       (previous, next) {
@@ -174,7 +204,7 @@ class SearchController extends Notifier<SearchState> {
   }
 
   void setSource(MusicSource source) {
-    final enabled = ref.read(settingsProvider).enabledSearchSources;
+    final enabled = ref.read(effectiveSearchSourcesProvider);
     if (source != MusicSource.all && !enabled.contains(source)) return;
     if (source == state.source) return;
     _categoryPages.clear();
@@ -342,7 +372,7 @@ class SearchController extends Notifier<SearchState> {
 
   MusicSource _defaultSearchSource([Set<MusicSource>? enabledSources]) {
     final settings = ref.read(settingsProvider);
-    final enabled = enabledSources ?? settings.enabledSearchSources;
+    final enabled = enabledSources ?? ref.read<Set<MusicSource>>(effectiveSearchSourcesProvider);
     return _sourceEnabled(settings.defaultSearchSource, enabled)
         ? settings.defaultSearchSource
         : MusicSource.all;

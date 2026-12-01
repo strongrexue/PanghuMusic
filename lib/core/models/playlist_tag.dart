@@ -40,7 +40,7 @@ List<PlaylistTagGroup> playlistTagGroupsFor(MusicSource source) =>
       MusicSource.tx => _txTagGroups,
       MusicSource.mg => _mgTagGroups,
       MusicSource.qs => _qsTagGroups,
-      MusicSource.all => const <PlaylistTagGroup>[],
+      MusicSource.am || MusicSource.all => const <PlaylistTagGroup>[],
     };
 
 PlaylistTag? playlistTagFor(MusicSource source, String? tagId) {

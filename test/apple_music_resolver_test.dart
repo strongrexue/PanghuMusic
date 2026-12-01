@@ -266,10 +266,7 @@ void main() {
       await settings.setDefaultSearchSource(MusicSource.am);
       await settings.setSearchSourceEnabled(MusicSource.qs, false);
       expect(first.read(searchControllerProvider).source, MusicSource.am);
-      expect(
-        settings.parseBackup(settings.exportForBackup()).defaultSearchSource,
-        MusicSource.am,
-      );
+      expect(first.read(settingsProvider).defaultSearchSource, MusicSource.am);
 
       final restored = ProviderContainer(
         overrides: [

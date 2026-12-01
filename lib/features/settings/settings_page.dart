@@ -29,6 +29,7 @@ import '../songs/local_song_scan_cache.dart';
 import '../update/app_update_prompt.dart';
 import 'settings_section.dart';
 import 'widgets/app_icon_sheet.dart';
+import 'widgets/apple_music_settings_action.dart';
 import 'widgets/appearance_theme_settings.dart';
 import 'widgets/discovery_source_order_sheet.dart';
 import 'widgets/settings_action.dart';
@@ -163,6 +164,7 @@ class SettingsPage extends ConsumerWidget {
                           SettingsCard(
                             title: null,
                             children: [
+                              const AppleMusicSettingsAction(),
                               SettingsMenuAction(
                                 key: const ValueKey('search-source-menu'),
                                 menuId: 'search-source-menu',

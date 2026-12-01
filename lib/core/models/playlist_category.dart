@@ -47,7 +47,7 @@ List<PlaylistCatalogCategory> playlistCatalogCategoriesFor(
   MusicSource.wy => _neteasePlaylistCategories,
   MusicSource.mg => _miguPlaylistCategories,
   MusicSource.qs => _qsPlaylistCategories,
-  MusicSource.all => const <PlaylistCatalogCategory>[],
+  MusicSource.am || MusicSource.all => const <PlaylistCatalogCategory>[],
 };
 
 PlaylistCatalogCategory defaultPlaylistCatalogCategoryFor(MusicSource source) {
