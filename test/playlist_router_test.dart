@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -687,9 +688,36 @@ void main() {
     await _pumpUi(tester);
     expect(find.textContaining('随机播放'), findsOneWidget);
 
-    // A row's close button drops that entry and keeps the queue consistent.
+    // Rows reveal a left-swipe remove action instead of a close button.
+    expect(find.text('3 / 6 首 · 随机播放 · 左滑可移除'), findsOneWidget);
+    expect(find.byKey(const ValueKey('playback-queue-remove-queue-4')), findsNothing);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    final row = find.byKey(const ValueKey('playback-queue-entry-4'));
+    final swipeRow = tester.widget<Slidable>(
+      find.ancestor(
+        of: row,
+        matching: find.byType(Slidable),
+      ),
+    );
+    expect(swipeRow.startActionPane, isNull);
+    final endPane = swipeRow.endActionPane!;
+    expect(endPane.extentRatio, 0.26);
+    expect(endPane.motion, isA<BehindMotion>());
+    final removeAction = endPane.children.single as SlidableAction;
+    expect(removeAction.icon, Icons.remove_circle_outline_rounded);
+    expect(removeAction.label, '移除');
+
+    await tester.drag(row, const Offset(-180, 0));
+    await _pumpUi(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('playback-queue-swipe-4')),
+        matching: find.byKey(const ValueKey('playback-queue-remove-action')),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(
-      find.byKey(const ValueKey('playback-queue-remove-queue-4')),
+      find.byKey(const ValueKey('playback-queue-remove-action')),
     );
     await _pumpUi(tester);
     expect(

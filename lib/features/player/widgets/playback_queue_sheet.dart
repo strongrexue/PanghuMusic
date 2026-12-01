@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../../core/services/tagger.dart';
@@ -18,6 +19,7 @@ import 'player_popup_card.dart';
 
 const _queueEntryHeight = 66.0;
 const _queueEntrySpacing = 6.0;
+const _queueEntryRadius = 18.0;
 const _queueItemExtent = _queueEntryHeight + _queueEntrySpacing;
 const _queueListTopPadding = 12.0;
 
@@ -151,8 +153,8 @@ class PlaybackQueuePopup extends ConsumerWidget {
             child: PlayerPopupHeader(
               title: '播放列表',
               subtitle: currentPosition == null
-                  ? '$count 首 · ${vm.mode.label}'
-                  : '$currentPosition / $count 首 · ${vm.mode.label}',
+                  ? '$count 首 · ${vm.mode.label}${vm.queue.isNotEmpty ? ' · 左滑可移除' : ''}'
+                  : '$currentPosition / $count 首 · ${vm.mode.label}${vm.queue.isNotEmpty ? ' · 左滑可移除' : ''}',
               trailing: vm.queue.isEmpty
                   ? null
                   : Tooltip(
@@ -293,41 +295,83 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
             );
           });
         }
-        return ReorderableListView.builder(
-          key: const ValueKey('playback-queue-list'),
-          scrollController: _scrollController,
-          padding: const EdgeInsets.fromLTRB(14, _queueListTopPadding, 14, 18),
-          itemCount: widget.queue.length,
-          buildDefaultDragHandles: false,
-          onReorderItem: (oldIndex, newIndex) {
-            HapticFeedback.selectionClick();
-            widget.onReorder(oldIndex, newIndex);
-          },
-          itemBuilder: (context, index) {
-            final entry = widget.queue[index];
-            final active = index == widget.queueIndex;
-            return Padding(
-              key: ValueKey('playback-queue-item-${_entryIdentity(entry)}'),
-              padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
-              child: ReorderableDelayedDragStartListener(
-                index: index,
-                child: SizedBox(
-                  height: _queueEntryHeight,
-                  child: _PlaybackQueueEntryTile(
-                    key: ValueKey('playback-queue-entry-$index'),
-                    entry: entry,
-                    active: active,
-                    playing: active && widget.playing,
-                    currentTrack: active ? widget.track : null,
-                    onTap: () => widget.onSelect(index),
-                    onRemove: () => widget.onRemove(index),
+        return SlidableAutoCloseBehavior(
+          child: ReorderableListView.builder(
+            key: const ValueKey('playback-queue-list'),
+            scrollController: _scrollController,
+            padding: const EdgeInsets.fromLTRB(14, _queueListTopPadding, 14, 18),
+            itemCount: widget.queue.length,
+            buildDefaultDragHandles: false,
+            onReorderItem: (oldIndex, newIndex) {
+              HapticFeedback.selectionClick();
+              widget.onReorder(oldIndex, newIndex);
+            },
+            itemBuilder: (context, index) {
+              final entry = widget.queue[index];
+              final active = index == widget.queueIndex;
+              return Padding(
+                key: ValueKey('playback-queue-item-${_entryIdentity(entry)}'),
+                padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
+                child: ReorderableDelayedDragStartListener(
+                  index: index,
+                  child: SizedBox(
+                    height: _queueEntryHeight,
+                    child: _PlaybackQueueSwipeRow(
+                      key: ValueKey('playback-queue-swipe-$index'),
+                      onRemove: () => widget.onRemove(index),
+                      child: _PlaybackQueueEntryTile(
+                        key: ValueKey('playback-queue-entry-$index'),
+                        entry: entry,
+                        active: active,
+                        playing: active && widget.playing,
+                        currentTrack: active ? widget.track : null,
+                        onTap: () => widget.onSelect(index),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
+    );
+  }
+}
+
+class _PlaybackQueueSwipeRow extends StatelessWidget {
+  const _PlaybackQueueSwipeRow({
+    super.key,
+    required this.onRemove,
+    required this.child,
+  });
+
+  final VoidCallback onRemove;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = prism.Theme.of(context).colorScheme;
+    return ClipRSuperellipse(
+      borderRadius: const BorderRadius.all(Radius.circular(_queueEntryRadius)),
+      child: Slidable(
+        groupTag: 'playback-queue',
+        endActionPane: ActionPane(
+          motion: const BehindMotion(),
+          extentRatio: 0.26,
+          children: [
+            SlidableAction(
+              key: const ValueKey('playback-queue-remove-action'),
+              onPressed: (_) => onRemove(),
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+              icon: Icons.remove_circle_outline_rounded,
+              label: '移除',
+            ),
+          ],
+        ),
+        child: child,
+      ),
     );
   }
 }
@@ -340,7 +384,6 @@ class _PlaybackQueueEntryTile extends ConsumerWidget {
     required this.playing,
     required this.currentTrack,
     required this.onTap,
-    required this.onRemove,
   });
 
   final DownloadHistoryEntry entry;
@@ -348,7 +391,6 @@ class _PlaybackQueueEntryTile extends ConsumerWidget {
   final bool playing;
   final PlayerTrack? currentTrack;
   final VoidCallback onTap;
-  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -363,7 +405,7 @@ class _PlaybackQueueEntryTile extends ConsumerWidget {
     ].join(' · ');
 
     return prism.Card(
-      radius: 18,
+      radius: _queueEntryRadius,
       isSelected: active,
       onPressed: onTap,
       child: Padding(
@@ -428,19 +470,6 @@ class _PlaybackQueueEntryTile extends ConsumerWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            IconButton(
-              key: ValueKey('playback-queue-remove-${entry.id}'),
-              onPressed: onRemove,
-              iconSize: 16,
-              padding: EdgeInsets.zero,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-              tooltip: '移出队列',
-              color: prism.Theme.of(
-                context,
-              ).colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
-              icon: const Icon(Icons.close_rounded),
-            ),
           ],
         ),
       ),
