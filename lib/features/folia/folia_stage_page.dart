@@ -142,6 +142,9 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
     );
+    final foliaBackgroundId = ref.watch(
+      settingsProvider.select((s) => s.foliaBackgroundId),
+    );
     final style =
         foliaStageRegistry.byId(foliaStyleId) ??
         foliaStageRegistry.styles.firstOrNull;
@@ -178,11 +181,13 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       ),
     );
     final drawerVisible = ref.watch(foliaParamsDrawerVisibleProvider);
-    // The folia background (Folia's built-in 'common'): an opaque
-    // bottom layer that replaces the player page's background (the
-    // KTV photo) while in folia mode. KTV and portrait keep their
-    // own backgrounds — this layer only exists in this page.
-    final background = foliaStageRegistry.backgroundById('common');
+    // The folia background chosen in the params drawer's background
+    // tab: an opaque bottom layer that replaces the player page's
+    // background (the KTV photo) while in folia mode. Unregistered
+    // ids fall back to 'common'. KTV and portrait keep their own
+    // backgrounds — this layer only exists in this page.
+    final background = foliaStageRegistry.backgroundById(foliaBackgroundId) ??
+        foliaStageRegistry.backgroundById('common');
     final backgroundLayer = background == null
         ? const SizedBox.shrink()
         : Positioned.fill(child: background.builder(context, stageContext));

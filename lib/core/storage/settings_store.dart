@@ -24,6 +24,7 @@ const String _kDownloadGroupByArtistKey = 'download_group_by_artist';
 const String _kKtvModeEnabledKey = 'player_ktv_mode_enabled';
 const String _kPlayerStyleKey = 'player_style';
 const String _kFoliaStyleIdKey = 'folia_style_id';
+const String _kFoliaBackgroundIdKey = 'folia_background_id';
 const String _kIosDynamicIslandEnabledKey = 'ios_dynamic_island_enabled';
 const String _kKtvBackgroundStyleKey = 'player_ktv_background_style';
 const String _kKtvBackgroundImageKey = 'player_ktv_background_image';
@@ -320,6 +321,7 @@ class AppSettings {
     this.ktvModeEnabled = false,
     this.playerStyle = PlayerStyle.ktv,
     this.foliaStyleId = 'sonnet',
+    this.foliaBackgroundId = 'common',
     this.ktvBackgroundStyle = KtvBackgroundStyle.builtin,
     this.ktvBackgroundImagePath,
     this.ktvBackgroundItems = const [],
@@ -380,6 +382,10 @@ class AppSettings {
   /// Folia 模式内选中的舞台样式 id（见 FoliaStageRegistry，如
   /// 'sonnet' 商籁）；未注册的 id 回落到首个已注册样式。
   final String foliaStyleId;
+
+  /// Folia 模式内选中的背景 id（见 FoliaStageRegistry，如
+  /// 'common' 通用背景）；未注册的 id 由舞台页回落到 'common'。
+  final String foliaBackgroundId;
 
   final KtvBackgroundStyle ktvBackgroundStyle;
 
@@ -512,6 +518,7 @@ class AppSettings {
     bool? ktvModeEnabled,
     PlayerStyle? playerStyle,
     String? foliaStyleId,
+    String? foliaBackgroundId,
     KtvBackgroundStyle? ktvBackgroundStyle,
     Object? ktvBackgroundImagePath = _unsetValue,
     List<KtvBackgroundItem>? ktvBackgroundItems,
@@ -568,6 +575,7 @@ class AppSettings {
     ktvModeEnabled: ktvModeEnabled ?? this.ktvModeEnabled,
     playerStyle: playerStyle ?? this.playerStyle,
     foliaStyleId: foliaStyleId ?? this.foliaStyleId,
+    foliaBackgroundId: foliaBackgroundId ?? this.foliaBackgroundId,
     ktvBackgroundStyle: ktvBackgroundStyle ?? this.ktvBackgroundStyle,
     ktvBackgroundImagePath: identical(ktvBackgroundImagePath, _unsetValue)
         ? this.ktvBackgroundImagePath
@@ -719,6 +727,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ktvModeEnabled: _prefs.getBool(_kKtvModeEnabledKey) ?? false,
       playerStyle: PlayerStyle.fromCode(_prefs.getString(_kPlayerStyleKey)),
       foliaStyleId: _prefs.getString(_kFoliaStyleIdKey) ?? 'sonnet',
+      foliaBackgroundId: _prefs.getString(_kFoliaBackgroundIdKey) ?? 'common',
       ktvBackgroundStyle: KtvBackgroundStyle.fromCode(
         _prefs.getString(_kKtvBackgroundStyleKey),
       ),
@@ -901,6 +910,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setFoliaStyleId(String id) async {
     await _prefs.setString(_kFoliaStyleIdKey, id);
     state = state.copyWith(foliaStyleId: id);
+  }
+
+  /// 切换 Folia 模式内的背景（按 id，未注册的 id 由舞台页
+  /// 回落到 'common'）。
+  Future<void> setFoliaBackgroundId(String id) async {
+    await _prefs.setString(_kFoliaBackgroundIdKey, id);
+    state = state.copyWith(foliaBackgroundId: id);
   }
 
   Future<void> setIosDynamicIslandEnabled(bool value) async {

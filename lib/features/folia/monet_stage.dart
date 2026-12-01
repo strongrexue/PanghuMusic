@@ -12,7 +12,6 @@ import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
 import 'folia_word_colors.dart';
-import 'monet_background.dart';
 import 'sonnet_tuning.dart';
 
 // ---------------------------------------------------------------------------
@@ -606,7 +605,6 @@ class _MonetStageState extends State<MonetStageWidget>
   StreamSubscription<AudioAnalysisFrame>? _analysisSub;
   AudioAnalysisFrame? _latestFrame;
   ui.Image? _coverUiImage;
-  ui.Image? _bgUiImage;
   ImageStream? _coverStream;
   Object? _resolvedCoverKey;
 
@@ -644,8 +642,6 @@ class _MonetStageState extends State<MonetStageWidget>
     final source = widget.stage.coverImage;
     if (source == null) {
       _coverUiImage = null;
-      _bgUiImage?.dispose();
-      _bgUiImage = null;
       _resolvedCoverKey = null;
       return;
     }
@@ -668,28 +664,7 @@ class _MonetStageState extends State<MonetStageWidget>
 
   void _onCover(ImageInfo info, bool synchronousCall) {
     if (!mounted) return;
-    final cover = info.image;
-    setState(() => _coverUiImage = cover);
-    // 蓝本 monetBackgroundPaint.ts:198-218：先画到 1920x1080 画布并 blur(6px)，
-    // 再逐像素灰度/饱和/wash 水洗，最后叠 overlay。不是原封面直贴。
-    final theme = widget.stage.theme;
-    monetBuildBackgroundImage(
-      cover,
-      background: theme.background,
-      primary: theme.primary,
-      accent: theme.accent,
-      blurPx: 6,
-      grayscale: 0,
-      saturation: 1.05,
-      wash: 0.34,
-    ).then((bg) {
-      if (!mounted || !identical(_coverUiImage, cover)) return;
-      setState(() {
-        final old = _bgUiImage;
-        _bgUiImage = bg;
-        old?.dispose();
-      });
-    });
+    setState(() => _coverUiImage = info.image);
   }
 
   int _effectiveNowMs() {
@@ -706,7 +681,6 @@ class _MonetStageState extends State<MonetStageWidget>
     _ticker.dispose();
     _analysisSub?.cancel();
     _coverStream?.removeListener(_coverListener);
-    _bgUiImage?.dispose();
     super.dispose();
   }
 
@@ -736,7 +710,6 @@ class _MonetStageState extends State<MonetStageWidget>
             bands: bands,
             power: power,
             cover: _coverUiImage,
-            bgCover: _bgUiImage,
             smoothBars: _smoothBars,
             tickMs: DateTime.now().millisecondsSinceEpoch,
             lyricFontScale: MonetTuning(
@@ -752,8 +725,6 @@ class _MonetStageState extends State<MonetStageWidget>
                 widget.stage.bGroupTunings.s('monet', 'audioStyle', 'bar'),
             portraitStyle:
                 widget.stage.bGroupTunings.s('monet', 'portraitStyle', 'square'),
-            backgroundOverlayOpacity: widget.stage.bGroupTunings.d(
-                'monet', 'backgroundOverlayOpacity', 0.74),
           ),
         );
       },
@@ -770,7 +741,6 @@ class _MonetPainter extends CustomPainter {
     required this.bands,
     required this.power,
     required this.cover,
-    required this.bgCover,
     required this.smoothBars,
     required this.tickMs,
     required this.lyricFontScale,
@@ -779,7 +749,6 @@ class _MonetPainter extends CustomPainter {
     required this.showAudioVisualization,
     required this.audioStyle,
     required this.portraitStyle,
-    required this.backgroundOverlayOpacity,
   });
 
   final FoliaStageContext stage;
@@ -789,7 +758,6 @@ class _MonetPainter extends CustomPainter {
   final AudioBands bands;
   final double power;
   final ui.Image? cover;
-  final ui.Image? bgCover;
   final List<double> smoothBars;
   final int tickMs;
   final double lyricFontScale;
@@ -798,7 +766,6 @@ class _MonetPainter extends CustomPainter {
   final bool showAudioVisualization;
   final String audioStyle;
   final String portraitStyle;
-  final double backgroundOverlayOpacity;
 
   late final FoliaLyricsFontSettings _font = stage.lyricsFont;
   late final FoliaSubtitleSettings _sub = stage.subtitleSettings;
@@ -828,7 +795,6 @@ class _MonetPainter extends CustomPainter {
     );
     final fontFamily = families.first;
 
-    _drawBackground(canvas, size);
     _drawFloatingDecor(canvas, size);
 
     final rowMax = 1520.0 * large;
@@ -927,17 +893,6 @@ class _MonetPainter extends CustomPainter {
     return lines * lineHeight + paddingTop + paddingBottom + translation;
   }
 
-  void _drawBackground(Canvas canvas, Size size) {
-    paintMonetBackgroundLayer(
-      canvas,
-      size,
-      bgCover: bgCover,
-      background: theme.background,
-      primary: theme.primary,
-      accent: theme.accent,
-      backgroundOverlayOpacity: backgroundOverlayOpacity,
-    );
-  }
   void _drawFloatingDecor(Canvas canvas, Size size) {
     // Flutter FoliaTheme has no `lyricsIcons`, so the blueprint's particle
     // layer (MonetFloatingDecor.tsx) has no source and is intentionally omitted.
@@ -1131,7 +1086,6 @@ class _MonetPainter extends CustomPainter {
       old.nowMs != nowMs ||
       old.tickMs != tickMs ||
       old.cover != cover ||
-      old.bgCover != bgCover ||
       old.bands != bands ||
       old.power != power ||
       old.lyricFontScale != lyricFontScale ||
@@ -1139,6 +1093,5 @@ class _MonetPainter extends CustomPainter {
       old.keywordColoringEnabled != keywordColoringEnabled ||
       old.showAudioVisualization != showAudioVisualization ||
       old.audioStyle != audioStyle ||
-      old.portraitStyle != portraitStyle ||
-      old.backgroundOverlayOpacity != backgroundOverlayOpacity;
+      old.portraitStyle != portraitStyle;
 }

@@ -100,6 +100,9 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
     );
+    final foliaBackgroundId = ref.watch(
+      settingsProvider.select((s) => s.foliaBackgroundId),
+    );
     final styleLabel = foliaStageRegistry.byId(foliaStyleId)?.label ?? '商籁';
     final scheme = Theme.of(context).colorScheme;
     final width = (MediaQuery.sizeOf(context).width * 0.40).clamp(300.0, 460.0);
@@ -435,10 +438,6 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                         ListView(
                           padding: const EdgeInsets.fromLTRB(0, 4, 16, 24),
                           children: [
-                            // 背景切换键待接：settings_store 里没有
-                            // folia_background_id / 现成切换键，猜想新键会
-                            // 破坏持久化，故这里只做只读高亮网格（高亮
-                            // 舞台页当前渲染的 'common' 背景），不猜键。
                             _TileGrid(
                               label: '背景',
                               tiles: [
@@ -446,12 +445,12 @@ class _SonnetParamsDrawerState extends ConsumerState<SonnetParamsDrawer>
                                     in foliaStageRegistry.backgrounds)
                                   (background.id, background.label),
                               ],
-                              selectedId: 'common',
-                              onSelected: null,
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.fromLTRB(16, 4, 0, 0),
-                              child: _Note('背景切换键待接，当前固定为通用背景。'),
+                              selectedId: foliaBackgroundId,
+                              onSelected: (id) => unawaited(
+                                ref
+                                    .read(settingsProvider.notifier)
+                                    .setFoliaBackgroundId(id),
+                              ),
                             ),
                             Padding(
                               padding: const EdgeInsets.symmetric(

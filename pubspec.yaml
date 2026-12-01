@@ -82,6 +82,8 @@ flutter:
     - assets/platform_icons/qs.png
   shaders:
     - shaders/flowing_light.frag
+    - shaders/latent_dithering.frag
+    - shaders/latent_mesh_gradient.frag
     - shaders/lumiere_light_field.frag
     - shaders/metaphor_develop.frag
     - shaders/nebbia_scene.frag
