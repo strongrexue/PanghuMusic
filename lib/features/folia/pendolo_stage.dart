@@ -67,13 +67,9 @@ Color _withAlpha(Color color, double opacity) => opacity >= 1
     : color.withValues(alpha: color.a * _clampDouble(opacity, 0, 1));
 
 Color _mixColor(Color a, Color b, double t) {
-  final k = _clampDouble(t, 0, 1);
-  return Color.fromARGB(
-    255,
-    (a.r * (1 - k) + b.r * k).round(),
-    (a.g * (1 - k) + b.g * k).round(),
-    (a.b * (1 - k) + b.b * k).round(),
-  );
+  // Flutter 3.47 的 Color.r/g/b 已是 0..1，必须走 Color.lerp 插值；
+  // 直接 .round() 传 Color.fromARGB(0..255) 会得到接近纯黑的错误色。
+  return Color.lerp(a, b, _clampDouble(t, 0, 1)) ?? a;
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,8 +1114,11 @@ PendoloClockworkAnchors resolvePendoloClockworkAnchors(
 }
 
 class PendoloClockworkPainter extends CustomPainter {
-  /// 中心暗晕固定用蓝本默认背景色（baseThemes.ts:11 #09090b），
-  /// 不随浅色主题（daylight #F5F5F4）变白，否则暗晕反转成亮白斑。
+  /// 中心暗晕用的墨色（蓝本默认背景 baseThemes.ts:11 #09090b）。
+  /// 蓝本该渐变是「暗晕」，在深色背景上用原 alpha；浅色主题下若沿用
+  /// 原 alpha 会变成刺眼黑斑，若改用主题浅背景又会变成亮白斑——两种
+  /// 都是用户看到的「斑」。浅色下因此固定用深色墨但大幅压低 alpha，
+  /// 得到柔和浅灰晕，既不发白也不发黑。
   static const Color gradientInk = Color(0xFF09090B);
 
   PendoloClockworkPainter({
@@ -1182,22 +1181,27 @@ class PendoloClockworkPainter extends CustomPainter {
     final center = Offset(cx, cy);
     final esc = frame.escapementAngle;
 
-    // 中心径向渐变：0:.72 / .35:.52 / .7:.20 / 1:0
-    // 蓝本设计意图是「暗晕/暗角」(pendoloClockworkDraw2d.ts:197-211
-    // "Optional Central Dark Radial Gradient")，默认背景 #09090b。
-    // 固定用该深色，不随浅色主题（daylight #F5F5F4）变白，否则暗晕
-    // 会反转成中心亮白斑。
+    // 中心径向渐变：0:.72 / .35:.52 / .7:.20 / 1:0（蓝本
+    // pendoloClockworkDraw2d.ts:197-211 "Optional Central Dark Radial
+    // Gradient"，默认背景 #09090b，是一层暗晕）。
+    // 深色主题：直接用主题 background 走蓝本原 alpha。
+    // 浅色主题：暗晕若用浅背景会翻成亮白斑、若用原 alpha 深色墨会成
+    // 黑斑（此前 682e601）。这里保持深色墨但把 alpha 整体压低，得到
+    // 柔和均匀的浅灰晕，两种「斑」都消掉。
     if (showGradient) {
+      final lightSurface = background.computeLuminance() > 0.4;
+      final ink = lightSurface ? gradientInk : background;
+      final k = lightSurface ? 0.16 : 1.0;
       canvas.drawCircle(
         center,
         anchors.gradientR,
         Paint()
           ..shader = RadialGradient(
             colors: [
-              _withAlpha(gradientInk, 0.72),
-              _withAlpha(gradientInk, 0.52),
-              _withAlpha(gradientInk, 0.20),
-              _withAlpha(gradientInk, 0),
+              _withAlpha(ink, 0.72 * k),
+              _withAlpha(ink, 0.52 * k),
+              _withAlpha(ink, 0.20 * k),
+              _withAlpha(ink, 0),
             ],
             stops: const [0, 0.35, 0.7, 1],
           ).createShader(Rect.fromCircle(center: center, radius: anchors.gradientR)),
@@ -1376,6 +1380,292 @@ class PendoloClockworkPainter extends CustomPainter {
 }
 
 // ---------------------------------------------------------------------------
+// 逐字折行排版：蓝本 pendoloTextLayout.ts + PendoloActiveLyricSweep.tsx
+// ---------------------------------------------------------------------------
+
+/// 纯排版用的文本测宽回调；由调用方注入 PendoloTextCache.width 或测试替身。
+typedef PendoloTextWidthMeasurer = double Function(String text, TextStyle style);
+
+@immutable
+class PendoloVisualLine {
+  const PendoloVisualLine({
+    required this.text,
+    required this.graphemeStart,
+    required this.graphemeEnd,
+    required this.graphemeOffsets,
+    required this.width,
+  });
+
+  /// 该排的可见子串（拼合后等于整句对应 grapheme 区间）。
+  final String text;
+  final int graphemeStart;
+  final int graphemeEnd;
+
+  /// 局部 grapheme 边界像素偏移，长度 = graphemeEnd - graphemeStart + 1。
+  final List<double> graphemeOffsets;
+  final double width;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendoloVisualLine &&
+          other.text == text &&
+          other.graphemeStart == graphemeStart &&
+          other.graphemeEnd == graphemeEnd &&
+          other.width == width &&
+          _listEquals(other.graphemeOffsets, graphemeOffsets);
+
+  @override
+  int get hashCode => Object.hash(
+        text,
+        graphemeStart,
+        graphemeEnd,
+        width,
+        graphemeOffsets,
+      );
+}
+
+@immutable
+class PendoloVisualLineLayout {
+  const PendoloVisualLineLayout({
+    required this.lines,
+    required this.timings,
+    required this.maxWidth,
+    required this.lineHeight,
+    required this.graphemeCodeUnitStarts,
+  });
+
+  final List<PendoloVisualLine> lines;
+  final List<FoliaSyllable> timings;
+  final double maxWidth;
+  final double lineHeight;
+
+  /// 全局 grapheme 的 UTF-16 起始偏移，长度 = timings.length + 1。
+  final List<int> graphemeCodeUnitStarts;
+
+  double get height => lines.isEmpty ? lineHeight : lines.length * lineHeight;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendoloVisualLineLayout &&
+          other.maxWidth == maxWidth &&
+          other.lineHeight == lineHeight &&
+          _listEquals(other.lines, lines) &&
+          _listEquals(other.timings, timings) &&
+          _listEquals(other.graphemeCodeUnitStarts, graphemeCodeUnitStarts);
+
+  @override
+  int get hashCode => Object.hash(
+        maxWidth,
+        lineHeight,
+        lines,
+        timings,
+        graphemeCodeUnitStarts,
+      );
+}
+
+/// 以 UTF-16 code unit 为 offset，查包含 [codeUnitOffset] 的全局 grapheme 下标。
+int _pendoloGraphemeIndexAtCodeUnit(
+  List<int> starts,
+  int codeUnitOffset, {
+  required int start,
+  required int end,
+}) {
+  var lo = start;
+  var hi = math.max(start, end - 1);
+  while (lo < hi) {
+    final mid = lo + ((hi - lo + 1) >> 1);
+    if (starts[mid] <= codeUnitOffset) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+List<String> _pendoloGraphemes(String text) => text.isEmpty
+    ? const <String>[]
+    : syllablesForWord(text, 0, 1).map((s) => s.text).toList();
+
+int _pendoloFindGraphemeSequence(
+  List<String> haystack,
+  List<String> needle,
+  int from,
+) {
+  if (needle.isEmpty) return from;
+  for (var i = from; i <= haystack.length - needle.length; i++) {
+    var matched = true;
+    for (var j = 0; j < needle.length; j++) {
+      if (haystack[i + j] != needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return i;
+  }
+  return -1;
+}
+
+/// 整句 grapheme 时间线：word timing 优先并对齐全句，缺失时整句均分。
+///
+/// 蓝本 `graphemeTiming.ts:85-153`：word 之间的空格/标点用 word 起始时间做
+/// 零时长；尾部未覆盖 grapheme 用最后解析到的时间做零时长。
+List<FoliaSyllable> buildPendoloGraphemeTimeline(KaraokeLyricLine line) {
+  final graphemes = _pendoloGraphemes(line.text);
+  if (graphemes.isEmpty) return const <FoliaSyllable>[];
+  if (!line.hasWordTiming) {
+    return syllablesForWord(line.text, line.startMs, line.endMs);
+  }
+
+  final timeline = List<FoliaSyllable?>.filled(graphemes.length, null);
+  var cursor = 0;
+  var lastResolved = line.startMs;
+
+  for (final word in line.words) {
+    final wordGraphemes = _pendoloGraphemes(word.text);
+    if (wordGraphemes.isEmpty) continue;
+    var start =
+        _pendoloFindGraphemeSequence(graphemes, wordGraphemes, cursor);
+    if (start < 0) start = cursor;
+    if (start >= graphemes.length) break;
+
+    for (var gap = cursor; gap < start; gap++) {
+      timeline[gap] = FoliaSyllable(
+        text: graphemes[gap],
+        startMs: word.startMs,
+        endMs: word.startMs,
+      );
+    }
+
+    final end = math.min(start + wordGraphemes.length, graphemes.length);
+    final wordSyllables = syllablesForWord(word.text, word.startMs, word.endMs);
+    for (var i = 0; i < end - start; i++) {
+      final syllable = i < wordSyllables.length
+          ? wordSyllables[i]
+          : FoliaSyllable(
+              text: wordGraphemes[i],
+              startMs: word.startMs,
+              endMs: word.endMs,
+            );
+      final timing = FoliaSyllable(
+        text: graphemes[start + i],
+        startMs: syllable.startMs,
+        endMs: syllable.endMs,
+      );
+      timeline[start + i] = timing;
+      lastResolved = math.max(lastResolved, timing.endMs);
+    }
+    cursor = math.max(cursor, end);
+  }
+
+  for (var i = 0; i < graphemes.length; i++) {
+    final timing = timeline[i];
+    if (timing != null) continue;
+    timeline[i] = FoliaSyllable(
+      text: graphemes[i],
+      startMs: lastResolved,
+      endMs: lastResolved,
+    );
+  }
+  return List<FoliaSyllable>.from(timeline.cast<FoliaSyllable>());
+}
+
+/// 贪心折行：每排独立记录 grapheme 区间与累计像素偏移。
+PendoloVisualLineLayout layoutPendoloVisualLines({
+  required String text,
+  required List<FoliaSyllable> timings,
+  required TextStyle style,
+  required double maxWidth,
+  required PendoloTextWidthMeasurer measure,
+}) {
+  final safeMaxWidth =
+      maxWidth.isFinite && maxWidth > 0 ? maxWidth : 1.0;
+  final lineHeight = math.max(
+      1.0, (style.fontSize ?? 22) * (style.height ?? 1.2));
+  final codeUnitStarts = <int>[0];
+  for (final syllable in timings) {
+    codeUnitStarts.add(codeUnitStarts.last + syllable.text.length);
+  }
+
+  PendoloVisualLine makeLine(int start, int end, List<double> offsets) =>
+      PendoloVisualLine(
+        text: timings.sublist(start, end).map((s) => s.text).join(),
+        graphemeStart: start,
+        graphemeEnd: end,
+        graphemeOffsets: List<double>.unmodifiable(offsets),
+        width: offsets.isEmpty ? 0 : offsets.last,
+      );
+
+  final lines = <PendoloVisualLine>[];
+  if (timings.isEmpty) {
+    lines.add(const PendoloVisualLine(
+      text: '',
+      graphemeStart: 0,
+      graphemeEnd: 0,
+      graphemeOffsets: <double>[0],
+      width: 0,
+    ));
+  } else {
+    var lineStart = 0;
+    var offsets = <double>[0];
+    for (var i = 0; i < timings.length; i++) {
+      final advance = math.max(0.0, measure(timings[i].text, style));
+      final candidate = offsets.last + advance;
+      if (offsets.length > 1 && candidate > safeMaxWidth) {
+        lines.add(makeLine(lineStart, i, offsets));
+        lineStart = i;
+        offsets = <double>[0, advance];
+      } else {
+        offsets.add(candidate);
+      }
+    }
+    lines.add(makeLine(lineStart, timings.length, offsets));
+  }
+
+  return PendoloVisualLineLayout(
+    lines: List<PendoloVisualLine>.unmodifiable(lines),
+    timings: List<FoliaSyllable>.unmodifiable(timings),
+    maxWidth: safeMaxWidth,
+    lineHeight: lineHeight,
+    graphemeCodeUnitStarts: List<int>.unmodifiable(codeUnitStarts),
+  );
+}
+
+/// 蓝本 PendoloActiveLyricSweep.tsx:63-79 的逐排扫光宽度（线性，无 easing）。
+double pendoloVisualLineSweepWidth({
+  required PendoloVisualLine line,
+  required List<FoliaSyllable> lineTimings,
+  required int positionMs,
+  required int lineEndMs,
+  bool isActive = true,
+}) {
+  if (!isActive) return 0;
+  final offsets = line.graphemeOffsets;
+  final fullWidth = offsets.isEmpty ? line.width : offsets.last.toDouble();
+  if (lineTimings.isEmpty) {
+    return positionMs >= lineEndMs ? fullWidth : 0;
+  }
+  if (positionMs <= lineTimings.first.startMs) return 0;
+
+  for (var i = 0; i < lineTimings.length; i++) {
+    final timing = lineTimings[i];
+    final startWidth = i < offsets.length ? offsets[i] : 0.0;
+    final endWidth =
+        i + 1 < offsets.length ? offsets[i + 1] : startWidth;
+    if (positionMs < timing.startMs) return startWidth;
+    if (positionMs <= timing.endMs) {
+      final duration =
+          math.max(0.001, (timing.endMs - timing.startMs).toDouble());
+      final localProgress = (positionMs - timing.startMs) / duration;
+      return startWidth + (endWidth - startWidth) * localProgress;
+    }
+  }
+  return fullWidth;
+}
+
+// ---------------------------------------------------------------------------
 // 透镜文字层：歌词 ratchet + sweep + 行内字幕，固定在时钟内部。
 // ---------------------------------------------------------------------------
 
@@ -1388,6 +1678,7 @@ class PendoloLyricFrame {
     required this.positionMs,
     required this.tracksByIndex,
     required this.fillFractions,
+    required this.visualLineLayouts,
   });
 
   final List<PendoloLineItem> items;
@@ -1396,6 +1687,48 @@ class PendoloLyricFrame {
   final int positionMs;
   final Map<int, List<PendoloSubtitleTrack>> tracksByIndex;
   final Map<int, double> fillFractions;
+  final Map<int, PendoloVisualLineLayout> visualLineLayouts;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendoloLyricFrame &&
+          other.wheelRotationDeg == wheelRotationDeg &&
+          other.textRotationCorrectionDeg == textRotationCorrectionDeg &&
+          other.positionMs == positionMs &&
+          _mapEquals(other.tracksByIndex, tracksByIndex) &&
+          _mapEquals(other.fillFractions, fillFractions) &&
+          _mapEquals(other.visualLineLayouts, visualLineLayouts) &&
+          _listEquals(other.items, items);
+
+  @override
+  int get hashCode => Object.hash(
+        wheelRotationDeg,
+        textRotationCorrectionDeg,
+        positionMs,
+        items,
+        tracksByIndex,
+        fillFractions,
+        visualLineLayouts,
+      );
+}
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _mapEquals<K, V>(Map<K, V> a, Map<K, V> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final key in a.keys) {
+    if (!b.containsKey(key) || b[key] != a[key]) return false;
+  }
+  return true;
 }
 
 class PendoloLyricPainter extends CustomPainter {
@@ -1460,7 +1793,6 @@ class PendoloLyricPainter extends CustomPainter {
 
   void _drawLine(
       Canvas canvas, PendoloLineItem item, KaraokeLyricLine line, TextStyle base) {
-    final maxWidth = layout.availableTextWidth / item.scale;
     final glowRadius = lineGlow && chorus.isActive
         ? math.max(4.0, (base.fontSize ?? 22) * 0.3 * chorus.glowMultiplier)
         : 4.0; // 固定 blur，不随 energy 变化
@@ -1469,46 +1801,160 @@ class PendoloLyricPainter extends CustomPainter {
     if (lineGlow) {
       paintPaint.maskFilter = MaskFilter.blur(BlurStyle.normal, glowRadius);
     }
+
+    final visualLayout = frame.visualLineLayouts[item.index];
+    final effectiveLayout = visualLayout ??
+        layoutPendoloVisualLines(
+          text: line.text,
+          timings: buildPendoloGraphemeTimeline(line),
+          style: base,
+          maxWidth: layout.availableTextWidth / item.scale,
+          measure: textCache.width,
+        );
+
     final ranges = buildFoliaWordColorRanges(line.text, wordColors);
     final style = base.copyWith(
-        color: _withAlpha(
-            item.isActive ? _mixColor(primary, accent, chorus.accentMix) : primary,
-            item.isActive ? 0.52 : 0.75));
-    var painter = textCache.painter(line.text, style, maxWidth: maxWidth);
-    final fill = item.isActive ? (frame.fillFractions[item.index] ?? 0) : 0;
+      color: _withAlpha(
+        primary,
+        item.isActive ? 0.52 : 0.75,
+      ),
+    );
+    final sweptStyle = style.copyWith(
+      color: _withAlpha(_mixColor(primary, accent, chorus.accentMix), 1),
+    );
+    final softness = _clampDouble((base.fontSize ?? 22) * 0.42, 8, 16);
 
-    if (!item.isActive) {
-      painter.paint(canvas, Offset.zero);
-    } else {
-      // 底层：primary alpha .52
-      painter.paint(canvas, Offset.zero);
-      if (fill > 0) {
-        // 顶层：sweep 填充色，按 fillWidth 裁切
-        final swept = style.copyWith(
-            color: _withAlpha(_mixColor(primary, accent, chorus.accentMix), 1));
-        final sweptPainter = textCache.painter(line.text, swept, maxWidth: maxWidth);
-        canvas.save();
-        final softness = _clampDouble((base.fontSize ?? 22) * 0.42, 8, 16);
-        final fillWidth = math.max(0.0, painter.width * fill - softness);
-        canvas.clipRect(Rect.fromLTWH(0, 0, fillWidth, painter.height + 40));
-        if (chorus.isActive) {
-          canvas.drawRect(
-              Rect.fromLTWH(0, 0, fillWidth, painter.height), paintPaint);
+    for (var lineIndex = 0;
+        lineIndex < effectiveLayout.lines.length;
+        lineIndex++) {
+      final visualLine = effectiveLayout.lines[lineIndex];
+      final y = lineIndex * effectiveLayout.lineHeight;
+      final linePainter = textCache.painter(visualLine.text, style);
+      linePainter.paint(canvas, Offset(0, y));
+
+      if (item.isActive) {
+        final lineTimings = effectiveLayout.timings.sublist(
+          visualLine.graphemeStart,
+          visualLine.graphemeEnd,
+        );
+        final fillWidth = pendoloVisualLineSweepWidth(
+          line: visualLine,
+          lineTimings: lineTimings,
+          positionMs: frame.positionMs,
+          lineEndMs: line.endMs,
+          isActive: item.isActive,
+        );
+        if (fillWidth > 0) {
+          final sweptPainter = textCache.painter(visualLine.text, sweptStyle);
+          canvas.save();
+          final clipWidth = math.max(0.0, fillWidth - softness);
+          canvas.clipRect(Rect.fromLTWH(0, y, clipWidth, effectiveLayout.lineHeight + 40));
+          if (chorus.isActive) {
+            canvas.drawRect(
+              Rect.fromLTWH(0, y, clipWidth, effectiveLayout.lineHeight),
+              paintPaint,
+            );
+          }
+          sweptPainter.paint(canvas, Offset(0, y));
+          canvas.restore();
         }
-        sweptPainter.paint(canvas, Offset.zero);
-        canvas.restore();
       }
     }
-    // 词色覆盖：按 UTF-16 range 绘制对应片段
+
+    _paintWordColorRanges(
+      canvas,
+      line,
+      ranges,
+      effectiveLayout,
+      style,
+    );
+  }
+
+  void _paintWordColorRanges(
+    Canvas canvas,
+    KaraokeLyricLine line,
+    List<FoliaWordColorRange> ranges,
+    PendoloVisualLineLayout layoutForLine,
+    TextStyle style,
+  ) {
+    if (ranges.isEmpty || layoutForLine.timings.isEmpty) return;
+
+    final singleLine = layoutForLine.lines.length == 1;
+    if (singleLine) {
+      for (final range in ranges) {
+        if (range.startOffset >= range.endOffset ||
+            range.startOffset < 0 ||
+            range.endOffset > line.text.length) {
+          continue;
+        }
+        final token = line.text.substring(range.startOffset, range.endOffset);
+        final colorStyle = style.copyWith(color: _withAlpha(range.color, 0.9));
+        final tokenPainter = textCache.painter(token, colorStyle);
+        final before = line.text.substring(0, range.startOffset);
+        final beforePainter = textCache.painter(before, style);
+        tokenPainter.paint(canvas, Offset(beforePainter.width, 0));
+      }
+      return;
+    }
+
+    final starts = layoutForLine.graphemeCodeUnitStarts;
+    final colorsByGrapheme = List<Color?>.filled(layoutForLine.timings.length, null);
     for (final range in ranges) {
-      if (range.startOffset >= range.endOffset) continue;
-      final token = line.text.substring(range.startOffset, range.endOffset);
-      final colorStyle = style.copyWith(color: _withAlpha(range.color, 0.9));
-      final tokenPainter = textCache.painter(token, colorStyle, maxWidth: maxWidth);
-      final before = line.text.substring(0, range.startOffset);
-      final beforePainter =
-          textCache.painter(before, style, maxWidth: double.infinity);
-      tokenPainter.paint(canvas, Offset(beforePainter.width, 0));
+      if (range.startOffset >= range.endOffset ||
+          range.startOffset < 0 ||
+          range.endOffset > line.text.length) {
+        continue;
+      }
+      final startIndex = _pendoloGraphemeIndexAtCodeUnit(
+        starts,
+        range.startOffset,
+        start: 0,
+        end: starts.length,
+      );
+      final endIndex = _pendoloGraphemeIndexAtCodeUnit(
+        starts,
+        range.endOffset,
+        start: 0,
+        end: starts.length,
+      );
+      for (var i = startIndex; i <= endIndex && i < colorsByGrapheme.length; i++) {
+        if (starts[i] < range.endOffset && range.startOffset < starts[i + 1]) {
+          colorsByGrapheme[i] = range.color;
+        }
+      }
+    }
+
+    for (var lineIndex = 0;
+        lineIndex < layoutForLine.lines.length;
+        lineIndex++) {
+      final visualLine = layoutForLine.lines[lineIndex];
+      final y = lineIndex * layoutForLine.lineHeight;
+      var runStart = 0;
+      while (runStart < visualLine.graphemeEnd - visualLine.graphemeStart) {
+        final color =
+            colorsByGrapheme[visualLine.graphemeStart + runStart];
+        var runEnd = runStart + 1;
+        while (runEnd < visualLine.graphemeEnd - visualLine.graphemeStart &&
+            colorsByGrapheme[visualLine.graphemeStart + runEnd] == color) {
+          runEnd++;
+        }
+        if (color != null) {
+          final text = layoutForLine.timings
+              .sublist(
+                visualLine.graphemeStart + runStart,
+                visualLine.graphemeStart + runEnd,
+              )
+              .map((s) => s.text)
+              .join();
+          final x = visualLine.graphemeOffsets[runStart];
+          final tokenPainter = textCache.painter(
+            text,
+            style.copyWith(color: _withAlpha(color, 0.9)),
+          );
+          tokenPainter.paint(canvas, Offset(x, y));
+        }
+        runStart = runEnd;
+      }
     }
   }
 
@@ -1542,10 +1988,12 @@ class PendoloLyricPainter extends CustomPainter {
               _withAlpha(primary, item.isActive ? 0.52 : 0.75), finalOpacity));
       _drawLine(canvas, item, _lineForIndex[item.index]!, base);
       final tracks = frame.tracksByIndex[item.index] ?? const [];
-      var y = textCache
-              .painter(_lineForIndex[item.index]!.text, base,
-                  maxWidth: layout.availableTextWidth / item.scale)
-              .height +
+      final visualLineLayout = frame.visualLineLayouts[item.index];
+      var y = (visualLineLayout?.height ??
+              textCache
+                  .painter(_lineForIndex[item.index]!.text, base,
+                      maxWidth: layout.availableTextWidth / item.scale)
+                  .height) +
           6;
       for (final track in tracks) {
         final color = item.isActive
@@ -1574,7 +2022,10 @@ class PendoloLyricPainter extends CustomPainter {
       old.primary != primary ||
       old.accent != accent ||
       old.wave != wave ||
-      old.lineGlow != lineGlow;
+      old.lineGlow != lineGlow ||
+      old.fonts != fonts ||
+      old.wordColors != wordColors ||
+      old.chorus != chorus;
 }
 
 void _bindLyricLines(List<KaraokeLyricLine> lines) {
@@ -1621,6 +2072,8 @@ class PendoloStageWidget extends StatefulWidget {
 class _PendoloStageState extends State<PendoloStageWidget>
     with SingleTickerProviderStateMixin {
   static const int _maxBackwardJumpMs = 1500;
+
+
 
   late final Ticker _ticker;
   StreamSubscription<AudioAnalysisFrame>? _analysisSub;
@@ -1873,6 +2326,7 @@ class _PendoloStageState extends State<PendoloStageWidget>
 
       final tracksByIndex = <int, List<PendoloSubtitleTrack>>{};
       final fillFractions = <int, double>{};
+      final visualLineLayouts = <int, PendoloVisualLineLayout>{};
       for (final item in items) {
         final line = lines[item.index];
         tracksByIndex[item.index] = resolvePendoloSubtitleTracks(
@@ -1882,11 +2336,27 @@ class _PendoloStageState extends State<PendoloStageWidget>
           focal: item.isActive,
           subtitleFontScale: subtitle.subtitleFontScale,
         );
-        final syllables = line.hasWordTiming
-            ? syllablesForWords(line.words)
-            : <FoliaSyllable>[];
+        final syllables = buildPendoloGraphemeTimeline(line);
         fillFractions[item.index] =
             pendoloFillFraction(line, nowMs, syllables);
+        final scaleForItem = item.isActive ? activeScale : 1.0;
+        final fontPx = (item.isActive ? 28 : 22) * font.fontScale;
+        final style = _applyLyricsFont(
+          TextStyle(
+            fontSize: fontPx,
+            color: primary,
+            letterSpacing: 0.01 * fontPx,
+            height: 1.2,
+          ),
+          font,
+        );
+        visualLineLayouts[item.index] = layoutPendoloVisualLines(
+          text: line.text,
+          timings: syllables,
+          style: style,
+          maxWidth: layout.availableTextWidth / scaleForItem,
+          measure: _textCache.width,
+        );
       }
 
       final chorus = resolvePendoloChorusPresentation(
@@ -1907,6 +2377,7 @@ class _PendoloStageState extends State<PendoloStageWidget>
         positionMs: nowMs,
         tracksByIndex: tracksByIndex,
         fillFractions: fillFractions,
+        visualLineLayouts: visualLineLayouts,
       );
 
       return CustomPaint(

@@ -287,6 +287,85 @@ void main() {
     expect(pendoloFillFraction(line, 2500, syllables), closeTo(0.75, 1e-12));
   });
 
+  group('pendolo visual-line sweep', () {
+    const text = '我悄悄关上门带着希望上去';
+    final words = <KaraokeWordTiming>[
+      for (var i = 0; i < text.length; i++)
+        KaraokeWordTiming(
+          text: text[i],
+          startMs: 1000 + i * 100,
+          endMs: 1000 + (i + 1) * 100,
+        ),
+    ];
+    final line = _line(1000, 2200, text, words);
+    final style = const TextStyle(fontSize: 24, height: 1.2);
+    final timings = buildPendoloGraphemeTimeline(line);
+    final layout = layoutPendoloVisualLines(
+      text: line.text,
+      timings: timings,
+      style: style,
+      maxWidth: 170,
+      measure: (grapheme, _) => grapheme.runes.length * 24.0,
+    );
+
+    PendoloVisualLineLayout visualLayoutFor(KaraokeLyricLine target) =>
+        layoutPendoloVisualLines(
+          text: target.text,
+          timings: buildPendoloGraphemeTimeline(target),
+          style: style,
+          maxWidth: 170,
+          measure: (grapheme, _) => grapheme.runes.length * 24.0,
+        );
+
+    double widthAt(int visualIndex, int positionMs,
+        {PendoloVisualLineLayout? source, bool isActive = true}) {
+      final current = source ?? layout;
+      final visual = current.lines[visualIndex];
+      return pendoloVisualLineSweepWidth(
+        line: visual,
+        lineTimings: current.timings.sublist(
+          visual.graphemeStart,
+          visual.graphemeEnd,
+        ),
+        positionMs: positionMs,
+        lineEndMs: line.endMs,
+        isActive: isActive,
+      );
+    }
+
+    test('wraps into two visual lines with stable grapheme ranges', () {
+      expect(layout.lines.length, 2);
+      expect(layout.lines.first.graphemeStart, 0);
+      expect(layout.lines.last.graphemeEnd, timings.length);
+      expect(
+        layout.lines.first.graphemeEnd,
+        lessThan(layout.lines.last.graphemeEnd),
+      );
+    });
+
+    test('second row stays dark until its own graphemes start', () {
+      final firstLastStart = timings[layout.lines.first.graphemeEnd - 1].startMs;
+      expect(widthAt(0, firstLastStart - 1), lessThan(layout.lines.first.width));
+      expect(widthAt(1, firstLastStart - 1), 0);
+      expect(widthAt(1, firstLastStart), 0);
+
+      final secondStart = timings[layout.lines.last.graphemeStart].startMs;
+      final secondMiddle = timings[layout.lines.last.graphemeStart + 1].endMs;
+      expect(widthAt(1, secondStart - 1), 0);
+      expect(widthAt(1, secondMiddle), greaterThan(0));
+      expect(
+        widthAt(1, secondMiddle),
+        lessThanOrEqualTo(layout.lines.last.width),
+      );
+    });
+
+    test('inactive rows never paint a sweep', () {
+      final inactiveLine = _line(1000, 2200, text);
+      final inactiveLayout = visualLayoutFor(inactiveLine);
+      expect(widthAt(1, 2000, source: inactiveLayout, isActive: false), 0);
+    });
+  });
+
   testWidgets('renders clockwork and lyric painters', (tester) async {
     final stage = _stage(
       lyrics: KaraokeLyrics([_line(900, 1800, '时计')]),
