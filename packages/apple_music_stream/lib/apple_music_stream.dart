@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'src/windows_stream.dart';
 
-export 'src/windows_stream.dart' show readExactly;
+export 'src/windows_stream.dart' show readExactly, windowsTemplatePayload;
 
 class AppleMusicStream {
   const AppleMusicStream._();

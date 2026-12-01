@@ -570,6 +570,35 @@ Future<Uint8List> _fetchRange(HttpClient client, String url, int start, int end)
   return bytes;
 }
 
+/// Extracts the JSON payload handed to the native Temari template loader.
+///
+/// Mirrors Android `ApplePlaybackService.templateData()` in
+/// `android/src/main/kotlin/.../AppleTrackPreparer.kt`: ikun wraps the template
+/// in `{"code":200,"data":{...}}`, ceru may return either that envelope or a
+/// bare `data` object. The returned string is passed to Temari untouched.
+String windowsTemplatePayload(String text, {required String service}) {
+  final decoded = jsonDecode(text);
+  final envelope = decoded is Map ? decoded : <Object?, Object?>{};
+  final code = envelope['code'];
+  if (code is int && code != 200) {
+    if (code == 401 || code == 403) {
+      throw const WindowsAppleStreamException('卡密无效或已过期');
+    }
+    throw WindowsAppleStreamException('Temari 模板请求失败 (code=$code)');
+  }
+  final data = envelope['data'] is Map
+      ? envelope['data'] as Map
+      : service == 'ceru'
+          ? envelope
+          : null;
+  if (data is! Map) {
+    throw WindowsAppleStreamException('Temari 模板响应无效: $text');
+  }
+  // Android hands templateData() to Temari verbatim; the native loader decides
+  // which keys it needs. Forward the whole object for ceru's contentKey/ctx.
+  return jsonEncode(data);
+}
+
 Future<Map<String, WindowsTemariTemplate>> _loadTemplates({
   required HttpClient client,
   required String keyEndpoint,
@@ -601,15 +630,9 @@ Future<Map<String, WindowsTemariTemplate>> _loadTemplates({
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw WindowsAppleStreamException('Temari 模板请求失败 (${response.statusCode})');
     }
-    final decoded = jsonDecode(text);
-    final data = decoded is Map && decoded['data'] is Map
-        ? decoded['data'] as Map
-        : decoded;
-    if (data is! Map || data['template'] == null) {
-      throw WindowsAppleStreamException('Temari 模板响应无效: $text');
-    }
-    final templateJson = jsonEncode(data['template']);
-    templates[keyUri] = WindowsTemariTemplate.fromJson(templateJson);
+    templates[keyUri] = WindowsTemariTemplate.fromJson(
+      windowsTemplatePayload(text, service: service),
+    );
   }
   return templates;
 }
