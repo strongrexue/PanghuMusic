@@ -21,19 +21,10 @@ export 'base_url.dart';
 const String _kDownloadDirKey = 'download_dir';
 const String _kDownloadFileNameFormatKey = 'download_file_name_format';
 const String _kDownloadGroupByArtistKey = 'download_group_by_artist';
-const String _kKtvModeEnabledKey = 'player_ktv_mode_enabled';
-const String _kPlayerStyleKey = 'player_style';
+const String _kFoliaModeEnabledKey = 'player_folia_mode_enabled';
 const String _kFoliaStyleIdKey = 'folia_style_id';
 const String _kFoliaBackgroundIdKey = 'folia_background_id';
 const String _kIosDynamicIslandEnabledKey = 'ios_dynamic_island_enabled';
-const String _kKtvBackgroundStyleKey = 'player_ktv_background_style';
-const String _kKtvBackgroundImageKey = 'player_ktv_background_image';
-const String _kKtvBackgroundItemsKey = 'player_ktv_background_items';
-const String _kKtvBackgroundSelectedIdKey = 'player_ktv_background_selected_id';
-const String _kPortraitBackgroundSelectedIdKey =
-    'player_portrait_background_selected_id';
-const String _kKtvBackgroundMigratedKey =
-    'player_ktv_background_items_migrated_v1';
 const String _kLocalMusicDirKey = 'local_music_dir';
 const String _kLocalMusicDirsKey = 'local_music_dirs';
 const String _kLocalMusicIgnoredPathsKey = 'local_music_ignored_paths';
@@ -128,98 +119,6 @@ const int kBluetoothLyricLeadDefaultMs = 500;
 int normalizeBluetoothLyricLeadMs(int value) =>
     value.clamp(kBluetoothLyricLeadMinMs, kBluetoothLyricLeadMaxMs);
 
-/// 横屏 KTV 播放页的背景样式：内置动态图，或用户导入的自定义图片。
-/// 上一版的 gradient / cover 两档已经下线，存量值一律按 builtin 读。
-enum KtvBackgroundStyle {
-  builtin('builtin', '内置动态'),
-  custom('custom', '自定义图片');
-
-  const KtvBackgroundStyle(this.code, this.label);
-
-  final String code;
-  final String label;
-
-  static KtvBackgroundStyle fromCode(String? code) =>
-      code == custom.code ? custom : builtin;
-}
-
-/// 横屏播放样式：KTV 字幕机，或沉浸式歌词舞台（Folia 模式）。
-/// 与 [AppSettings.ktvModeEnabled] 双向同步：切到 Folia 时 KTV 关闭，
-/// 打开 KTV 时样式回到 KTV，两个开关永远不会打架。
-enum PlayerStyle {
-  ktv('ktv', 'KTV'),
-  folia('folia', 'Folia');
-
-  const PlayerStyle(this.code, this.label);
-
-  final String code;
-  final String label;
-
-  static PlayerStyle fromCode(String? code) =>
-      code == folia.code ? folia : ktv;
-}
-
-/// 用户导入的一张 KTV 自定义背景图。图片实体放在应用文档目录的
-/// ktv_backgrounds/ 子目录里，[fileName] 是其中的文件名。
-@immutable
-class KtvBackgroundItem {
-  const KtvBackgroundItem({
-    required this.id,
-    required this.name,
-    required this.fileName,
-  });
-
-  final String id;
-  final String name;
-  final String fileName;
-
-  KtvBackgroundItem copyWith({String? name}) =>
-      KtvBackgroundItem(id: id, name: name ?? this.name, fileName: fileName);
-
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'name': name,
-    'fileName': fileName,
-  };
-
-  static KtvBackgroundItem? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final id = value['id'];
-    final name = value['name'];
-    final fileName = value['fileName'];
-    if (id is! String || id.isEmpty) return null;
-    if (fileName is! String || fileName.isEmpty) return null;
-    return KtvBackgroundItem(
-      id: id,
-      name: name is String && name.trim().isNotEmpty ? name : '自定义背景',
-      fileName: fileName,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is KtvBackgroundItem &&
-      other.id == id &&
-      other.name == name &&
-      other.fileName == fileName;
-
-  @override
-  int get hashCode => Object.hash(id, name, fileName);
-}
-
-List<KtvBackgroundItem> _decodeKtvBackgroundItems(String? encoded) {
-  if (encoded == null) return const [];
-  try {
-    final decoded = jsonDecode(encoded);
-    if (decoded is! List) return const [];
-    return List.unmodifiable(
-      decoded.map(KtvBackgroundItem.fromJson).whereType<KtvBackgroundItem>(),
-    );
-  } catch (_) {
-    return const [];
-  }
-}
-
 /// 一条忽略记录的展示信息：忽略名单本体只存路径（扫描过滤消费），
 /// 已忽略页要靠这里的标题/歌手/位置才能辨认歌曲——MediaStore 条目的
 /// 路径是 content URI，末段只是数字 ID，靠路径本身无法展示。
@@ -310,23 +209,15 @@ enum LyricAlignMode {
       values.firstWhere((mode) => mode.code == code, orElse: () => left);
 }
 
-const Object _unsetValue = Object();
-
 @immutable
 class AppSettings {
   const AppSettings({
     required this.downloadDir,
     this.downloadFileNameFormat = DownloadFileNameFormat.artistTitle,
     this.downloadGroupByArtist = false,
-    this.ktvModeEnabled = false,
-    this.playerStyle = PlayerStyle.ktv,
+    this.foliaModeEnabled = false,
     this.foliaStyleId = 'sonnet',
     this.foliaBackgroundId = 'common',
-    this.ktvBackgroundStyle = KtvBackgroundStyle.builtin,
-    this.ktvBackgroundImagePath,
-    this.ktvBackgroundItems = const [],
-    this.ktvBackgroundSelectedId,
-    this.portraitBackgroundSelectedId,
     required this.localMusicDirs,
     this.ignoredLocalSongPaths = const [],
     this.ignoredLocalSongRecords = const [],
@@ -374,10 +265,7 @@ class AppSettings {
   final String downloadDir;
   final DownloadFileNameFormat downloadFileNameFormat;
   final bool downloadGroupByArtist;
-  final bool ktvModeEnabled;
-
-  /// 横屏播放样式（KTV / Folia），见 [PlayerStyle]。
-  final PlayerStyle playerStyle;
+  final bool foliaModeEnabled;
 
   /// Folia 模式内选中的舞台样式 id（见 FoliaStageRegistry，如
   /// 'sonnet' 商籁）；未注册的 id 回落到首个已注册样式。
@@ -386,40 +274,6 @@ class AppSettings {
   /// Folia 模式内选中的背景 id（见 FoliaStageRegistry，如
   /// 'common' 通用背景）；未注册的 id 由舞台页回落到 'common'。
   final String foliaBackgroundId;
-
-  final KtvBackgroundStyle ktvBackgroundStyle;
-
-  /// 旧版单张自定义 KTV 背景图的本机文件路径，仅用于一次性迁移到
-  /// [ktvBackgroundItems] 图库。指向设备本地文件，不参与跨设备同步。
-  final String? ktvBackgroundImagePath;
-
-  /// 用户导入的 KTV 自定义背景图库。条目（名称/文件名）参与跨设备
-  /// 同步，图片实体是本机文件，不随同步迁移，缺失时回退内置背景。
-  final List<KtvBackgroundItem> ktvBackgroundItems;
-
-  /// 当前选中的自定义背景条目 id；为 null 或条目不存在时不生效。
-  final String? ktvBackgroundSelectedId;
-
-  /// 当前生效的自定义背景条目（样式为 custom 且选中条目存在时）。
-  KtvBackgroundItem? get selectedKtvBackgroundItem {
-    if (ktvBackgroundStyle != KtvBackgroundStyle.custom) return null;
-    for (final item in ktvBackgroundItems) {
-      if (item.id == ktvBackgroundSelectedId) return item;
-    }
-    return null;
-  }
-
-  /// 竖屏播放页选中的背景图库条目 id；为 null 时竖屏播放页用流光背景。
-  /// 图库与图片文件和 KTV 共用，选中状态与 [ktvBackgroundSelectedId] 独立。
-  final String? portraitBackgroundSelectedId;
-
-  /// 竖屏播放页当前生效的背景条目（选中条目存在时）。
-  KtvBackgroundItem? get selectedPortraitBackgroundItem {
-    for (final item in ktvBackgroundItems) {
-      if (item.id == portraitBackgroundSelectedId) return item;
-    }
-    return null;
-  }
 
   final List<String> localMusicDirs;
   String get localMusicDir => localMusicDirs.first;
@@ -515,15 +369,9 @@ class AppSettings {
     String? downloadDir,
     DownloadFileNameFormat? downloadFileNameFormat,
     bool? downloadGroupByArtist,
-    bool? ktvModeEnabled,
-    PlayerStyle? playerStyle,
+    bool? foliaModeEnabled,
     String? foliaStyleId,
     String? foliaBackgroundId,
-    KtvBackgroundStyle? ktvBackgroundStyle,
-    Object? ktvBackgroundImagePath = _unsetValue,
-    List<KtvBackgroundItem>? ktvBackgroundItems,
-    Object? ktvBackgroundSelectedId = _unsetValue,
-    Object? portraitBackgroundSelectedId = _unsetValue,
     String? localMusicDir,
     List<String>? localMusicDirs,
     List<String>? ignoredLocalSongPaths,
@@ -572,22 +420,9 @@ class AppSettings {
     downloadFileNameFormat:
         downloadFileNameFormat ?? this.downloadFileNameFormat,
     downloadGroupByArtist: downloadGroupByArtist ?? this.downloadGroupByArtist,
-    ktvModeEnabled: ktvModeEnabled ?? this.ktvModeEnabled,
-    playerStyle: playerStyle ?? this.playerStyle,
+    foliaModeEnabled: foliaModeEnabled ?? this.foliaModeEnabled,
     foliaStyleId: foliaStyleId ?? this.foliaStyleId,
     foliaBackgroundId: foliaBackgroundId ?? this.foliaBackgroundId,
-    ktvBackgroundStyle: ktvBackgroundStyle ?? this.ktvBackgroundStyle,
-    ktvBackgroundImagePath: identical(ktvBackgroundImagePath, _unsetValue)
-        ? this.ktvBackgroundImagePath
-        : ktvBackgroundImagePath as String?,
-    ktvBackgroundItems: ktvBackgroundItems ?? this.ktvBackgroundItems,
-    ktvBackgroundSelectedId: identical(ktvBackgroundSelectedId, _unsetValue)
-        ? this.ktvBackgroundSelectedId
-        : ktvBackgroundSelectedId as String?,
-    portraitBackgroundSelectedId:
-        identical(portraitBackgroundSelectedId, _unsetValue)
-        ? this.portraitBackgroundSelectedId
-        : portraitBackgroundSelectedId as String?,
     localMusicDirs:
         localMusicDirs ??
         (localMusicDir != null ? [localMusicDir] : this.localMusicDirs),
@@ -724,21 +559,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ),
       downloadGroupByArtist:
           _prefs.getBool(_kDownloadGroupByArtistKey) ?? false,
-      ktvModeEnabled: _prefs.getBool(_kKtvModeEnabledKey) ?? false,
-      playerStyle: PlayerStyle.fromCode(_prefs.getString(_kPlayerStyleKey)),
+      foliaModeEnabled: _prefs.getBool(_kFoliaModeEnabledKey) ?? false,
       foliaStyleId: _prefs.getString(_kFoliaStyleIdKey) ?? 'sonnet',
       foliaBackgroundId: _prefs.getString(_kFoliaBackgroundIdKey) ?? 'common',
-      ktvBackgroundStyle: KtvBackgroundStyle.fromCode(
-        _prefs.getString(_kKtvBackgroundStyleKey),
-      ),
-      ktvBackgroundImagePath: _prefs.getString(_kKtvBackgroundImageKey),
-      ktvBackgroundItems: _decodeKtvBackgroundItems(
-        _prefs.getString(_kKtvBackgroundItemsKey),
-      ),
-      ktvBackgroundSelectedId: _prefs.getString(_kKtvBackgroundSelectedIdKey),
-      portraitBackgroundSelectedId: _prefs.getString(
-        _kPortraitBackgroundSelectedIdKey,
-      ),
       localMusicDirs: _normalizeLocalMusicDirs(
         _prefs.getStringList(_kLocalMusicDirsKey) ??
             [_prefs.getString(_kLocalMusicDirKey) ?? defaults.scanDir],
@@ -882,27 +705,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
     state = state.copyWith(downloadGroupByArtist: value);
   }
 
-  Future<void> setKtvModeEnabled(bool value) async {
-    await _prefs.setBool(_kKtvModeEnabledKey, value);
-    state = state.copyWith(
-      ktvModeEnabled: value,
-      // 打开 KTV 时样式回到 KTV；关闭 KTV 只关开关，样式保持原值。
-      playerStyle: value ? PlayerStyle.ktv : state.playerStyle,
-    );
-  }
-
-  /// 切换横屏播放样式，并同步 KTV 开关：切到 Folia 时 KTV 关闭，
-  /// 切回 KTV 时 KTV 打开。
-  Future<void> setPlayerStyle(PlayerStyle style) async {
-    await _prefs.setString(_kPlayerStyleKey, style.code);
-    await _prefs.setBool(
-      _kKtvModeEnabledKey,
-      style == PlayerStyle.ktv,
-    );
-    state = state.copyWith(
-      playerStyle: style,
-      ktvModeEnabled: style == PlayerStyle.ktv,
-    );
+  Future<void> setFoliaModeEnabled(bool enabled) async {
+    await _prefs.setBool(_kFoliaModeEnabledKey, enabled);
+    state = state.copyWith(foliaModeEnabled: enabled);
   }
 
   /// 切换 Folia 模式内的舞台样式（按 id，未注册的 id 由舞台页
@@ -1160,188 +965,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
     state = state.copyWith(flowingLightEnabled: value);
   }
 
-  Future<void> setKtvBackgroundStyle(KtvBackgroundStyle style) async {
-    await _prefs.setString(_kKtvBackgroundStyleKey, style.code);
-    state = state.copyWith(ktvBackgroundStyle: style);
-  }
-
-  Future<void> setKtvBackgroundImagePath(String? path) async {
-    if (path == null) {
-      await _prefs.remove(_kKtvBackgroundImageKey);
-    } else {
-      await _prefs.setString(_kKtvBackgroundImageKey, path);
-    }
-    state = state.copyWith(ktvBackgroundImagePath: path);
-  }
-
-  Future<void> _persistKtvBackgroundItems() async {
-    await _prefs.setString(
-      _kKtvBackgroundItemsKey,
-      jsonEncode(
-        state.ktvBackgroundItems.map((item) => item.toJson()).toList(),
-      ),
-    );
-    final selectedId = state.ktvBackgroundSelectedId;
-    if (selectedId == null) {
-      await _prefs.remove(_kKtvBackgroundSelectedIdKey);
-    } else {
-      await _prefs.setString(_kKtvBackgroundSelectedIdKey, selectedId);
-    }
-  }
-
-  /// 选用内置动态背景。
-  Future<void> selectBuiltinKtvBackground() async {
-    state = state.copyWith(ktvBackgroundStyle: KtvBackgroundStyle.builtin);
-    await _prefs.setString(
-      _kKtvBackgroundStyleKey,
-      KtvBackgroundStyle.builtin.code,
-    );
-  }
-
-  /// 把一张已复制进 ktv_backgrounds/ 的图片登记进图库并立即选用。
-  Future<void> addKtvBackgroundItem(KtvBackgroundItem item) async {
-    state = state.copyWith(
-      ktvBackgroundItems: List.unmodifiable([
-        for (final current in state.ktvBackgroundItems)
-          if (current.id != item.id) current,
-        item,
-      ]),
-      ktvBackgroundSelectedId: item.id,
-      ktvBackgroundStyle: KtvBackgroundStyle.custom,
-    );
-    await _prefs.setString(
-      _kKtvBackgroundStyleKey,
-      KtvBackgroundStyle.custom.code,
-    );
-    await _persistKtvBackgroundItems();
-  }
-
-  /// 选用图库中的一张自定义背景。
-  Future<void> selectKtvBackgroundItem(String id) async {
-    if (!state.ktvBackgroundItems.any((item) => item.id == id)) return;
-    state = state.copyWith(
-      ktvBackgroundSelectedId: id,
-      ktvBackgroundStyle: KtvBackgroundStyle.custom,
-    );
-    await _prefs.setString(
-      _kKtvBackgroundStyleKey,
-      KtvBackgroundStyle.custom.code,
-    );
-    await _persistKtvBackgroundItems();
-  }
-
-  Future<void> _persistPortraitBackgroundSelectedId() async {
-    final selectedId = state.portraitBackgroundSelectedId;
-    if (selectedId == null) {
-      await _prefs.remove(_kPortraitBackgroundSelectedIdKey);
-    } else {
-      await _prefs.setString(_kPortraitBackgroundSelectedIdKey, selectedId);
-    }
-  }
-
-  /// 把一张已复制进 ktv_backgrounds/ 的图片登记进共用图库并选为竖屏
-  /// 播放页背景；不改动 KTV 的样式与选中。
-  Future<void> addPortraitBackgroundItem(KtvBackgroundItem item) async {
-    state = state.copyWith(
-      ktvBackgroundItems: List.unmodifiable([
-        for (final current in state.ktvBackgroundItems)
-          if (current.id != item.id) current,
-        item,
-      ]),
-      portraitBackgroundSelectedId: item.id,
-    );
-    await _persistKtvBackgroundItems();
-    await _persistPortraitBackgroundSelectedId();
-  }
-
-  /// 选用图库中的一张图作竖屏播放页背景；与 KTV 选中互不影响。
-  Future<void> selectPortraitBackgroundItem(String id) async {
-    if (!state.ktvBackgroundItems.any((item) => item.id == id)) return;
-    state = state.copyWith(portraitBackgroundSelectedId: id);
-    await _persistPortraitBackgroundSelectedId();
-  }
-
-  /// 竖屏播放页恢复无图背景（流光）。
-  Future<void> clearPortraitBackground() async {
-    if (state.portraitBackgroundSelectedId == null) return;
-    state = state.copyWith(portraitBackgroundSelectedId: null);
-    await _persistPortraitBackgroundSelectedId();
-  }
-
-  Future<void> renameKtvBackgroundItem(String id, String name) async {
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) return;
-    state = state.copyWith(
-      ktvBackgroundItems: List.unmodifiable([
-        for (final item in state.ktvBackgroundItems)
-          if (item.id == id) item.copyWith(name: trimmed) else item,
-      ]),
-    );
-    await _persistKtvBackgroundItems();
-  }
-
-  /// 删除图库条目；删掉的是当前选中时切回内置动态背景。
-  /// 返回被删条目，调用方负责删除它的图片文件。
-  Future<KtvBackgroundItem?> removeKtvBackgroundItem(String id) async {
-    KtvBackgroundItem? removed;
-    final remaining = <KtvBackgroundItem>[];
-    for (final item in state.ktvBackgroundItems) {
-      if (item.id == id) {
-        removed = item;
-      } else {
-        remaining.add(item);
-      }
-    }
-    if (removed == null) return null;
-    final wasSelected = state.ktvBackgroundSelectedId == id;
-    final wasPortraitSelected = state.portraitBackgroundSelectedId == id;
-    state = state.copyWith(
-      ktvBackgroundItems: List.unmodifiable(remaining),
-      ktvBackgroundSelectedId: wasSelected
-          ? null
-          : state.ktvBackgroundSelectedId,
-      ktvBackgroundStyle: wasSelected
-          ? KtvBackgroundStyle.builtin
-          : state.ktvBackgroundStyle,
-      portraitBackgroundSelectedId: wasPortraitSelected
-          ? null
-          : state.portraitBackgroundSelectedId,
-    );
-    if (wasSelected) {
-      await _prefs.setString(
-        _kKtvBackgroundStyleKey,
-        KtvBackgroundStyle.builtin.code,
-      );
-    }
-    await _persistKtvBackgroundItems();
-    if (wasPortraitSelected) {
-      await _persistPortraitBackgroundSelectedId();
-    }
-    return removed;
-  }
-
-  /// 一次性迁移：把旧版单张自定义背景图登记进图库。[copiedFileName] 是
-  /// 调用方已复制到 ktv_backgrounds/ 的文件名；旧图不存在时传 null，
-  /// 只落迁移标记。图库非空时不覆盖已有条目。
-  Future<void> migrateLegacyKtvBackground(String? copiedFileName) async {
-    if (_prefs.getBool(_kKtvBackgroundMigratedKey) ?? false) return;
-    await _prefs.setBool(_kKtvBackgroundMigratedKey, true);
-    if (copiedFileName == null || state.ktvBackgroundItems.isNotEmpty) return;
-    final item = KtvBackgroundItem(
-      id: 'legacy',
-      name: '自定义背景',
-      fileName: copiedFileName,
-    );
-    final wasCustom = state.ktvBackgroundStyle == KtvBackgroundStyle.custom;
-    state = state.copyWith(
-      ktvBackgroundItems: List.unmodifiable([item]),
-      ktvBackgroundSelectedId: wasCustom
-          ? item.id
-          : state.ktvBackgroundSelectedId,
-    );
-    await _persistKtvBackgroundItems();
-  }
-
   Future<void> setLyricViewBlurDisabled(bool value) async {
     await _prefs.setBool(_kLyricViewBlurDisabledKey, value);
     state = state.copyWith(lyricViewBlurDisabled: value);
@@ -1424,11 +1047,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
     'playlistArtworkColorsEnabled': state.playlistArtworkColorsEnabled,
     'flowingLightEnabled': state.flowingLightEnabled,
     'iosDynamicIslandEnabled': state.iosDynamicIslandEnabled,
-    'ktvBackgroundStyle': state.ktvBackgroundStyle.code,
-    'ktvBackgroundItems': state.ktvBackgroundItems
-        .map((item) => item.toJson())
-        .toList(),
-    'ktvBackgroundSelectedId': state.ktvBackgroundSelectedId,
     'lyricViewBlurDisabled': state.lyricViewBlurDisabled,
     'lyricAlignMode': state.lyricAlignMode.code,
     'squareAlbumCoverEnabled': state.squareAlbumCoverEnabled,
@@ -1500,42 +1118,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final syncedGlass = rawGlass == null
         ? state.liquidGlassMode
         : LiquidGlassMode.fromCode(rawGlass as String);
-    // ktvBackgroundStyle 同样是后加字段，缺失时保留本机选择；图片路径是本机
-    // 文件，不进同步。
-    final rawKtvBackground = json['ktvBackgroundStyle'];
-    // gradient / cover 是已下线的旧档位，fromCode 会把它们读成 builtin。
-    if (rawKtvBackground != null &&
-        (rawKtvBackground is! String ||
-            (rawKtvBackground != 'gradient' &&
-                rawKtvBackground != 'cover' &&
-                !KtvBackgroundStyle.values.any(
-                  (style) => style.code == rawKtvBackground,
-                )))) {
-      throw const FormatException('云端 KTV 背景设置无效');
-    }
-    final syncedKtvBackground = rawKtvBackground == null
-        ? state.ktvBackgroundStyle
-        : KtvBackgroundStyle.fromCode(rawKtvBackground as String);
-    // 图库条目同样是后加字段，缺失时保留本机图库；条目里的文件名是相对
-    // 名，图片实体不随同步迁移，目标设备缺图时背景回退内置动态。
-    final rawKtvItems = json['ktvBackgroundItems'];
-    if (rawKtvItems != null && rawKtvItems is! List) {
-      throw const FormatException('云端 KTV 背景图库无效');
-    }
-    final syncedKtvItems = rawKtvItems == null
-        ? state.ktvBackgroundItems
-        : List<KtvBackgroundItem>.unmodifiable(
-            (rawKtvItems as List)
-                .map(KtvBackgroundItem.fromJson)
-                .whereType<KtvBackgroundItem>(),
-          );
-    final rawKtvSelectedId = json['ktvBackgroundSelectedId'];
-    if (rawKtvSelectedId != null && rawKtvSelectedId is! String) {
-      throw const FormatException('云端 KTV 背景选择无效');
-    }
-    final syncedKtvSelectedId = json.containsKey('ktvBackgroundSelectedId')
-        ? rawKtvSelectedId as String?
-        : state.ktvBackgroundSelectedId;
     // lyricAlignMode 同样是后加字段，缺失时保留本机选择。
     final rawLyricAlign = json['lyricAlignMode'];
     if (rawLyricAlign != null &&
@@ -1597,9 +1179,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
       playlistArtworkColorsEnabled: syncedPlaylistColors,
       flowingLightEnabled: syncedFlowingLight,
       iosDynamicIslandEnabled: syncedIosDynamicIsland,
-      ktvBackgroundStyle: syncedKtvBackground,
-      ktvBackgroundItems: syncedKtvItems,
-      ktvBackgroundSelectedId: syncedKtvSelectedId,
       lyricAlignMode: syncedLyricAlign,
       lyricViewBlurDisabled: rawLyricBlurDisabled as bool?,
       squareAlbumCoverEnabled: rawSquareCover as bool?,
@@ -1637,16 +1216,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
       await _prefs.setDouble(_kLyricFontSizeKey, syncedLyricSize);
     }
     await _prefs.setString(_kLiquidGlassModeKey, syncedGlass.code);
-    await _prefs.setString(_kKtvBackgroundStyleKey, syncedKtvBackground.code);
-    await _prefs.setString(
-      _kKtvBackgroundItemsKey,
-      jsonEncode(syncedKtvItems.map((item) => item.toJson()).toList()),
-    );
-    if (syncedKtvSelectedId == null) {
-      await _prefs.remove(_kKtvBackgroundSelectedIdKey);
-    } else {
-      await _prefs.setString(_kKtvBackgroundSelectedIdKey, syncedKtvSelectedId);
-    }
     await _prefs.setString(_kLyricAlignModeKey, syncedLyricAlign.code);
     await _prefs.setBool(
       _kPlaylistArtworkColorsEnabledKey,

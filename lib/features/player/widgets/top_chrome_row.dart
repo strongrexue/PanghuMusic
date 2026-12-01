@@ -14,7 +14,6 @@ import '../../folia/sonnet_tuning.dart';
 import '../../shell/player_pull_scope.dart';
 import '../player_controller.dart';
 import '../sleep_timer_controller.dart';
-import 'ktv_background_panel.dart';
 import 'player_control_color.dart';
 import 'player_palette.dart';
 import 'player_quality_sheet.dart';
@@ -43,8 +42,7 @@ final landscapeLockProvider =
 
 /// Top bar: track title/artist on the left, then the source · quality entry
 /// (opens the quality sheet), the force-landscape lock, and a "more" menu
-/// holding the KTV mode switch, the sleep timer, the background picker, and
-/// the equalizer entry.
+/// holding the Folia mode switch, the sleep timer, and the equalizer entry.
 class TopChromeRow extends ConsumerWidget {
   const TopChromeRow({
     super.key,
@@ -100,20 +98,7 @@ class TopChromeRow extends ConsumerWidget {
             (id: s.track?.id, title: s.track?.title, artist: s.track?.artist),
       ),
     );
-    final ktvModeEnabled = ref.watch(
-      settingsProvider.select((s) => s.ktvModeEnabled),
-    );
     final landscapeLocked = ref.watch(landscapeLockProvider);
-    final isLandscape =
-        MediaQuery.orientationOf(context) == Orientation.landscape;
-    // The KTV background picker only exists on the landscape KTV page.
-    final showKtvBackgroundButton = ktvModeEnabled && isLandscape;
-    // The built-in KTV background is a bright photo at the top, so the
-    // chrome switches to dark foreground colors while it is showing.
-    final darkForeground =
-        showKtvBackgroundButton &&
-        ref.watch(settingsProvider.select((s) => s.ktvBackgroundStyle)) ==
-            KtvBackgroundStyle.builtin;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -148,8 +133,6 @@ class TopChromeRow extends ConsumerWidget {
                               style: TextStyle(
                                 color: lightForeground
                                     ? Colors.white
-                                    : darkForeground
-                                    ? Colors.black87
                                     : playerInk(context),
                                 fontSize: 18,
                                 fontWeight: FontWeight.w500,
@@ -167,8 +150,6 @@ class TopChromeRow extends ConsumerWidget {
                               style: TextStyle(
                                 color: lightForeground
                                     ? Colors.white70
-                                    : darkForeground
-                                    ? Colors.black54
                                     : playerMuted(
                                         context,
                                       ).withValues(alpha: 0.78),
@@ -189,23 +170,19 @@ class TopChromeRow extends ConsumerWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 84),
               child: _QualityEntry(
-                darkForeground: darkForeground,
                 lightForeground: lightForeground,
               ),
             ),
             const SizedBox(width: 4),
             _LandscapeLockButton(
               locked: landscapeLocked,
-              darkForeground: darkForeground,
               lightForeground: lightForeground,
               onPressed: () =>
                   ref.read(landscapeLockProvider.notifier).toggle(),
             ),
             const SizedBox(width: 4),
             _MoreMenuButton(
-              darkForeground: darkForeground,
               lightForeground: lightForeground,
-              showKtvBackground: showKtvBackgroundButton,
               onOpenEqualizer: onOpenEqualizer,
             ),
             ],
@@ -224,11 +201,9 @@ class TopChromeRow extends ConsumerWidget {
 /// label is shown dimmed and inert.
 class _QualityEntry extends ConsumerWidget {
   const _QualityEntry({
-    this.darkForeground = false,
     this.lightForeground = false,
   });
 
-  final bool darkForeground;
   final bool lightForeground;
 
   @override
@@ -257,10 +232,6 @@ class _QualityEntry extends ConsumerWidget {
         style: TextStyle(
           color: lightForeground
               ? (enabled ? Colors.white : Colors.white.withValues(alpha: 0.45))
-              : darkForeground
-              ? (enabled
-                    ? Colors.black87
-                    : Colors.black.withValues(alpha: 0.45))
               : (enabled
                     ? playerAccent(context)
                     : playerMuted(context).withValues(alpha: 0.45)),
@@ -296,13 +267,11 @@ class _LandscapeLockButton extends StatelessWidget {
   const _LandscapeLockButton({
     required this.locked,
     required this.onPressed,
-    this.darkForeground = false,
     this.lightForeground = false,
   });
 
   final bool locked;
   final VoidCallback onPressed;
-  final bool darkForeground;
   final bool lightForeground;
 
   @override
@@ -311,7 +280,6 @@ class _LandscapeLockButton extends StatelessWidget {
       key: const ValueKey('player-landscape-lock-button'),
       tooltip: '强制横屏',
       onPressed: onPressed,
-      darkForeground: darkForeground,
       lightForeground: lightForeground,
       active: locked,
       iconBuilder: (color) => CustomPaint(
@@ -391,22 +359,18 @@ class _LandscapeGlyphPainter extends CustomPainter {
       color != oldDelegate.color;
 }
 
-/// The overflow menu at the end of the top bar: the KTV mode switch, the
-/// sleep timer, the background picker, and the equalizer, moved out of the
-/// row so the track title keeps its width. Picking an entry closes the menu
-/// and opens that entry's usual panel as a popup anchored to this same
-/// button; the KTV row is a switch and keeps the menu open.
+/// The overflow menu at the end of the top bar: the Folia mode switch, the
+/// sleep timer, and the equalizer, moved out of the row so the track title
+/// keeps its width. Picking an entry closes the menu and opens that entry's
+/// usual panel as a popup anchored to this same button; the Folia row is a
+/// switch and keeps the menu open.
 class _MoreMenuButton extends StatefulWidget {
   const _MoreMenuButton({
-    required this.darkForeground,
-    required this.showKtvBackground,
     required this.onOpenEqualizer,
     this.lightForeground = false,
   });
 
-  final bool darkForeground;
   final bool lightForeground;
-  final bool showKtvBackground;
   final VoidCallback onOpenEqualizer;
 
   @override
@@ -462,14 +426,11 @@ class _MoreMenuButtonState extends State<_MoreMenuButton> {
         icon: Icons.more_horiz_rounded,
         tooltip: '更多',
         onPressed: open,
-        darkForeground: widget.darkForeground,
         lightForeground: widget.lightForeground,
       ),
       popupBuilder: (_) => _MoreMenuItems(
-        showKtvBackground: widget.showKtvBackground,
         onOpenSleepTimer: () =>
             _openPanel((_) => const PlayerSleepTimerPopup()),
-        onOpenBackground: () => _openPanel((_) => const KtvBackgroundPopup()),
         onOpenEqualizer: () => _openPanel(
           (_) => PlayerEqualizerPopup(onOpenPage: widget.onOpenEqualizer),
         ),
@@ -483,27 +444,20 @@ class _MoreMenuButtonState extends State<_MoreMenuButton> {
 /// timer's remaining time stays current while the menu is open.
 class _MoreMenuItems extends ConsumerWidget {
   const _MoreMenuItems({
-    required this.showKtvBackground,
     required this.onOpenSleepTimer,
-    required this.onOpenBackground,
     required this.onOpenEqualizer,
     required this.onOpenCast,
   });
 
-  final bool showKtvBackground;
   final VoidCallback onOpenSleepTimer;
-  final VoidCallback onOpenBackground;
   final VoidCallback onOpenEqualizer;
   final VoidCallback onOpenCast;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final remaining = ref.watch(sleepTimerProvider);
-    final ktvModeEnabled = ref.watch(
-      settingsProvider.select((s) => s.ktvModeEnabled),
-    );
-    final playerStyle = ref.watch(
-      settingsProvider.select((s) => s.playerStyle),
+    final foliaModeEnabled = ref.watch(
+      settingsProvider.select((s) => s.foliaModeEnabled),
     );
     final cast = ref.watch(castControllerProvider);
     // prism's menu rows have no trailing-text slot; the connection state
@@ -520,29 +474,16 @@ class _MoreMenuItems extends ConsumerWidget {
     return prism.PopupMenu(
       items: [
         prism.PopupMenuItem(
-          label: '横屏 KTV',
-          leading: leading(Icons.mic_rounded),
-          checked: ktvModeEnabled,
-          keepsOpen: true,
-          onPressed: () => ref
-              .read(settingsProvider.notifier)
-              .setKtvModeEnabled(!ktvModeEnabled),
-        ),
-        prism.PopupMenuItem(
           label: 'Folia 模式',
           leading: leading(Icons.auto_awesome_rounded),
-          checked: playerStyle == PlayerStyle.folia,
+          checked: foliaModeEnabled,
           keepsOpen: true,
           onPressed: () => ref
               .read(settingsProvider.notifier)
-              .setPlayerStyle(
-                playerStyle == PlayerStyle.folia
-                    ? PlayerStyle.ktv
-                    : PlayerStyle.folia,
-              ),
+              .setFoliaModeEnabled(!foliaModeEnabled),
         ),
         // Folia 模式下才有：打开右侧参数抽屉（商籁调音）。
-        if (playerStyle == PlayerStyle.folia)
+        if (foliaModeEnabled)
           prism.PopupMenuItem(
             label: '舞台参数',
             leading: leading(Icons.tune_rounded),
@@ -562,13 +503,6 @@ class _MoreMenuItems extends ConsumerWidget {
           executeImmediately: true,
           onPressed: onOpenSleepTimer,
         ),
-        if (showKtvBackground)
-          prism.PopupMenuItem(
-            label: '背景',
-            leading: leading(Icons.image_outlined),
-            executeImmediately: true,
-            onPressed: onOpenBackground,
-          ),
         prism.PopupMenuItem(
           label: '均衡器',
           leading: leading(Icons.graphic_eq_rounded),
@@ -594,7 +528,6 @@ class _ChromeIconButton extends StatelessWidget {
     this.iconBuilder,
     required this.tooltip,
     required this.onPressed,
-    this.darkForeground = false,
     this.lightForeground = false,
     this.active = false,
   }) : assert(icon != null || iconBuilder != null);
@@ -606,7 +539,6 @@ class _ChromeIconButton extends StatelessWidget {
   final Widget Function(Color color)? iconBuilder;
   final String tooltip;
   final VoidCallback onPressed;
-  final bool darkForeground;
   final bool lightForeground;
   final bool active;
 
@@ -617,7 +549,7 @@ class _ChromeIconButton extends StatelessWidget {
         ? scheme.onPrimaryContainer
         : lightForeground
         ? Colors.white
-        : (darkForeground ? Colors.black87 : playerInk(context));
+        : playerInk(context);
     // Prism's button, not Material's: a popup can only anchor to a
     // PressSurface or PressRegion, and only the prism button is one.
     return Tooltip(

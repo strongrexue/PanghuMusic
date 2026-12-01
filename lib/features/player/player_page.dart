@@ -12,7 +12,6 @@ import 'player_controller.dart';
 import 'widgets/album_cluster.dart';
 import 'widgets/immersive_background.dart';
 import 'widgets/immersive_chrome.dart';
-import 'widgets/ktv_lyrics_view.dart';
 import 'widgets/lyrics_panel.dart';
 import 'widgets/player_action_row.dart';
 import 'widgets/player_control_color.dart';
@@ -59,10 +58,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   /// adaptive foreground follows.
   final ValueNotifier<double> _compactPageProgress = ValueNotifier(0);
 
-  /// Landscape KTV and Folia are full-screen stages, so the system
-  /// bars hide while either is on screen; every other player state
-  /// keeps the app-wide edge-to-edge mode set at startup. Guarded by
-  /// [_systemBarsHidden] so the platform call only fires on transitions.
+  /// Folia is a full-screen stage, so the system bars hide while it is
+  /// on screen; every other player state keeps the app-wide edge-to-edge
+  /// mode set at startup. Guarded by [_systemBarsHidden] so the platform
+  /// call only fires on transitions.
   void _syncStageSystemUi(bool hide) {
     if (hide == _systemBarsHidden) return;
     _systemBarsHidden = hide;
@@ -119,35 +118,24 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final showEmpty = ref.watch(
       playerControllerProvider.select((s) => s.track == null && !s.loading),
     );
-    // In landscape KTV the top chrome (title, quality / timer /
-    // equalizer) stays on screen in immersive mode; only the
-    // transport bar fades. Folia mode is different: it is a
-    // full-screen stage whose top chrome floats over the stage and
-    // fades with the folia chrome state (tap the stage to toggle),
+    // Folia is a full-screen stage whose top chrome floats over the stage
+    // and fades with the folia chrome state (tap the stage to toggle),
     // so the stage reaches every screen edge.
     final isLandscape =
         MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
-    final isFolia =
-        ref.watch(
-          settingsProvider.select(
-            (settings) => settings.playerStyle == PlayerStyle.folia,
-          ),
-        );
-    final foliaLandscape = isFolia && isLandscape;
+    final foliaModeEnabled = ref.watch(
+      settingsProvider.select((settings) => settings.foliaModeEnabled),
+    );
+    final foliaLandscape = foliaModeEnabled && isLandscape;
     // In folia landscape the backdrop must fade on the same phase as the
-    // chrome, otherwise the (previously KTV) backdrop stays fully lit
-    // while the stage fades and flashes the old image underneath.
+    // chrome, otherwise the plain backdrop stays fully lit while the
+    // stage fades and flashes the old image underneath.
     final backdropOpacity = foliaLandscape
         ? widget.progress.drive(const PlayerPhase(0.33, 0.86))
         : widget.progress.drive(const PlayerPhase(0, 0.12));
-    final stageChromePinned =
-        ref.watch(
-          settingsProvider.select((settings) => settings.ktvModeEnabled),
-        ) &&
-        isLandscape;
     // Hide the system bars only while a landscape stage is actually the
     // active page; the page stays mounted (inactive) under other routes.
-    _syncStageSystemUi((stageChromePinned || foliaLandscape) && widget.active);
+    _syncStageSystemUi(foliaLandscape && widget.active);
     // The force-landscape lock likewise applies only while this page is
     // the active route.
     final landscapeLocked = ref.watch(landscapeLockProvider);
@@ -156,7 +144,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     // takes the full height and the top chrome floats over it, so the
     // cover and lyrics read as one plane with the chrome on top.
     final landscapeFloating =
-        !stageChromePinned &&
         MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
     final topChromeRow = TopChromeRow(
       onOpenEqualizer: () => widget.onDismissRequested('/settings/equalizer'),
@@ -248,10 +235,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 opacity: widget.progress.drive(const PlayerPhase(0.33, 0.86)),
                 child: ImmersiveChrome(
                   active: widget.active,
-                  // Landscape KTV stretches full-bleed like mainstream KTV
-                  // apps: only the top chrome keeps its safe-area insets,
-                  // the body reaches every screen edge.
-                  //
                   // Folia mode is a full-screen stage like the blueprint:
                   // the stage fills the whole screen and the top chrome
                   // floats over it, fading with the folia chrome state
@@ -285,20 +268,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                   ),
                                 ),
                               ),
-                          ],
-                        )
-                      : stageChromePinned
-                      ? Column(
-                          key: const ValueKey('player-chrome'),
-                          children: [
-                            SafeArea(bottom: false, child: topChromeRow),
-                            Expanded(
-                              child: showEmpty
-                                  ? const _EmptyPlayer()
-                                  : _NowPlayingBody(
-                                      pageProgress: _compactPageProgress,
-                                    ),
-                            ),
                           ],
                         )
                       : landscapeFloating
@@ -465,9 +434,6 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
 
   @override
   Widget build(BuildContext context) {
-    final ktvModeEnabled = ref.watch(
-      settingsProvider.select((settings) => settings.ktvModeEnabled),
-    );
     final landscapeLyricAlignMode = ref.watch(
       settingsProvider.select((settings) => settings.lyricAlignModeLandscape),
     );
@@ -479,18 +445,14 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
       settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
     );
     final mediaSize = MediaQuery.sizeOf(context);
-    final playerStyle = ref.watch(
-      settingsProvider.select((settings) => settings.playerStyle),
+    final foliaModeEnabled = ref.watch(
+      settingsProvider.select((settings) => settings.foliaModeEnabled),
     );
-    if (playerStyle == PlayerStyle.folia &&
-        mediaSize.width > mediaSize.height) {
+    if (foliaModeEnabled && mediaSize.width > mediaSize.height) {
       return const FoliaStagePage(key: ValueKey('player-folia-layout'));
     }
-    if (ktvModeEnabled && mediaSize.width > mediaSize.height) {
-      return const KtvPlayerLayout(key: ValueKey('player-ktv-layout'));
-    }
 
-    // Landscape (not KTV): a single-plane floating layout of its
+    // Landscape (not Folia): a single-plane floating layout of its
     // own — cover left and lyrics right, both spanning the full
     // height under the floating top chrome (placed by the page), and
     // a merged bottom stack (one slim progress line, then a single

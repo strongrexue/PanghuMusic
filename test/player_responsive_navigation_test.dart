@@ -25,7 +25,6 @@ import 'package:panghu_music/features/player/widgets/album_cluster.dart';
 import 'package:panghu_music/features/player/widgets/immersive_background.dart';
 import 'package:panghu_music/features/player/widgets/karaoke_line_text.dart';
 import 'package:panghu_music/features/player/widgets/karaoke_lyrics_view.dart';
-import 'package:panghu_music/features/player/widgets/ktv_lyrics_view.dart';
 import 'package:panghu_music/features/player/widgets/lyric_line.dart';
 import 'package:panghu_music/features/player/widgets/lyrics_panel.dart';
 import 'package:panghu_music/features/player/widgets/playback_queue_sheet.dart';
@@ -386,39 +385,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('more menu KTV switch toggles the KTV setting', (tester) async {
-    await _pumpPlayer(
-      tester,
-      size: const Size(390, 844),
-      track: const PlayerTrack(
-        id: 'tx:ktv-menu-switch',
-        kind: PlayerTrackKind.remote,
-        title: 'KTV 菜单开关测试',
-        artist: '测试歌手',
-        album: '测试专辑',
-        sourceLabel: 'QQ',
-        qualityLabel: '320k',
-      ),
-    );
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(PlayerPage)),
-    );
-    expect(container.read(settingsProvider).ktvModeEnabled, isFalse);
-
-    await tester.tap(find.byKey(const ValueKey('player-more-button')));
-    await _pumpUi(tester);
-    final ktvRow = find.descendant(
-      of: find.byType(prism.PopupMenu),
-      matching: find.text('横屏 KTV'),
-    );
-    expect(ktvRow, findsOneWidget);
-
-    await tester.tap(ktvRow);
-    await _pumpUi(tester);
-    expect(container.read(settingsProvider).ktvModeEnabled, isTrue);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('portrait more menu has no background entry and shows cover', (
     tester,
   ) async {
@@ -751,39 +717,6 @@ void main() {
     await tester.tapAt(const Offset(4, 4));
     await _pumpUi(tester);
     expect(popup, findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('ktv panel rolls to the active line as playback advances', (
-    tester,
-  ) async {
-    const lyrics = KaraokeLyrics([
-      KaraokeLyricLine(startMs: 0, endMs: 3000, text: '第一行歌词'),
-      KaraokeLyricLine(startMs: 3000, endMs: 6000, text: '第二行歌词'),
-    ]);
-    final controller = await _pumpKtvPanel(
-      tester,
-      const PlayerState(lyrics: lyrics),
-    );
-
-    expect(find.byType(KtvLyricsView), findsOneWidget);
-    Finder bigLine(String text) => find.byWidgetPredicate(
-      (widget) =>
-          widget is Text &&
-          widget.data == text &&
-          (widget.style?.fontSize ?? 0) >= 36,
-    );
-    // The active line renders two layers (white base + accent sweep),
-    // so its text legitimately appears more than once in the tree.
-    expect(bigLine('第一行歌词'), findsWidgets);
-
-    controller.setStateForTest(
-      const PlayerState(lyrics: lyrics, position: Duration(seconds: 4)),
-    );
-    await _pumpUi(tester);
-    await tester.pump(const Duration(milliseconds: 500));
-
-    expect(bigLine('第二行歌词'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
@@ -2543,37 +2476,6 @@ Future<_SeededPlayerController> _pumpLyricsPanel(
         builder: buildPrismTestEnvironment,
         theme: _theme(),
         home: const Scaffold(body: LyricsPanel()),
-      ),
-    ),
-  );
-  await _pumpUi(tester);
-  controller.setStateForTest(initialState);
-  await _pumpUi(tester);
-  return controller;
-}
-
-Future<_SeededPlayerController> _pumpKtvPanel(
-  WidgetTester tester,
-  PlayerState initialState,
-) async {
-  final preferences = await SharedPreferences.getInstance();
-  final audioHandler = PlayerAudioHandler();
-  addTearDown(() => unawaited(audioHandler.disposeHandler()));
-  late _SeededPlayerController controller;
-
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(preferences),
-        playerAudioHandlerProvider.overrideWithValue(audioHandler),
-        playerControllerProvider.overrideWith(
-          (ref) => controller = _SeededPlayerController(ref, initialState),
-        ),
-      ],
-      child: MaterialApp(
-        builder: buildPrismTestEnvironment,
-        theme: _theme(),
-        home: const Scaffold(body: KtvLyricsPanel()),
       ),
     ),
   );

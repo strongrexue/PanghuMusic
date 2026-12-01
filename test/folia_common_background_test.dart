@@ -18,7 +18,6 @@ import 'package:panghu_music/features/folia/sonnet_style.dart';
 import 'package:panghu_music/features/player/lyric_parser.dart';
 import 'package:panghu_music/features/player/player_audio_handler.dart';
 import 'package:panghu_music/features/player/player_controller.dart';
-import 'package:panghu_music/features/player/widgets/ktv_background.dart';
 import 'package:panghu_music/features/player/widgets/player_control_color.dart';
 
 const _theme = FoliaTheme(
@@ -381,10 +380,8 @@ void main() {
         ),
       );
       await tester.pump();
-      // The stage's bottom layer is the common background — not the
-      // KTV photo behind the page.
+      // The stage's bottom layer is the common background.
       expect(find.byType(FoliaCommonBackground), findsOneWidget);
-      expect(find.byType(KtvBackground), findsNothing);
       // Pump the page away so its timers (analysis, geometry) are
       // cancelled in dispose.
       await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));

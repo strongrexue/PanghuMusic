@@ -907,35 +907,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('player style defaults to KTV and stays in sync with the KTV switch',
+  test('folia mode preference defaults off and persists across restarts',
       () async {
     final prefs = await SharedPreferences.getInstance();
     final container = _settingsContainer(prefs);
     addTearDown(container.dispose);
 
-    expect(container.read(settingsProvider).playerStyle, PlayerStyle.ktv);
-    expect(container.read(settingsProvider).ktvModeEnabled, isFalse);
+    expect(container.read(settingsProvider).foliaModeEnabled, isFalse);
 
-    await container.read(settingsProvider.notifier).setPlayerStyle(
-      PlayerStyle.folia,
-    );
-    expect(container.read(settingsProvider).playerStyle, PlayerStyle.folia);
-    expect(container.read(settingsProvider).ktvModeEnabled, isFalse);
-    expect(prefs.getString('player_style'), 'folia');
-
-    await container.read(settingsProvider.notifier).setPlayerStyle(
-      PlayerStyle.ktv,
-    );
-    expect(container.read(settingsProvider).playerStyle, PlayerStyle.ktv);
-    expect(container.read(settingsProvider).ktvModeEnabled, isTrue);
-
-    await container.read(settingsProvider.notifier).setKtvModeEnabled(false);
-    expect(container.read(settingsProvider).ktvModeEnabled, isFalse);
-    expect(container.read(settingsProvider).playerStyle, PlayerStyle.ktv);
+    await container.read(settingsProvider.notifier).setFoliaModeEnabled(true);
+    expect(container.read(settingsProvider).foliaModeEnabled, isTrue);
 
     final restored = _settingsContainer(prefs);
     addTearDown(restored.dispose);
-    expect(restored.read(settingsProvider).playerStyle, PlayerStyle.ktv);
+    expect(restored.read(settingsProvider).foliaModeEnabled, isTrue);
   });
 }
 

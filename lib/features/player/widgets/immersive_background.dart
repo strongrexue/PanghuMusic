@@ -14,7 +14,6 @@ import '../../folia/folia_theme.dart';
 import '../../folia/sonnet_tuning.dart';
 import '../player_controller.dart';
 import '../flowing_light_background.dart';
-import 'ktv_background.dart';
 import 'player_control_color.dart';
 import 'player_palette.dart';
 import 'track_change_switcher.dart';
@@ -48,16 +47,11 @@ class ImmersiveBackground extends ConsumerWidget {
     final flowingLightEnabled = ref.watch(
       settingsProvider.select((s) => s.flowingLightEnabled),
     );
-    final ktvModeEnabled = ref.watch(
-      settingsProvider.select((s) => s.ktvModeEnabled),
-    );
-    // The folia stage is a lyric layer over the same backdrop the KTV
-    // stage uses; entering it must not swap the background underneath.
     final foliaModeEnabled = ref.watch(
-      settingsProvider.select((s) => s.playerStyle == PlayerStyle.folia),
+      settingsProvider.select((s) => s.foliaModeEnabled),
     );
     // Folia's backdrop is the stage's own common background, so the
-    // pull-down transition never reveals the KTV photo underneath.
+    // pull-down transition never reveals the plain backdrop underneath.
     final foliaCommonBg = ref.watch(foliaCommonBackgroundProvider);
     final foliaTheme =
         (artworkColors.valueOrNull?.foliaTheme ?? FoliaTheme.fallback)
@@ -68,8 +62,8 @@ class ImmersiveBackground extends ConsumerWidget {
     final baseSurface = hasTrack ? playerSurface(context) : scheme.appSurface;
     // Portrait square mode folds the cover itself into the background: one
     // integrated surface from the very top of the screen, artwork first,
-    // dissolving into the flowing-light ambience below. Landscape and KTV
-    // layouts keep the plain flowing light.
+    // dissolving into the flowing-light ambience below. Landscape and the
+    // plain player keep the flowing light.
     final squareCoverEnabled = ref.watch(
       settingsProvider.select((s) => s.squareAlbumCoverEnabled),
     );
@@ -120,8 +114,6 @@ class ImmersiveBackground extends ConsumerWidget {
             opacity: foliaCommonBg.opacity,
             coverImage: imageProvider,
           )
-        else if (ktvModeEnabled && isLandscape)
-          const KtvBackground()
         else if (showDiscBlurBackdrop)
           _DiscBlurBackdropLayer(
             key: const ValueKey('player-disc-blur-backdrop'),
