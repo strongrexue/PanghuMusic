@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -174,20 +176,29 @@ void main() {
       expect(monetSmoothTowards(1, 0, 0.1), lessThan(1));
     });
 
-    test('beatFx reacts to envelopes', () {
-      final quiet = monetResolveBeatFx(env: FoliaEnvelopeSnapshot.zero);
+    test('beatFx reacts to envelopes when enabled', () {
+      final quiet = monetResolveBeatFx(
+        env: FoliaEnvelopeSnapshot.zero,
+        strength: 1,
+      );
       expect(quiet.layerScale, 1);
       expect(quiet.glowBrightness, 1);
+      final loudEnv = const FoliaEnvelopeSnapshot(
+        drums: 0, bass: 0, vocals: 0, other: 0, energy: 0,
+        kick: 0, snare: 0, hat: 0, vocalAir: 1, brightness: 1,
+        vocalBody: 0, pad: 1,
+      );
       final loud = monetResolveBeatFx(
-        env: const FoliaEnvelopeSnapshot(
-          drums: 0, bass: 0, vocals: 0, other: 0, energy: 0,
-          kick: 0, snare: 0, hat: 0, vocalAir: 1, brightness: 1,
-          vocalBody: 0, pad: 1,
-        ),
+        env: loudEnv,
+        strength: 1,
         sinceBeatSec: 0,
       );
       expect(loud.layerScale, greaterThan(1));
       expect(loud.glowBrightness, greaterThan(1));
+
+      final disabled = monetResolveBeatFx(env: loudEnv, strength: 0);
+      expect(disabled.layerScale, 1);
+      expect(disabled.glowBrightness, 1);
     });
   });
 
@@ -305,6 +316,12 @@ void main() {
               envelopeSource: _FixedEnvelopeSource(env)))));
       await tester.pump();
       expect(tester.takeException(), isNull);
+    });
+
+    test('lyric rail is not scaled or glow-washed by beat fx', () {
+      final source = File('lib/features/folia/monet_stage.dart').readAsStringSync();
+      expect(source, isNot(contains('canvas.scale(beatFx.layerScale')));
+      expect(source, isNot(contains('BlendMode.screen')));
     });
   });
 }

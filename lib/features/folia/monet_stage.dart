@@ -12,6 +12,7 @@ import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
 import 'folia_word_colors.dart';
+import 'monet_background.dart';
 import 'sonnet_tuning.dart';
 
 // ---------------------------------------------------------------------------
@@ -605,13 +606,12 @@ class _MonetStageState extends State<MonetStageWidget>
   StreamSubscription<AudioAnalysisFrame>? _analysisSub;
   AudioAnalysisFrame? _latestFrame;
   ui.Image? _coverUiImage;
+  ui.Image? _bgUiImage;
   ImageStream? _coverStream;
   Object? _resolvedCoverKey;
 
   int _lastRawMs = -1;
   int _anchorMs = 0;
-  double _lastBeatImpact = 0;
-  int _lastBeatAtMs = -10000;
   final List<double> _smoothBars =
       List<double>.filled(kMonetBarCount, 0);
 
@@ -624,10 +624,6 @@ class _MonetStageState extends State<MonetStageWidget>
     _ticker.start();
     _analysisSub = widget.stage.analysis.listen((frame) {
       _latestFrame = frame;
-      if (frame.beat || frame.beatImpact > _lastBeatImpact + 0.3) {
-        _lastBeatAtMs = frame.positionMs;
-      }
-      _lastBeatImpact = frame.beatImpact;
     });
     _resolveCover();
   }
@@ -639,10 +635,6 @@ class _MonetStageState extends State<MonetStageWidget>
       _analysisSub?.cancel();
       _analysisSub = widget.stage.analysis.listen((frame) {
         _latestFrame = frame;
-        if (frame.beat || frame.beatImpact > _lastBeatImpact + 0.3) {
-          _lastBeatAtMs = frame.positionMs;
-        }
-        _lastBeatImpact = frame.beatImpact;
       });
     }
     if (old.stage.coverImage != widget.stage.coverImage) _resolveCover();
@@ -652,6 +644,8 @@ class _MonetStageState extends State<MonetStageWidget>
     final source = widget.stage.coverImage;
     if (source == null) {
       _coverUiImage = null;
+      _bgUiImage?.dispose();
+      _bgUiImage = null;
       _resolvedCoverKey = null;
       return;
     }
@@ -674,7 +668,27 @@ class _MonetStageState extends State<MonetStageWidget>
 
   void _onCover(ImageInfo info, bool synchronousCall) {
     if (!mounted) return;
-    setState(() => _coverUiImage = info.image);
+    final cover = info.image;
+    setState(() => _coverUiImage = cover);
+    // 蓝本 monetBackgroundPaint.ts:94-218：封面裁满屏后灰度/饱和/wash 水洗，
+    // 不是原封面直贴。用主题原色做水洗（与蓝本 theme 原色一致）。
+    final theme = widget.stage.theme;
+    monetTreatCoverImage(
+      cover,
+      background: theme.background,
+      primary: theme.primary,
+      accent: theme.accent,
+      grayscale: 0,
+      saturation: 1.05,
+      wash: 0.34,
+    ).then((bg) {
+      if (!mounted || !identical(_coverUiImage, cover)) return;
+      setState(() {
+        final old = _bgUiImage;
+        _bgUiImage = bg;
+        old?.dispose();
+      });
+    });
   }
 
   int _effectiveNowMs() {
@@ -691,6 +705,7 @@ class _MonetStageState extends State<MonetStageWidget>
     _ticker.dispose();
     _analysisSub?.cancel();
     _coverStream?.removeListener(_coverListener);
+    _bgUiImage?.dispose();
     super.dispose();
   }
 
@@ -700,13 +715,6 @@ class _MonetStageState extends State<MonetStageWidget>
     final frame = _latestFrame;
     final bands = frame?.bands ?? const AudioBands.zero();
     final power = frame?.power ?? 0;
-    final env = widget.stage.envelopeSource?.sampleAt(
-          Duration(milliseconds: nowMs),
-        ) ??
-        FoliaEnvelopeSnapshot.zero;
-
-    final sinceBeat = math.max(0.0, (nowMs - _lastBeatAtMs) / 1000.0);
-    final beatFx = monetResolveBeatFx(env: env, sinceBeatSec: sinceBeat);
     final brightness = widget.stage.theme.resolveForBrightness(
       Theme.of(context).brightness,
     );
@@ -726,9 +734,8 @@ class _MonetStageState extends State<MonetStageWidget>
             nowMs: nowMs,
             bands: bands,
             power: power,
-            env: env,
-            beatFx: beatFx,
             cover: _coverUiImage,
+            bgCover: _bgUiImage,
             smoothBars: _smoothBars,
             tickMs: DateTime.now().millisecondsSinceEpoch,
             lyricFontScale: MonetTuning(
@@ -761,9 +768,8 @@ class _MonetPainter extends CustomPainter {
     required this.nowMs,
     required this.bands,
     required this.power,
-    required this.env,
-    required this.beatFx,
     required this.cover,
+    required this.bgCover,
     required this.smoothBars,
     required this.tickMs,
     required this.lyricFontScale,
@@ -781,9 +787,8 @@ class _MonetPainter extends CustomPainter {
   final int nowMs;
   final AudioBands bands;
   final double power;
-  final FoliaEnvelopeSnapshot env;
-  final MonetBeatFx beatFx;
   final ui.Image? cover;
+  final ui.Image? bgCover;
   final List<double> smoothBars;
   final int tickMs;
   final double lyricFontScale;
@@ -857,7 +862,6 @@ class _MonetPainter extends CustomPainter {
 
     canvas.save();
     canvas.translate(textX, railTop);
-    canvas.scale(beatFx.layerScale, beatFx.layerScale);
     for (final p in positioned) {
       _drawRailLine(
         canvas,
@@ -883,16 +887,6 @@ class _MonetPainter extends CustomPainter {
       _drawSpectrum(canvas, size);
     }
 
-    // Beat glow brightness approximation via a translucent wash.
-    if (beatFx.glowBrightness > 1.001) {
-      canvas.drawRect(
-        Offset.zero & size,
-        Paint()
-          ..color = theme.accent.withValues(
-              alpha: math.min(0.12, (beatFx.glowBrightness - 1) * 0.3))
-          ..blendMode = BlendMode.screen,
-      );
-    }
   }
 
   TextStyle _style(double fontPx, List<String> families,
@@ -921,7 +915,7 @@ class _MonetPainter extends CustomPainter {
       text: TextSpan(text: text, style: _style(fontPx, families)),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 2000);
-    final lines = math.max(1, (tp.height / lineHeight).round());
+    final lines = math.max(1, (tp.height / lineHeight).ceil());
     final paddingTop = math.max(fontPx * 0.16, 8);
     final paddingBottom = math.max(fontPx * 0.34, 14);
     final translation = (entry.status == MonetLineStatus.active &&
@@ -936,17 +930,19 @@ class _MonetPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     canvas.drawRect(Offset.zero & size, Paint()..color = theme.background);
-    if (cover != null) {
+    // 蓝本 monetBackgroundPaint.ts:198-218：背景用封面派生的水洗图，不是原封面直贴。
+    final bg = bgCover;
+    if (bg != null) {
       final src = Rect.fromLTWH(
-          0, 0, cover!.width.toDouble(), cover!.height.toDouble());
-      final scale = math.max(w / cover!.width, h / cover!.height);
-      final cw = cover!.width * scale;
-      final ch = cover!.height * scale;
+          0, 0, bg.width.toDouble(), bg.height.toDouble());
+      final scale = math.max(w / bg.width, h / bg.height);
+      final cw = bg.width * scale;
+      final ch = bg.height * scale;
       final dst = Rect.fromLTWH((w - cw) / 2, (h - ch) / 2, cw, ch);
       canvas.save();
       canvas.clipRect(Offset.zero & size);
       canvas.drawImageRect(
-          cover!, src, dst, Paint()..filterQuality = FilterQuality.medium);
+          bg, src, dst, Paint()..filterQuality = FilterQuality.medium);
       canvas.restore();
     }
     final overlay = backgroundOverlayOpacity;
@@ -1178,6 +1174,7 @@ class _MonetPainter extends CustomPainter {
       old.nowMs != nowMs ||
       old.tickMs != tickMs ||
       old.cover != cover ||
+      old.bgCover != bgCover ||
       old.bands != bands ||
       old.power != power ||
       old.lyricFontScale != lyricFontScale ||
