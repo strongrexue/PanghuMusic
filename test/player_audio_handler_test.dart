@@ -497,6 +497,7 @@ class _PendingLoadBassPlayer extends _FakeBassPlayer {
     Uri source, {
     Map<String, String> headers = const {},
     String? formatHint,
+    bool shortNetworkPrebuffer = false,
   }) {
     final pending = Completer<Duration?>();
     pendingLoads.add(pending);
