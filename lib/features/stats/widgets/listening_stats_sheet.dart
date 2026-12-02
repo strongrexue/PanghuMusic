@@ -692,6 +692,9 @@ class _ListeningStatsSheetState extends ConsumerState<ListeningStatsSheet> {
         httpHeaders: CoverImageSource.headersFor(normalized),
         width: 44,
         height: 44,
+        // 44px display; decode at ~2x instead of the file's native size.
+        memCacheWidth: 96,
+        memCacheHeight: 96,
         fit: BoxFit.cover,
         placeholder: (_, _) => CoverLoadingSkeleton(),
         errorWidget: (_, _, _) => placeholder,

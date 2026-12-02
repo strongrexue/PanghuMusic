@@ -353,7 +353,10 @@ class BassPlayerPlugin :
         setConfig(BASS.BASS_CONFIG_UPDATEPERIOD, 50, "update period")
         setConfig(BASS.BASS_CONFIG_NET_TIMEOUT, ProgressiveHttpSource.CONNECT_TIMEOUT_MS, "network connect timeout")
         setConfig(BASS.BASS_CONFIG_NET_READTIMEOUT, 20_000, "network read timeout")
-        setConfig(BASS.BASS_CONFIG_NET_BUFFER, 60_000, "network buffer")
+        // 20s of encoded audio ahead: 4x BASS's 5s default, enough for
+        // brief stalls. The old 60s held up to ~18 MB for hi-res FLAC
+        // in the in-memory stream buffer for no playback benefit.
+        setConfig(BASS.BASS_CONFIG_NET_BUFFER, 20_000, "network buffer")
         setConfig(BASS.BASS_CONFIG_NET_PREBUF, 20, "network prebuffer")
 
         // Both output backends share the same BASS decoding and EQ chain.

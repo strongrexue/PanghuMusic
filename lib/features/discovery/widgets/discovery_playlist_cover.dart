@@ -29,6 +29,11 @@ class DiscoveryPlaylistCover extends StatelessWidget {
     return CachedNetworkImage(
       imageUrl: value,
       httpHeaders: CoverImageSource.headersFor(value),
+      // Cards display at <= ~240px; decode at 2x. Without this the image
+      // decodes at the downloaded file's native size (up to 640px here,
+      // larger for hosts that ignore the size parameter).
+      memCacheWidth: 480,
+      memCacheHeight: 480,
       fit: BoxFit.cover,
       fadeInDuration: AppMotion.medium,
       fadeOutDuration: AppMotion.short,

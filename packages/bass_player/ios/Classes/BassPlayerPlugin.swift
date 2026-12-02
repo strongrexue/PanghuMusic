@@ -333,7 +333,10 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_BUFFER), 500)
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_UPDATEPERIOD), 50)
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_NET_TIMEOUT), 15_000)
-    _ = BASS_SetConfig(UInt32(BASS_CONFIG_NET_BUFFER), 60_000)
+    // 20s of encoded audio ahead: 4x BASS's 5s default, enough for brief
+    // stalls. The old 60s held up to ~18 MB for hi-res FLAC in the
+    // in-memory stream buffer for no playback benefit.
+    _ = BASS_SetConfig(UInt32(BASS_CONFIG_NET_BUFFER), 20_000)
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_NET_PREBUF), 20)
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_FLOATDSP), 1)
 

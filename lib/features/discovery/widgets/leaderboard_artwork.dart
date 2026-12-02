@@ -35,6 +35,10 @@ class LeaderboardArtwork extends StatelessWidget {
     return CachedNetworkImage(
       imageUrl: normalized,
       httpHeaders: CoverImageSource.headersFor(normalized),
+      // Grid cells are ~260px wide; decode at 2x so a 25-chart grid does
+      // not hold 25 full 640px images (~40 MB) in the image cache.
+      memCacheWidth: 520,
+      memCacheHeight: 520,
       fit: BoxFit.cover,
       fadeInDuration: AppMotion.medium,
       fadeOutDuration: AppMotion.short,

@@ -31,6 +31,7 @@ import 'features/update/app_update_prompt.dart';
 import 'router.dart';
 import 'theme/app_motion.dart';
 import 'theme/app_theme.dart';
+import 'core/ui/image_cache_config.dart';
 import 'core/storage/glass_preview_provider.dart';
 
 class PanghuMusicApp extends ConsumerStatefulWidget {
@@ -56,6 +57,7 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
   @override
   void initState() {
     super.initState();
+    configureImageCache();
     WidgetsBinding.instance.addObserver(this);
     if (Platform.isAndroid) {
       final homeWidgetService = ref.read(musicHomeWidgetProvider);
