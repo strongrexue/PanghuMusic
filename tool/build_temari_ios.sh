@@ -2,10 +2,16 @@
 # 从 vendored Rust 源码现编 Temari iOS 二进制，打包成 xcframework。
 #
 # 为什么在构建时现编而不是入库：
-#   Temari 是 Rust cdylib（SyngUp/Temari 0.3.1，源码在
+#   Temari 是 Rust 静态库（SyngUp/Temari 0.3.1，源码在
 #   packages/apple_music_stream/temari/），iOS 需要 aarch64-apple-ios（真机）
 #   与 aarch64-apple-ios-sim（模拟器）两个切片；预编译二进制不入库，
 #   构建时从源码现编，与 BASS 二进制构建时下载的思路一致。
+#
+# 为什么是静态库而不是动态库：
+#   App 的 Podfile（Flutter 默认）用 `use_frameworks! :linkage => :static`，
+#   CocoaPods 拒绝安装含动态库的 vendored xcframework（"can only have one
+#   kind of libraries"）。编成静态库（libtemari.a）后与静态链接一致，
+#   Dart 侧经 DynamicLibrary.process() 取符号。
 #
 # 用法：
 #   bash tool/build_temari_ios.sh            # 编到 packages/apple_music_stream/ios/Frameworks/
@@ -45,16 +51,20 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   echo "[build] $target ..."
-  cargo build --release --target "$target" --manifest-path "$CRATE/Cargo.toml"
+  # --crate-type staticlib 覆盖 vendored Cargo.toml 里的 ["rlib", "cdylib"]，
+  # 不改 vendored 源码；只产出 libtemari.a（静态库）。
+  cargo rustc --release --target "$target" \
+    --manifest-path "$CRATE/Cargo.toml" --crate-type staticlib
 done
 
-DEVICE="$CRATE/target/aarch64-apple-ios/release/libtemari.dylib"
-SIM="$CRATE/target/aarch64-apple-ios-sim/release/libtemari.dylib"
+DEVICE="$CRATE/target/aarch64-apple-ios/release/libtemari.a"
+SIM="$CRATE/target/aarch64-apple-ios-sim/release/libtemari.a"
 for lib in "$DEVICE" "$SIM"; do
   [ -f "$lib" ] || { echo "[error] 未生成 $lib"; exit 1; }
 done
 
-# 导出的三个 FFI 符号必须齐全，缺了 Dart 侧 DynamicLibrary.open 当场就起不来。
+# 导出的三个 FFI 符号必须齐全，缺了 Dart 侧 DynamicLibrary.process() 的
+# lookupFunction 当场就找不到符号。nm 对 .a 静态库同样适用。
 for lib in "$DEVICE" "$SIM"; do
   for sym in tmpl_from_json decrypt_sample_ffi tmpl_destroy; do
     if ! nm -gU "$lib" | grep -q " _${sym}\$"; then
@@ -73,5 +83,5 @@ xcodebuild -create-xcframework \
 
 echo
 echo "[done] $XCF"
-find "$XCF" -name '*.dylib' | sed 's/^/       /'
+find "$XCF" -name '*.a' | sed 's/^/       /'
 echo "[done] 现在可以执行: cd <项目根> && flutter pub get && (cd ios && pod install)"

@@ -29,8 +29,8 @@ iOS 没有预编译的 Temari 二进制：`Temari.xcframework` 由
 SyngUp/Temari 0.3.1 @ 85c6762）现编（`aarch64-apple-ios` + `aarch64-apple-ios-sim`
 两个切片），`ios/apple_music_stream.podspec` 以 `vendored_frameworks` 引用，
 缺失时 pod install 直接报中文错。Dart 侧复用 Windows 端的纯 Dart FFI 实现
-（`lib/src/ffi_stream.dart` + `lib/src/ffi_temari.dart`），通过
-`DynamicLibrary.open('Temari.framework/Temari')` 加载；Android 仍走
+（`lib/src/ffi_stream.dart` + `lib/src/ffi_temari.dart`），静态库符号已链进
+主程序，通过 `DynamicLibrary.process()` 取；Android 仍走
 MethodChannel（Kotlin 实现）。
 
 ## Verification

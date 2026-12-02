@@ -86,8 +86,8 @@ void main() {
   });
 
   test('FFI Temari loader reports a clear error when the native library is absent', () {
-    // Runs on the Linux test host, where neither temari.dll nor
-    // Temari.framework exists: the loader must fail with a message that
+    // Runs on the Linux test host, where neither temari.dll nor the
+    // Temari static library exists: the loader must fail with a message that
     // names the missing library instead of a bare DynamicLibrary error.
     // On iOS the same throw carries the build-script hint.
     expect(

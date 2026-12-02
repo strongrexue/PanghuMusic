@@ -3,9 +3,10 @@ Pod::Spec.new do |s|
   s.version          = '0.1.0'
   s.summary          = 'Apple Music HLS sample decryption and seekable M4A streams for BASS.'
   s.description      = <<-DESC
-iOS 侧 Apple Music 流：Dart FFI 直调 Temari（`Temari.framework/Temari`），
-复用 Windows 端的纯 Dart 实现（HLS 清单解析、MP4 重建、本地回环服务）。
-Android 仍走 MethodChannel（Kotlin 实现）。
+iOS 侧 Apple Music 流：Dart FFI 直调 Temari 静态库（符号链进主程序，
+`DynamicLibrary.process()` 取），复用 Windows 端的纯 Dart 实现
+（HLS 清单解析、MP4 重建、本地回环服务）。Android 仍走 MethodChannel
+（Kotlin 实现）。
                        DESC
   s.homepage         = 'https://github.com/KevinllBin/PanghuMusic'
   s.license          = { :type => 'MIT' }
@@ -38,12 +39,15 @@ Android 仍走 MethodChannel（Kotlin 实现）。
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    # 显式给出 xcframework 的搜索路径与链接参数（与 bass_player 同款做法）：
-    # CocoaPods 的 vendored_frameworks 在「Flutter Podfile（use_frameworks!）
-    # + 本地 path 插件」组合下可能只把资源纳入 embed，不生成 -framework 链接
-    # 参数；Dart 的 DynamicLibrary.open('Temari.framework/Temari') 运行时会
-    # 因找不到镜像而失败。两项同时给上最稳。
-    'FRAMEWORK_SEARCH_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)/Frameworks"',
-    'OTHER_LDFLAGS' => '$(inherited) -framework Temari'
+  }
+
+  # Temari 是静态库（libtemari.a 在 xcframework 里），不是动态 framework：
+  # 不要再给 -framework Temari（没有这个 framework，链接会报找不到）。
+  # 另外，三个 FFI 符号只在 Dart 运行时经 DynamicLibrary.process() 动态查找，
+  # 链接期没有任何静态引用，链接器会把它们当成无用符号直接丢掉；
+  # -u 强制最终链接把这三个符号从 libtemari.a 里拉进主程序二进制。
+  # 这项必须落在用户目标（Runner）上，pod 自身的静态归档环节用不上它。
+  s.user_target_xcconfig = {
+    'OTHER_LDFLAGS' => '$(inherited) -u _tmpl_from_json -u _decrypt_sample_ffi -u _tmpl_destroy'
   }
 end

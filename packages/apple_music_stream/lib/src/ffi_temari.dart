@@ -25,13 +25,14 @@ typedef _DecryptDart = int Function(
 );
 typedef _DestroyDart = void Function(Pointer<Void>);
 
-/// Minimal FFI binding for the Temari cdylib.
+/// Minimal FFI binding for the Temari static library.
 ///
 /// Windows: the library is shipped in `windows/x64/temari.dll` and copied
 /// next to the runner executable by `windows/runner/CMakeLists.txt`.
 /// iOS: the library is built from `temari/` (vendored Rust source) into
-/// `Temari.xcframework` by `tool/build_temari_ios.sh` and embedded in the app
-/// bundle by `ios/apple_music_stream.podspec`, so it opens by framework path.
+/// `Temari.xcframework` (static library) by `tool/build_temari_ios.sh` and
+/// linked into the app binary by `ios/apple_music_stream.podspec`, so its
+/// symbols are resolved from the process itself via DynamicLibrary.process().
 final class FfiTemariTemplate {
   FfiTemariTemplate._(this._handle);
 
@@ -47,16 +48,10 @@ final class FfiTemariTemplate {
     if (_library != null) return;
     DynamicLibrary? library;
     if (Platform.isIOS) {
-      // Embedded dynamic framework: dlopen resolves the framework path
-      // against the app bundle's Frameworks directory.
-      try {
-        library = DynamicLibrary.open('Temari.framework/Temari');
-      } catch (_) {}
-      if (library == null) {
-        throw const AppleStreamException(
-          'Temari 原生库不可用: Temari.xcframework 未嵌入应用（构建时需先跑 tool/build_temari_ios.sh）',
-        );
-      }
+      // 静态库：符号已链进主程序二进制，取进程句柄即可。
+      // 若静态库未链入（构建时没跑 tool/build_temari_ios.sh，或链接器
+      // 丢掉了符号），下面的 lookupFunction 会找不到符号，转成中文错。
+      library = DynamicLibrary.process();
     } else {
       final executable = Platform.resolvedExecutable;
       final separator = Platform.pathSeparator;
@@ -77,16 +72,27 @@ final class FfiTemariTemplate {
         );
       }
     }
+    try {
+      _fromJson = library.lookupFunction<_FromJsonNative, _FromJsonDart>(
+        'tmpl_from_json',
+      );
+      _decrypt = library.lookupFunction<_DecryptNative, _DecryptDart>(
+        'decrypt_sample_ffi',
+      );
+      _destroy = library.lookupFunction<_DestroyNative, _DestroyDart>(
+        'tmpl_destroy',
+      );
+    } catch (_) {
+      // iOS：静态库未链入时符号查不到，给中文错（带构建脚本提示）；
+      // Windows 保持原样直接抛。
+      if (Platform.isIOS) {
+        throw const AppleStreamException(
+          'Temari 原生库不可用: 静态库未链入应用（构建时需先跑 tool/build_temari_ios.sh）',
+        );
+      }
+      rethrow;
+    }
     _library = library;
-    _fromJson = library.lookupFunction<_FromJsonNative, _FromJsonDart>(
-      'tmpl_from_json',
-    );
-    _decrypt = library.lookupFunction<_DecryptNative, _DecryptDart>(
-      'decrypt_sample_ffi',
-    );
-    _destroy = library.lookupFunction<_DestroyNative, _DestroyDart>(
-      'tmpl_destroy',
-    );
   }
 
   factory FfiTemariTemplate.fromJson(String json) {
