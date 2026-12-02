@@ -26,6 +26,16 @@ class StatsService {
   StatsSong? _currentSong;
   int _currentSongPlayedMs = 0;
   bool _currentPlayCounted = false;
+
+  /// Cumulative played time (ms) after which one playCount is counted for
+  /// the current song (once per song round). The player controller reuses
+  /// this exact threshold for 最近播放 so the two stay in agreement.
+  static const int playCountThresholdMs = 30000;
+
+  /// Fired once per song round when cumulative played time first reaches
+  /// [playCountThresholdMs]. Set by the player controller to record the
+  /// song to 最近播放; null when nobody listens.
+  void Function(String songId)? onPlayCounted;
   int _pendingSongListenMs = 0;
   int _pendingSongPlayCount = 0;
   int _pendingDayListenMs = 0;
@@ -57,10 +67,11 @@ class StatsService {
     _currentSongPlayedMs += deltaMs;
     _pendingSongListenMs += deltaMs;
     _pendingDayListenMs += deltaMs;
-    if (!_currentPlayCounted && _currentSongPlayedMs >= 30000) {
+    if (!_currentPlayCounted && _currentSongPlayedMs >= playCountThresholdMs) {
       _currentPlayCounted = true;
       _pendingSongPlayCount += 1;
       _pendingDayPlayCount += 1;
+      onPlayCounted?.call(song.id);
     }
     if (_pendingSongListenMs >= 15000 || _pendingDayListenMs >= 15000) {
       _flushPending();

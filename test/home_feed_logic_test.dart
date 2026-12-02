@@ -185,4 +185,167 @@ void main() {
       expect(kept.map((track) => track.id), ['1', '2']);
     });
   });
+
+  group('normalizeRadarSongName / radarSongKey', () {
+    test('strips case, spaces, punctuation and version suffixes', () {
+      expect(normalizeRadarSongName('晴天 (Live)'), '晴天');
+      expect(normalizeRadarSongName('晴天 - Remix'), '晴天');
+      expect(normalizeRadarSongName('晴天（现场版）'), '晴天');
+      expect(normalizeRadarSongName('晴 天'), '晴天');
+      expect(normalizeRadarSongName('Hello World'), 'helloworld');
+    });
+
+    test('keys on the normalized title plus the lead singer only', () {
+      expect(radarSongKey('晴天', '周杰伦'), radarSongKey('晴天 (Live)', '周杰伦、方文山'));
+      expect(radarSongKey('晴天', '周杰伦'), isNot(radarSongKey('晴天', '陈奕迅')));
+      expect(radarSongKey('晴天', '周杰伦'), isNot(radarSongKey('七里香', '周杰伦')));
+    });
+  });
+
+  group('interleaveBuckets', () {
+    test('round-robins by index and survives ragged buckets', () {
+      expect(
+        interleaveBuckets([
+          ['a1', 'a2', 'a3'],
+          ['b1'],
+          ['c1', 'c2'],
+        ]),
+        ['a1', 'b1', 'c1', 'a2', 'c2', 'a3'],
+      );
+      expect(interleaveBuckets([<String>[], ['x']]), ['x']);
+      expect(interleaveBuckets(const <List<String>>[]), isEmpty);
+    });
+  });
+
+  group('pickRadarSeeds', () {
+    test('current song first, max 5, deterministic per nonce', () {
+      final current = _entry('cur', '正在播的歌');
+      final liked = [
+        _entry('l1', '喜欢一'),
+        _entry('l2', '喜欢二'),
+        _entry('l3', '喜欢三'),
+      ];
+      final recent = [
+        _entry('r1', '最近一'),
+        _entry('r2', '最近二'),
+      ];
+      final first = pickRadarSeeds(
+        current: current,
+        liked: liked,
+        recent: recent,
+        nonce: 0,
+      );
+      final again = pickRadarSeeds(
+        current: current,
+        liked: liked,
+        recent: recent,
+        nonce: 0,
+      );
+      expect(first.map((e) => e.musicId), again.map((e) => e.musicId));
+      // The current song is always among the seeds (it sits in the head
+      // bucket) but not necessarily first — loved picks lead the candidates.
+      expect(first.any((e) => e.musicId == 'cur'), isTrue);
+      expect(first.length, 5);
+      expect(first.map((e) => e.musicId).toSet().length, 5);
+      final other = pickRadarSeeds(
+        current: current,
+        liked: liked,
+        recent: recent,
+        nonce: 1,
+      );
+      expect(other.map((e) => e.musicId), isNot(first.map((e) => e.musicId)));
+    });
+
+    test('first three picks prefer distinct artists', () {
+      final seeds = pickRadarSeeds(
+        current: null,
+        liked: [
+          _entry('a1', '甲歌一'),
+          _entry('a2', '甲歌二'),
+          _entry('a3', '甲歌三'),
+        ],
+        recent: [_entry('b1', '乙歌一')],
+        nonce: 0,
+      );
+      expect(seeds.length, 4);
+      final firstThreeArtists = seeds
+          .take(3)
+          .map((e) => e.singer)
+          .toSet();
+      expect(firstThreeArtists.length, greaterThan(1));
+    });
+
+    test('empty pool draws nothing', () {
+      expect(
+        pickRadarSeeds(current: null, liked: const [], recent: const [], nonce: 0),
+        isEmpty,
+      );
+    });
+  });
+
+  group('statsSongIdForEntry', () {
+    test('online entries use source:musicId:remote', () {
+      final entry = DownloadHistoryEntry(
+        id: 'home:online-1',
+        musicId: 'm1',
+        name: '在线歌',
+        singer: '歌手',
+        albumName: '',
+        sourceCode: MusicSource.wy.code,
+        qualityCode: Quality.k320.code,
+        status: DownloadHistoryStatus.completed,
+        createdAt: DateTime.utc(2026, 7, 20),
+        musicJson: {
+          'id': 'm1',
+          'name': '在线歌',
+          'singer': '歌手',
+          'source': MusicSource.wy.code,
+          'interval': '03:30',
+          'meta': {
+            'songId': 'm1',
+            'albumName': '',
+            'qualitys': [
+              {'type': Quality.k320.code, 'size': '1024'},
+            ],
+          },
+        },
+      );
+      expect(statsSongIdForEntry(entry), 'wy:m1:remote');
+    });
+
+    test('entries with a saved file use entryId:local', () {
+      final entry = DownloadHistoryEntry(
+        id: 'home:local-1',
+        musicId: 'm1',
+        name: '本地歌',
+        singer: '歌手',
+        albumName: '',
+        sourceCode: MusicSource.wy.code,
+        qualityCode: Quality.k320.code,
+        status: DownloadHistoryStatus.completed,
+        createdAt: DateTime.utc(2026, 7, 20),
+        savedPath: '/music/local.mp3',
+      );
+      expect(statsSongIdForEntry(entry), 'home:local-1:local');
+    });
+
+    test('entries without embedded music fall back to entryId:local', () {
+      expect(statsSongIdForEntry(_entry('m1', '在线歌')), 'test:m1:local');
+    });
+  });
+
+  group('radarFingerprint', () {
+    test('stable for the same draw, changes with seeds or exclusions', () {
+      const seeds = ['a::甲', 'b::乙'];
+      expect(radarFingerprint(seeds, const []), radarFingerprint(seeds, const []));
+      expect(
+        radarFingerprint(seeds, const []),
+        isNot(radarFingerprint(seeds, ['x'])),
+      );
+      expect(
+        radarFingerprint(seeds, const []),
+        isNot(radarFingerprint(['a::甲', 'c::丙'], const [])),
+      );
+    });
+  });
 }

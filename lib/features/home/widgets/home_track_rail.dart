@@ -8,16 +8,25 @@ import '../../playlists/widgets/playlist_artwork.dart';
 const double _railCoverSize = 128;
 const double _railHeight = 208;
 
-/// Horizontal shelf of songs used by 每日推荐 / 猜你喜欢 / 最近播放.
+/// Horizontal shelf of songs used by 每日推荐 / 衍生雷达 / 最近播放.
 class HomeTrackRail extends StatelessWidget {
   const HomeTrackRail({
     super.key,
     required this.entries,
     required this.onPlay,
+    this.subtitleFor,
+    this.onDislike,
   });
 
   final List<DownloadHistoryEntry> entries;
   final ValueChanged<int> onPlay;
+
+  /// Overrides the card subtitle (e.g. 百听不厌 shows 「歌手 · N次」).
+  final String Function(DownloadHistoryEntry entry)? subtitleFor;
+
+  /// When set, each card gets a small × on its cover (radar dislike).
+  /// Tapping it calls [onDislike] instead of playing the song.
+  final ValueChanged<int>? onDislike;
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +41,8 @@ class HomeTrackRail extends StatelessWidget {
         itemBuilder: (context, index) => HomeTrackCard(
           entry: entries[index],
           onTap: () => onPlay(index),
+          subtitle: subtitleFor?.call(entries[index]),
+          onDislike: onDislike == null ? null : () => onDislike!(index),
         ),
       ),
     );
@@ -39,10 +50,18 @@ class HomeTrackRail extends StatelessWidget {
 }
 
 class HomeTrackCard extends StatelessWidget {
-  const HomeTrackCard({super.key, required this.entry, required this.onTap});
+  const HomeTrackCard({
+    super.key,
+    required this.entry,
+    required this.onTap,
+    this.subtitle,
+    this.onDislike,
+  });
 
   final DownloadHistoryEntry entry;
   final VoidCallback onTap;
+  final String? subtitle;
+  final VoidCallback? onDislike;
 
   @override
   Widget build(BuildContext context) {
@@ -58,48 +77,82 @@ class HomeTrackCard extends StatelessWidget {
         size: 30,
       ),
     );
+    final cover = ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: PlaylistTrackArtwork(
+        localPath: entry.savedPath,
+        picUrl: CoverImageSource.normalizeUrl(
+          entry.picUrl,
+          size: (_railCoverSize * 3).round(),
+        ),
+        size: _railCoverSize,
+        radius: 18,
+        placeholder: placeholder,
+      ),
+    );
     return SizedBox(
       width: _railCoverSize,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: PlaylistTrackArtwork(
-                localPath: entry.savedPath,
-                picUrl: CoverImageSource.normalizeUrl(
-                  entry.picUrl,
-                  size: (_railCoverSize * 3).round(),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                cover,
+                const SizedBox(height: 8),
+                Text(
+                  entry.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.3,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
                 ),
-                size: _railCoverSize,
-                radius: 18,
-                placeholder: placeholder,
+                const SizedBox(height: 3),
+                Text(
+                  subtitle ?? _subtitle(entry),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // The × sits above the InkWell (not inside it), so tapping it
+          // never also triggers playback.
+          if (onDislike != null)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onDislike,
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.55),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(
+                    Icons.close_rounded,
+                    size: 13,
+                    color: Colors.white,
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              entry.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              _subtitle(entry),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }

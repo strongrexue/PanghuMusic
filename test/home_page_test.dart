@@ -10,6 +10,7 @@ import 'package:panghu_music/core/models/enums.dart';
 import 'package:panghu_music/core/models/leaderboard_info.dart';
 import 'package:panghu_music/core/models/music_info.dart';
 import 'package:panghu_music/core/models/playlist_info.dart';
+import 'package:panghu_music/core/models/playlist_summary.dart';
 import 'package:panghu_music/core/models/search_response.dart';
 import 'package:panghu_music/core/storage/settings_store.dart';
 import 'package:panghu_music/features/downloads/download_history_entry.dart';
@@ -29,12 +30,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('home shows the search capsule, shortcuts and the two shelves', (
+  testWidgets('home shows the search capsule, shortcuts and the shelves', (
     tester,
   ) async {
-    // 首页内容比一屏高（搜索胶囊 + 快捷入口 + 两个货架 + 最近播放），
+    // 首页内容比一屏高（搜索胶囊 + 快捷入口 + 五个推荐货架 + 最近播放），
     // 用加高的视口让整页一次布局完，断言不依赖滚动位置。
-    await _usePhoneViewport(tester, size: const Size(390, 1400));
+    await _usePhoneViewport(tester, size: const Size(390, 2800));
     SharedPreferences.setMockInitialValues({
       recentPlaysStorageKey: jsonEncode([_entry('seed', '最近听的歌').toJson()]),
     });
@@ -71,8 +72,13 @@ void main() {
     expect(find.byKey(const ValueKey('home-search-capsule')), findsOneWidget);
     expect(find.text(HomeSearchCapsule.hintText), findsOneWidget);
     expect(find.text('每日推荐'), findsOneWidget);
-    expect(find.text('猜你喜欢'), findsOneWidget);
+    expect(find.text('衍生雷达'), findsOneWidget);
+    expect(find.text('新歌速递'), findsOneWidget);
+    expect(find.text('精选歌单'), findsOneWidget);
+    expect(find.text('精选歌单 1'), findsOneWidget);
     expect(find.text('最近播放'), findsOneWidget);
+    // The stats database is unavailable in tests, so 百听不厌 hides.
+    expect(find.text('百听不厌'), findsNothing);
     expect(find.text('最近听的歌'), findsOneWidget);
     for (final key in [
       'home-quick-liked',
@@ -84,16 +90,21 @@ void main() {
     }
     // Daily picks come from the fake leaderboard; the rail renders its songs.
     expect(find.text('每日歌 1'), findsOneWidget);
-    expect(find.text('猜你喜欢歌 1'), findsOneWidget);
+    expect(find.text('雷达歌 1'), findsOneWidget);
+    // 新歌 1 既在每日推荐的榜单池里（每日取全部榜单），也在新歌速递里，
+    // 所以出现两次。
+    expect(find.text('新歌 1'), findsNWidgets(2));
 
-    final fresh = _entry('fresh', '猜你喜欢歌 1');
+    final fresh = _entry('fresh', '另一首歌');
     final container = ProviderScope.containerOf(
       tester.element(find.byType(HomePage)),
     );
     container.read(recentPlaysProvider.notifier).record(fresh);
     await _pumpUi(tester);
-    // The same song now shows in both its shelf and 最近播放.
-    expect(find.text('猜你喜欢歌 1'), findsNWidgets(2));
+    // The recorded song shows up in 最近播放; the radar keeps its own
+    // recommendations (a same-name radar track would be excluded by song key).
+    expect(find.text('另一首歌'), findsOneWidget);
+    expect(find.text('雷达歌 1'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('home-quick-playlists')));
     await _pumpUi(tester);
@@ -144,6 +155,12 @@ class _HomeMusicApi extends MusicApi {
         name: '热歌榜',
         source: source,
       ),
+      LeaderboardSummary(
+        id: '${source.code}__2',
+        boardId: '2',
+        name: '新歌榜',
+        source: source,
+      ),
     ];
   }
 
@@ -153,6 +170,17 @@ class _HomeMusicApi extends MusicApi {
     required String boardId,
     int? maxTracks,
   }) async {
+    if (boardId == '2') {
+      return PlaylistInfo(
+        id: boardId,
+        name: '新歌榜',
+        source: source,
+        tracks: [
+          _music('new-1', '新歌 1', '歌手戊'),
+          _music('new-2', '新歌 2', '歌手己'),
+        ],
+      );
+    }
     return PlaylistInfo(
       id: boardId,
       name: '热歌榜',
@@ -165,6 +193,24 @@ class _HomeMusicApi extends MusicApi {
   }
 
   @override
+  Future<List<PlaylistSummary>> featuredPlaylists({
+    required MusicSource source,
+    int page = 1,
+    int limit = 20,
+    String? categoryId,
+    String? tagId,
+  }) async {
+    return [
+      PlaylistSummary(
+        id: 'pl-1',
+        name: '精选歌单 1',
+        source: source,
+        creator: '网易云音乐',
+      ),
+    ];
+  }
+
+  @override
   Future<SearchResponse> searchMusic({
     required String keyword,
     required MusicSource source,
@@ -173,8 +219,8 @@ class _HomeMusicApi extends MusicApi {
   }) async {
     return SearchResponse(
       list: [
-        _music('guess-1', '猜你喜欢歌 1', '歌手丙'),
-        _music('guess-2', '猜你喜欢歌 2', '歌手丁'),
+        _music('radar-1', '雷达歌 1', '歌手丙'),
+        _music('radar-2', '雷达歌 2', '歌手丁'),
       ],
       page: page,
       limit: limit,

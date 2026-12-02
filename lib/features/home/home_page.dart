@@ -2,15 +2,19 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/ui/app_refresh_indicator.dart';
+import '../../core/ui/app_toast.dart';
 import '../../theme/app_motion.dart';
 import '../downloads/download_history_store.dart';
 import '../player/player_controller.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/widgets/scrolling_page_header.dart';
+import '../songs/liked_songs_store.dart';
 import 'home_feed.dart';
 import 'recent_plays_store.dart';
+import 'widgets/home_playlist_rail.dart';
 import 'widgets/home_quick_actions.dart';
 import 'widgets/home_search_capsule.dart';
 import 'widgets/home_track_rail.dart';
@@ -59,18 +63,33 @@ class _HomePageState extends ConsumerState<HomePage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final shelfCount = homeShelfCountForWidth(constraints.maxWidth);
+        // Wide screens center the content at ~1080px instead of stretching
+        // the shelves edge to edge; phones keep the 16px side margin.
+        final hPad = max(16.0, (constraints.maxWidth - 1080) / 2);
         return AppRefreshIndicator(
           onRefresh: () async {
             ref.invalidate(dailyPicksProvider(shelfCount));
-            ref.invalidate(guessYouLikeProvider(shelfCount));
+            ref.invalidate(radarPicksProvider(shelfCount));
+            ref.invalidate(newSongsProvider(shelfCount));
+            ref.invalidate(featuredPlaylistsHomeProvider(shelfCount));
+            ref.invalidate(topPlayedProvider(shelfCount));
             setState(_shuffleSubtitle);
             await Future.wait([
               ref
                   .read(dailyPicksProvider(shelfCount).future)
-                  .catchError((_) => const <DownloadHistoryEntry>[]),
+                  .then((_) {}, onError: (_) {}),
               ref
-                  .read(guessYouLikeProvider(shelfCount).future)
-                  .catchError((_) => const <DownloadHistoryEntry>[]),
+                  .read(radarPicksProvider(shelfCount).future)
+                  .then((_) {}, onError: (_) {}),
+              ref
+                  .read(newSongsProvider(shelfCount).future)
+                  .then((_) {}, onError: (_) {}),
+              ref
+                  .read(featuredPlaylistsHomeProvider(shelfCount).future)
+                  .then((_) {}, onError: (_) {}),
+              ref
+                  .read(topPlayedProvider(shelfCount).future)
+                  .then((_) {}, onError: (_) {}),
             ]);
           },
           child: CustomScrollView(
@@ -81,7 +100,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             slivers: [
               const SliverToBoxAdapter(child: ScrollHeaderSpacer()),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, padding),
+                padding: EdgeInsets.fromLTRB(hPad, 12, hPad, padding),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     Text(
@@ -103,7 +122,10 @@ class _HomePageState extends ConsumerState<HomePage> {
                     const HomeQuickActions(),
                     const SizedBox(height: 20),
                     _DailyPicksSection(shelfCount: shelfCount),
-                    _GuessYouLikeSection(shelfCount: shelfCount),
+                    _RadarSection(shelfCount: shelfCount),
+                    _NewSongsSection(shelfCount: shelfCount),
+                    _FeaturedPlaylistsSection(shelfCount: shelfCount),
+                    _TopPlayedSection(shelfCount: shelfCount),
                     const _RecentPlaysSection(),
                   ]),
                 ),
@@ -125,12 +147,14 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
+/// One header action: a small text button on the right of the title.
+typedef _SectionAction = ({String label, VoidCallback onTap});
+
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, this.action, this.onAction});
+  const _SectionHeader({required this.title, this.actions = const []});
 
   final String title;
-  final String? action;
-  final VoidCallback? onAction;
+  final List<_SectionAction> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -147,15 +171,15 @@ class _SectionHeader extends StatelessWidget {
               ),
             ),
           ),
-          if (action != null)
+          for (final action in actions)
             TextButton(
-              onPressed: onAction,
+              onPressed: action.onTap,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 minimumSize: const Size(0, 32),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: Text(action!, style: const TextStyle(fontSize: 12.5)),
+              child: Text(action.label, style: const TextStyle(fontSize: 12.5)),
             ),
         ],
       ),
@@ -184,8 +208,9 @@ class _DailyPicksSection extends ConsumerWidget {
             children: [
               _SectionHeader(
                 title: '每日推荐',
-                action: '播放全部',
-                onAction: () => _play(ref, entries, 0),
+                actions: [
+                  (label: '播放全部', onTap: () => _play(ref, entries, 0)),
+                ],
               ),
               HomeTrackRail(
                 entries: entries,
@@ -199,29 +224,218 @@ class _DailyPicksSection extends ConsumerWidget {
   }
 }
 
-class _GuessYouLikeSection extends ConsumerWidget {
-  const _GuessYouLikeSection({required this.shelfCount});
+class _RadarSection extends ConsumerStatefulWidget {
+  const _RadarSection({required this.shelfCount});
+
+  final int shelfCount;
+
+  @override
+  ConsumerState<_RadarSection> createState() => _RadarSectionState();
+}
+
+class _RadarSectionState extends ConsumerState<_RadarSection> {
+  var _loadingMore = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final radar = ref.watch(radarPicksProvider(widget.shelfCount));
+    return radar.when(
+      loading: () => const _ShelfLoading(title: '衍生雷达'),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (entries) {
+        if (entries.isEmpty) return const SizedBox.shrink();
+        final notifier = ref.read(
+          radarPicksProvider(widget.shelfCount).notifier,
+        );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 22),
+          child: Column(
+            key: const ValueKey('home-radar'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _SectionHeader(
+                title: '衍生雷达',
+                actions: [
+                  (label: '换一批', onTap: notifier.refreshSeeds),
+                  (label: '播放全部', onTap: () => _play(ref, entries, 0)),
+                  (
+                    label: '存为歌单',
+                    onTap: () => _saveRadarAsPlaylist(notifier),
+                  ),
+                ],
+              ),
+              HomeTrackRail(
+                entries: entries,
+                onPlay: (index) => _play(ref, entries, index),
+                onDislike: (index) => _dislikeRadarSong(notifier, entries[index]),
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: TextButton(
+                  onPressed: _loadingMore
+                      ? null
+                      : () => _loadMoreRadar(notifier),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    _loadingMore
+                        ? '加载中...'
+                        : '继续加载更多推荐（已加载 ${entries.length} 首）',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _dislikeRadarSong(
+    RadarNotifier notifier,
+    DownloadHistoryEntry entry,
+  ) async {
+    await notifier.dislike(entry);
+    if (!mounted) return;
+    showAppToast(context, '已跳过「${entry.name}」', type: AppToastType.info);
+  }
+
+  Future<void> _loadMoreRadar(RadarNotifier notifier) async {
+    setState(() => _loadingMore = true);
+    try {
+      final added = await notifier.loadMore();
+      if (!mounted) return;
+      showAppToast(
+        context,
+        added > 0 ? '雷达已补充 $added 首推荐' : '当前种子暂无更多不重复推荐',
+        type: added > 0 ? AppToastType.success : AppToastType.info,
+      );
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _saveRadarAsPlaylist(RadarNotifier notifier) async {
+    final result = await notifier.saveAsPlaylist();
+    if (!mounted) return;
+    if (result == null) {
+      showAppToast(context, '雷达暂无可保存的歌曲', type: AppToastType.info);
+      return;
+    }
+    showAppToast(
+      context,
+      '已存为歌单「${result.name}」，共 ${result.added} 首',
+      type: AppToastType.success,
+    );
+  }
+}
+
+class _NewSongsSection extends ConsumerWidget {
+  const _NewSongsSection({required this.shelfCount});
 
   final int shelfCount;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final picks = ref.watch(guessYouLikeProvider(shelfCount));
-    return picks.when(
-      loading: () => const _ShelfLoading(title: '猜你喜欢'),
+    final songs = ref.watch(newSongsProvider(shelfCount));
+    return songs.when(
+      loading: () => const _ShelfLoading(title: '新歌速递'),
       error: (_, _) => const SizedBox.shrink(),
       data: (entries) {
         if (entries.isEmpty) return const SizedBox.shrink();
         return Padding(
           padding: const EdgeInsets.only(bottom: 22),
           child: Column(
-            key: const ValueKey('home-guess-you-like'),
+            key: const ValueKey('home-new-songs'),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _SectionHeader(title: '猜你喜欢'),
+              const _SectionHeader(title: '新歌速递'),
               HomeTrackRail(
                 entries: entries,
                 onPlay: (index) => _play(ref, entries, index),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FeaturedPlaylistsSection extends ConsumerWidget {
+  const _FeaturedPlaylistsSection({required this.shelfCount});
+
+  final int shelfCount;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lists = ref.watch(featuredPlaylistsHomeProvider(shelfCount));
+    return lists.when(
+      loading: () => const _ShelfLoading(title: '精选歌单'),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (items) {
+        if (items.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 22),
+          child: Column(
+            key: const ValueKey('home-featured-playlists'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(title: '精选歌单'),
+              HomePlaylistRail(
+                playlists: items,
+                onTap: (index) {
+                  final summary = items[index];
+                  context.push(
+                    '/discover/playlists/${summary.source.code}/${summary.id}',
+                    extra: summary,
+                  );
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TopPlayedSection extends ConsumerWidget {
+  const _TopPlayedSection({required this.shelfCount});
+
+  final int shelfCount;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final picks = ref.watch(topPlayedProvider(shelfCount));
+    return picks.when(
+      loading: () => const _ShelfLoading(title: '百听不厌'),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (items) {
+        if (items.isEmpty) return const SizedBox.shrink();
+        final entries = [for (final pick in items) pick.entry];
+        final counts = {
+          for (final pick in items) songIdentityKey(pick.entry): pick.playCount,
+        };
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 22),
+          child: Column(
+            key: const ValueKey('home-top-played'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _SectionHeader(title: '百听不厌'),
+              HomeTrackRail(
+                entries: entries,
+                onPlay: (index) => _play(ref, entries, index),
+                subtitleFor: (entry) {
+                  final singer = entry.singer.trim();
+                  final count = counts[songIdentityKey(entry)] ?? 0;
+                  return singer.isEmpty ? '$count次' : '$singer · $count次';
+                },
               ),
             ],
           ),

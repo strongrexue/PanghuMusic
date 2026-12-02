@@ -44,15 +44,15 @@ void main() {
         'home_daily_picks_kw_v2_c36',
       );
       expect(
-        homeGuessCacheKey(MusicSource.kw, 'fp', 12),
-        'home_guess_kw_fp_c12',
+        homeRadarCacheKey(MusicSource.kw, 'fp', 12),
+        'home_radar_kw_fp_c12',
       );
       expect(
-        homeGuessCacheKey(MusicSource.kw, 'fp', 36),
-        'home_guess_kw_fp_c36',
+        homeRadarCacheKey(MusicSource.kw, 'fp', 36),
+        'home_radar_kw_fp_c36',
       );
-      expect(homeGuessLastKey(MusicSource.kw, 12), 'home_guess_last_kw_c12');
-      expect(homeGuessLastKey(MusicSource.kw, 36), 'home_guess_last_kw_c36');
+      expect(homeRadarLastKey(MusicSource.kw, 12), 'home_radar_last_kw_c12');
+      expect(homeRadarLastKey(MusicSource.kw, 36), 'home_radar_last_kw_c36');
     });
   });
 

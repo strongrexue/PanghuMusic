@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import '../../core/models/music_info.dart';
 import '../downloads/download_history_entry.dart';
 
-/// Pure selection logic for the home shelves （每日推荐 / 猜你喜欢）, split out
+/// Pure selection logic for the home shelves （每日推荐 / 衍生雷达）, split out
 /// of home_feed.dart so it can be unit-tested without providers or network.
 
 final RegExp _artistSplitPattern = RegExp(r'[、,，/&·]');
@@ -49,7 +49,7 @@ List<MapEntry<String, double>> rankArtists(Map<String, double> weights) {
   return [for (final index in order) entries[index]];
 }
 
-/// Stable fingerprint of the taste profile, used as the 猜你喜欢 cache key:
+/// Stable fingerprint of the taste profile, used as the 衍生雷达 cache key:
 /// the same listening history always maps to the same cached shelf.
 String artistFingerprint(Map<String, double> weights) {
   final raw = rankArtists(
@@ -212,3 +212,146 @@ List<MusicInfo> filterArtistTracks(List<MusicInfo> tracks, String artist) => [
         !hasNonOriginalMarker(track.name))
       track,
 ];
+
+/// Normalizes a song title for de-duplication, mirroring lx's
+/// `normalizeSongName`: lowercased, spaces/punctuation stripped, and a
+/// trailing version suffix (Live / Remix / 现场 / 伴奏 / 翻唱 …) removed, so
+/// 「晴天 (Live)」 and 「晴天」 count as the same song.
+String normalizeRadarSongName(String name) {
+  var text = name.toLowerCase();
+  text = text.replaceAll(
+    RegExp(
+      r'''[\s\-–—_]*[（(](live|remix|现场|伴奏|纯音乐|demo|翻唱|acoustic|instrumental|off\s*vocal|版)[^）)]*[）)]\s*$''',
+    ),
+    '',
+  );
+  text = text.replaceAll(
+    RegExp(
+      r'''\s*[-–—]\s*(live|remix|现场|伴奏|纯音乐|demo|翻唱|acoustic|instrumental|off\s*vocal)\s*$''',
+    ),
+    '',
+  );
+  text = text.replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
+  return text;
+}
+
+/// lx's dedupe key (`dedupeSongs`): normalized title + lead singer.
+/// Two copies of the same song on different platforms share one key.
+String radarSongKey(String name, String singer) {
+  final names = splitArtistNames(singer);
+  final lead = names.isEmpty ? '' : names.first.toLowerCase();
+  return '${normalizeRadarSongName(name)}::$lead';
+}
+
+String radarSongKeyForEntry(DownloadHistoryEntry entry) =>
+    radarSongKey(entry.name, entry.singer);
+
+/// Reproduces the id the player reports for a queue entry to the stats
+/// service (MediaItem id): online entries are `source:musicId:remote`,
+/// entries with a saved file (or no embedded music) are `entryId:local`.
+String statsSongIdForEntry(DownloadHistoryEntry entry) {
+  final music = entry.musicInfo;
+  final hasLocalFile = entry.savedPath?.trim().isNotEmpty ?? false;
+  if (!hasLocalFile && music != null) {
+    return '${music.source.code}:${music.id}:remote';
+  }
+  return '${entry.id}:local';
+}
+
+/// lx's `interleaveArrays`: round-robin by index across buckets, so no
+/// single bucket (one engine, one board, one source) monopolizes the shelf.
+List<T> interleaveBuckets<T>(List<List<T>> buckets) {
+  final out = <T>[];
+  var maxLen = 0;
+  for (final bucket in buckets) {
+    if (bucket.length > maxLen) maxLen = bucket.length;
+  }
+  for (var index = 0; index < maxLen; index++) {
+    for (final bucket in buckets) {
+      if (index < bucket.length) out.add(bucket[index]);
+    }
+  }
+  return out;
+}
+
+/// Draws radar seeds the lx way (`collectAutoSeeds` +
+/// `pickRepresentativeSeeds`): the currently playing song first, then a
+/// deterministic (per [nonce]) shuffle of liked + recent, preferring liked
+/// songs and keeping the first three picks on different artists when
+/// possible. Deterministic per nonce so the fingerprint cache stays valid
+/// until 换一批 bumps the nonce. One deliberate adaptation: lx has no fill
+/// pass, so a pool with only one or two artists yields only one or two
+/// seeds; here a second pass tops the list up to [maxSeeds] (still deduped
+/// by track key) so a narrow taste does not starve the engines.
+List<DownloadHistoryEntry> pickRadarSeeds({
+  required DownloadHistoryEntry? current,
+  required List<DownloadHistoryEntry> liked,
+  required List<DownloadHistoryEntry> recent,
+  required int nonce,
+  int maxSeeds = 5,
+}) {
+  if (maxSeeds <= 0) return const [];
+  final random = math.Random(nonce);
+  final pool = [...liked, ...recent]..shuffle(random);
+  final valid = <DownloadHistoryEntry>[
+    ?current,
+    ...pool,
+  ].where((entry) => entry.name.trim().isNotEmpty).toList(growable: false);
+  if (valid.isEmpty) return const [];
+  final lovedKeys = <String>{
+    for (final entry in liked) radarSongKeyForEntry(entry),
+  };
+  final headEnd = math.max(3, (valid.length * 0.3).ceil());
+  final loved = valid
+      .where((entry) => lovedKeys.contains(radarSongKeyForEntry(entry)))
+      .toList()
+    ..shuffle(random);
+  final head = valid.take(headEnd).toList()..shuffle(random);
+  final tail = valid.skip(headEnd).toList()..shuffle(random);
+  final shuffled = [...valid]..shuffle(random);
+  final candidates = [
+    ...loved.take(2),
+    ...head.take(3),
+    ...tail.take(2),
+    ...shuffled,
+  ];
+  final picked = <DownloadHistoryEntry>[];
+  final seenTracks = <String>{};
+  final seenArtists = <String>{};
+  for (final entry in candidates) {
+    if (picked.length >= maxSeeds) break;
+    final trackKey = radarSongKeyForEntry(entry);
+    if (!seenTracks.add(trackKey)) continue;
+    final names = splitArtistNames(entry.singer);
+    final artistKey = names.isEmpty ? '' : names.first.toLowerCase();
+    if (artistKey.isNotEmpty &&
+        seenArtists.contains(artistKey) &&
+        picked.length < math.min(maxSeeds, 3)) {
+      continue;
+    }
+    seenArtists.add(artistKey);
+    picked.add(entry);
+  }
+  // Fill pass (adaptation, not lx): top up to [maxSeeds] with same-artist
+  // picks when the diversity guard left slots empty. Still deduped by
+  // track key.
+  if (picked.length < maxSeeds) {
+    for (final entry in candidates) {
+      if (picked.length >= maxSeeds) break;
+      if (seenTracks.add(radarSongKeyForEntry(entry))) picked.add(entry);
+    }
+  }
+  return picked;
+}
+
+/// Stable fingerprint of a radar draw, mirroring `artistFingerprint`:
+/// the same seeds + exclusion list always maps to the same cached shelf.
+String radarFingerprint(List<String> seedKeys, List<String> dislikedKeys) {
+  final raw = [...seedKeys, '#', ...dislikedKeys].join('|');
+  var hash = 0x811c9dc5;
+  for (final unit in raw.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return hash.toRadixString(16).padLeft(8, '0');
+}
