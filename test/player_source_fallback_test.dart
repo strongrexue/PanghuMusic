@@ -21,6 +21,8 @@ import 'package:panghu_music/core/services/log_category.dart';
 import 'package:panghu_music/core/storage/settings_store.dart';
 import 'package:panghu_music/features/player/player_audio_handler.dart';
 import 'package:panghu_music/features/player/player_controller.dart';
+import 'package:panghu_music/features/home/recent_plays_store.dart';
+import 'package:panghu_music/features/stats/services/stats_service.dart';
 import 'package:panghu_music/features/downloads/download_history_entry.dart';
 import 'package:panghu_music/features/player/player_session_snapshot.dart';
 import 'package:panghu_music/features/player/player_session_store.dart';
@@ -1375,6 +1377,37 @@ void main() {
     await harness.controller.playFromHistoryQueue(expanded[2], expanded);
     expect(harness.controller.queuePlaylistId, isNull);
   });
+
+  test(
+    'recent plays are recorded only after 30s of cumulative playback',
+    () async {
+      final harness = await _Harness.create(loadFailures: 0);
+      addTearDown(harness.dispose);
+      final entries = _remoteQueue(3);
+      await harness.controller.playFromPlaylistQueue(
+        entries.first,
+        entries,
+      );
+      // Starting a song must not record it immediately.
+      expect(harness.container.read(recentPlaysProvider), isEmpty);
+
+      final trackId = harness.container.read(playerControllerProvider).track?.id;
+      expect(trackId, isNotNull);
+      // The stats 30s event for another song must not record anything.
+      StatsService.instance.onPlayCounted?.call('some-other-song');
+      expect(harness.container.read(recentPlaysProvider), isEmpty);
+
+      // The stats 30s event for the current song records it once.
+      StatsService.instance.onPlayCounted?.call(trackId!);
+      final recorded = harness.container.read(recentPlaysProvider);
+      expect(recorded, hasLength(1));
+      expect(recorded.first.id, entries.first.id);
+
+      // Firing the event again does not duplicate the entry.
+      StatsService.instance.onPlayCounted?.call(trackId!);
+      expect(harness.container.read(recentPlaysProvider), hasLength(1));
+    },
+  );
 }
 
 class _Harness {
@@ -1455,7 +1488,7 @@ class _ScriptedResolver implements MusicUrlResolver {
     final result = await useFirstAvailable<MusicUrl>(
       music: music,
       quality: quality,
-      use: (_, url) async => url,
+      use: (_, url, _) async => url,
     );
     return result.value;
   }
@@ -1468,6 +1501,7 @@ class _ScriptedResolver implements MusicUrlResolver {
     Set<String> excludedSourceIds = const <String>{},
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
+    bool allowCrossPlatform = false,
   }) async {
     requestedQualities.add(quality);
     final failures = <MusicSourceAttemptFailure>[];
@@ -1488,7 +1522,7 @@ class _ScriptedResolver implements MusicUrlResolver {
           url: 'https://audio.test/${source.id}.mp3',
           type: quality,
         );
-        final value = await use(source, url);
+        final value = await use(source, url, music);
         return MusicSourceFallbackResult(
           source: source,
           value: value,

@@ -24,9 +24,11 @@ import '../../core/services/network_type_service.dart';
 import '../../core/services/tagger.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/cover_image_source.dart';
+import '../../core/ui/widgets/quality_option_tile.dart';
 import '../downloads/download_history_store.dart';
 import '../equalizer/equalizer_store.dart';
 import '../home/recent_plays_store.dart';
+import '../stats/services/stats_service.dart';
 import 'bluetooth_lyric_metadata.dart';
 import 'lyric_parser.dart';
 import 'media_item_copy.dart';
@@ -151,6 +153,9 @@ class PlayerController extends StateNotifier<PlayerState>
       ),
       _networkRetryDelay = _ref.read(playbackNetworkRetryIntervalProvider),
       super(const PlayerState()) {
+    // 最近播放只在单曲累计播放满 30 秒时记一次，与 StatsService 的 playCount
+    // 用同一个翻转点（见 StatsService.onPlayCounted），口径一致。
+    StatsService.instance.onPlayCounted = _onSongPlayCounted;
     _audioHandler.bindTransportCallbacks(
       owner: this,
       onPrevious: playPrevious,
@@ -775,16 +780,17 @@ class PlayerController extends StateNotifier<PlayerState>
             quality: selectedQuality,
             excludedSourceIds: excludedSourceIds,
             isCancelled: () => !identical(_requestToken, token),
-            use: (_, resolved) async {
+            allowCrossPlatform: true,
+            use: (_, resolved, resolvedMusic) async {
               if (resolved.url.trim().isEmpty) {
                 throw Exception('音源没有返回播放地址');
               }
               final resolvedQuality = resolved.type ?? selectedQuality;
               final initialTrack = PlayerTrack.fromMusic(
-                music: music,
+                music: resolvedMusic,
                 quality: resolvedQuality,
                 url: resolved.url,
-                coverUrl: music.meta.picUrl,
+                coverUrl: resolvedMusic.meta.picUrl,
               );
               final initialItem = await _mediaItemForTrack(initialTrack);
               if (!identical(_requestToken, token)) {
@@ -816,17 +822,36 @@ class PlayerController extends StateNotifier<PlayerState>
         if (resolvedQuality == selectedQuality) ...excludedSourceIds,
         ...fallback.attemptedSourceIds,
       };
+      // A cross-platform switch plays another platform's copy of the same
+      // song: the track, its source pill and the lyrics must follow it.
+      final playedMusic = fallback.music ?? music;
+      final switchedPlatform = playedMusic.source != music.source;
+      String? switchNotice;
+      if (switchedPlatform) {
+        _currentMusic = playedMusic;
+        switchNotice =
+            '${music.source.label}${qualityName(selectedQuality)}失败，'
+            '已切换到${playedMusic.source.label}'
+            '${qualityName(resolvedQuality, source: playedMusic.source)}';
+        unawaited(
+          _loadLyricsForMusic(
+            playedMusic,
+            token,
+            logPrefix: 'lyric reload after switch',
+          ),
+        );
+      }
       final coverUrl = await coverFuture;
       if (!identical(_requestToken, token)) return false;
 
-      final sourceQualities = fallback.source.qualitiesFor(music.source);
+      final sourceQualities = fallback.source.qualitiesFor(playedMusic.source);
       final track = PlayerTrack.fromMusic(
-        music: music,
+        music: playedMusic,
         quality: resolvedQuality,
         url: resolved.url,
         coverUrl: coverUrl,
         availableQualities: sourceQualities.isEmpty
-            ? music.sortedQualities.map((item) => item.type)
+            ? playedMusic.sortedQualities.map((item) => item.type)
             : sourceQualities,
       );
       final finalItem = await _mediaItemForTrack(
@@ -845,9 +870,10 @@ class PlayerController extends StateNotifier<PlayerState>
         duration: _audioHandler.duration ?? Duration.zero,
         processingState: _mapProcessingState(_audioHandler.processingState),
         error: null,
+        sourceSwitchNotice: switchNotice,
       );
       _logPlayback(
-        'load_ready kind=remote music=${music.source.code}:${music.id} '
+        'load_ready kind=remote music=${playedMusic.source.code}:${playedMusic.id} '
         'resolverSource=${fallback.source.id} quality=${resolvedQuality.code} '
         'attemptedSources=${fallback.attemptedSourceIds.join(',')} '
         'positionMs=${state.position.inMilliseconds} '
@@ -1883,7 +1909,6 @@ class PlayerController extends StateNotifier<PlayerState>
 
   Future<void> _playQueueEntry(DownloadHistoryEntry entry) {
     _pendingRestoredSession = null;
-    _recordRecentPlay(entry);
     final path = entry.savedPath?.trim();
     if (path != null && path.isNotEmpty && isLocalAudioSourceAvailable(path)) {
       if (state.track?.localPath == path) {
@@ -1926,7 +1951,19 @@ class PlayerController extends StateNotifier<PlayerState>
     _persistPositionCheckpoint();
   }
 
-  /// Keeps the home tab's 最近播放 shelf in sync with what actually played.
+  /// StatsService 在单曲累计播放首次满 30 秒时回调（与 playCount 同一翻转点）。
+  /// 只记当前仍在播的那首：点开秒切的歌到不了 30 秒，也就不会进最近播放。
+  void _onSongPlayCounted(String songId) {
+    if (!mounted) return;
+    if (state.track?.id != songId) return;
+    final index = _queueIndex;
+    if (index < 0 || index >= _queue.length) return;
+    _recordRecentPlay(_queue[index]);
+  }
+
+  /// Records [entry] to the home tab's 最近播放 shelf. Only called from
+  /// [_onSongPlayCounted], i.e. after 30s of cumulative playback, so
+  /// tap-and-skip never lands here.
   void _recordRecentPlay(DownloadHistoryEntry entry) {
     try {
       _ref.read(recentPlaysProvider.notifier).record(entry);
@@ -2791,6 +2828,9 @@ class PlayerController extends StateNotifier<PlayerState>
     unawaited(_audioHandler.cancelGrooveShift());
     for (final subscription in _subscriptions) {
       subscription.cancel();
+    }
+    if (StatsService.instance.onPlayCounted == _onSongPlayCounted) {
+      StatsService.instance.onPlayCounted = null;
     }
     super.dispose();
   }
