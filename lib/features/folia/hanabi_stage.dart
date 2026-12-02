@@ -1228,6 +1228,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         stagger: profile.stagger,
         tilt: profile.tilt,
         hardShadow: profile.hardShadow,
+        outline: profile.outline,
         region: (
           cx: profile.region.cx,
           cy: profile.region.cy,

@@ -477,19 +477,26 @@ void _drawAmbientItem(ui.Canvas canvas, HanabiAmbientSpec item) {
   final paint = ui.Paint()
     ..color = item.color.withValues(alpha: item.brightness * item.color.a);
   if (item.distantFirework) {
+    // Blueprint mg/ambient.ts:210-226 renders distant bursts as sprites
+    // with the round dot/glow/star4/streak textures — never squares.
+    // Previously this drew Rect.fromCircle (the circle's bounding square)
+    // as a solid filled square, which read as hard gold/green squares and
+    // diamonds (when rotated) all over the screen. Draw the blueprint's
+    // dot instead: a round soft-edged dot (solid core fading to
+    // transparent, same stops as mg/textures.ts drawDot). A circle is
+    // rotation-invariant, so no save/rotate is needed.
     final r = item.size / 2;
-    if (item.rotation != 0) {
-      canvas.save();
-      canvas.translate(item.x, item.y);
-      canvas.rotate(item.rotation);
-      canvas.drawRect(ui.Rect.fromCircle(center: ui.Offset.zero, radius: r),
-          paint);
-      canvas.restore();
-    } else {
-      canvas.drawRect(
-          ui.Rect.fromCircle(center: ui.Offset(item.x, item.y), radius: r),
-          paint);
-    }
+    final center = ui.Offset(item.x, item.y);
+    final base = item.color.withValues(alpha: item.brightness * item.color.a);
+    final edge = math.max(0.0, 1 - 2 / math.max(1, r));
+    final paint = ui.Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: 1,
+        colors: <Color>[base, base, base.withValues(alpha: 0)],
+        stops: <double>[0, edge, 1],
+      ).createShader(ui.Rect.fromCircle(center: center, radius: r));
+    canvas.drawCircle(center, r, paint);
     return;
   }
   if (item.layer == 0 || item.layer == 1) {

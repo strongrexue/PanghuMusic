@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -129,6 +130,82 @@ void main() {
           returnsNormally);
       expect(
           () => paintHanabiAmbient(canvas, items, front: true), returnsNormally);
+    });
+
+    test('distant fireworks render as round soft dots, not squares',
+        () async {
+      // Blueprint mg/ambient.ts:210-226 renders distant bursts as sprites
+      // with the round dot/glow/star4/streak textures. A square fills the
+      // corners of its bounding box; a round dot leaves them empty. A
+      // square rotated 45 degrees (a diamond) also leaves the corners
+      // empty, so the rotated case is checked on the diagonals instead:
+      // the diamond's edge sits at 0.707r on the diagonal while the
+      // circle still reaches 0.85r there.
+      // Previously _drawAmbientItem drew Rect.fromCircle (a solid square).
+      const canvasSize = Size(300, 200);
+      const radius = 20.0;
+      final items = <HanabiAmbientSpec>[
+        HanabiAmbientSpec(
+          x: 60,
+          y: 100,
+          depth: hanabiAmbientParallax[3],
+          brightness: 1,
+          phase: 0,
+          color: const Color(0xFFFFC760),
+          layer: 3,
+          size: radius * 2,
+          rotation: 0, // axis-aligned: a square would fill the corners
+          distantFirework: true,
+        ),
+        HanabiAmbientSpec(
+          x: 200,
+          y: 100,
+          depth: hanabiAmbientParallax[3],
+          brightness: 1,
+          phase: 0,
+          color: const Color(0xFFFFC760),
+          layer: 3,
+          size: radius * 2,
+          rotation: math.pi / 4, // rotated: a square reads as a diamond
+          distantFirework: true,
+        ),
+      ];
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, canvasSize.width, canvasSize.height),
+        ui.Paint()..color = const Color(0xFF000000),
+      );
+      paintHanabiAmbient(canvas, items, front: false);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(
+        canvasSize.width.toInt(),
+        canvasSize.height.toInt(),
+      );
+      final bytes = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!
+          .buffer
+          .asUint8List();
+      int pixel(int x, int y) {
+        final i = (y * canvasSize.width.toInt() + x) * 4;
+        return bytes[i] + bytes[i + 1] + bytes[i + 2];
+      }
+
+      // Unrotated item (center 60,100): center is lit, corners of the
+      // bounding square stay black for a round dot.
+      expect(pixel(60, 100), greaterThan(100));
+      expect(pixel(78, 118), lessThan(30));
+      expect(pixel(42, 82), lessThan(30));
+      expect(pixel(78, 82), lessThan(30));
+      expect(pixel(42, 118), lessThan(30));
+      // Rotated item (center 200,100): points on the diagonals at 0.85r
+      // stay lit for a circle but fall outside a diamond (edge at 0.707r).
+      expect(pixel(212, 112), greaterThan(30));
+      expect(pixel(188, 88), greaterThan(30));
+      expect(pixel(212, 88), greaterThan(30));
+      expect(pixel(188, 112), greaterThan(30));
+      image.dispose();
     });
   });
 

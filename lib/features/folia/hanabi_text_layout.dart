@@ -128,6 +128,7 @@ class HanabiGlyphPlacement {
     this.shadowScaleX = 1,
     this.shadowScaleY = 1,
     this.shadowAlpha = 0,
+    this.outline = true,
     this.layoutAngle = 0,
     this.enterStartMs = 0,
     this.landedMs = 0,
@@ -194,6 +195,11 @@ class HanabiGlyphPlacement {
   final double shadowScaleX;
   final double shadowScaleY;
   final double shadowAlpha;
+
+  /// True when the shot's preset wants the fat outline layer
+  /// (blueprint lyricText.ts:275: `outline: spec.outline && entry.fat`).
+  /// Defaults to true so legacy placements keep the old behavior.
+  final bool outline;
 
   /// Layout direction / per-glyph absolute timing used by reveal and tests.
   final double layoutAngle;
@@ -1563,6 +1569,10 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   // the shot's preset says so (spec.hardShadow); otherwise no shadow sprite
   // is created at all. Default true keeps existing callers/tests unchanged.
   bool hardShadow = true,
+  // Blueprint lyricText.ts:275 — the fat outline sprite only exists when
+  // the shot's preset says so (spec.outline). Default true keeps existing
+  // callers/tests unchanged.
+  bool outline = true,
   ({double cx, double cy, double w, double h})? region,
 }) {
   if (words.isEmpty || size.width <= 0 || size.height <= 0) {
@@ -2342,6 +2352,7 @@ List<HanabiGlyphPlacement> layoutHanabiText({
         shadowAlpha: hardShadow
             ? math.min(_clamp01(pose.alpha), _clamp01(lagged.alpha))
             : 0,
+        outline: outline,
         layoutAngle: g.angle,
         enterStartMs: (startI * 1000).round(),
         landedMs: (landedI * 1000).round(),
@@ -2643,9 +2654,17 @@ void _drawGlyphLayer(
   canvas.scale(scaleX, scaleY);
   if (clip != null) canvas.clipRect(clip);
   if (outline) {
-    canvas.drawParagraph(paragraph,
-        const Offset(-.045, 0)); // outline layer uses fat glyph approximation
-    canvas.drawParagraph(paragraph, const Offset(.045, 0));
+    // Blueprint OUTLINE_WIDTH = 0.085 (lyricText.ts:63): the outline is a
+    // fat glyph at the SAME position as the main glyph, faked here by two
+    // draws offset by half the fat width. The offsets are in font-size
+    // units and centered on the glyph. Previously they were raw ±0.045px
+    // from the origin, which shifted both copies half a glyph down-right
+    // and read as extra shadow layers.
+    final fat = .045 * size;
+    final cx = -paragraph.maxIntrinsicWidth / 2;
+    final cy = -size / 2;
+    canvas.drawParagraph(paragraph, Offset(cx - fat, cy));
+    canvas.drawParagraph(paragraph, Offset(cx + fat, cy));
   }
   canvas.drawParagraph(paragraph, Offset(-paragraph.maxIntrinsicWidth / 2, -size / 2));
   canvas.restore();
@@ -2697,7 +2716,11 @@ void paintHanabiGlyphs(
         blendMode: BlendMode.srcOver,
       );
     }
-    if (attach > .004) {
+    // Layer 2: fat outline at the SAME position as the main glyph
+    // (blueprint lyricText.ts:505-508 places rig.outline at x, y), only
+    // when the shot's preset wants it (spec.outline). It must not draw an
+    // offset copy: the hard shadow is the only offset layer.
+    if (g.outline && attach > .004) {
       _drawGlyphLayer(
         canvas,
         recorder: recorder,

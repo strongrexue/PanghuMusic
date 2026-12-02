@@ -537,6 +537,256 @@ void main() {
       );
     });
 
+    test('outline false emits no outline layer (blueprint lyricText.ts:275)',
+        () {
+      List<HanabiGlyphDrawOp> paint(List<HanabiGlyphPlacement> glyphs) {
+        final ops = <HanabiGlyphDrawOp>[];
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        addTearDown(() => recorder.endRecording().dispose());
+        paintHanabiGlyphs(
+          canvas,
+          glyphs: glyphs,
+          recorder: ops.add,
+          shadowColor: _palette.ink,
+          outlineColor: _palette.ink,
+        );
+        return ops;
+      }
+
+      List<HanabiGlyphPlacement> layout({required bool outline}) =>
+          layoutHanabiText(
+            words: _words(),
+            layout: HanabiLayout.center,
+            nowMs: 2000,
+            size: _size,
+            seed: _seed,
+            palette: _palette,
+            enter: HanabiEnterFx.pop,
+            sing: HanabiSingFx.none,
+            exit: HanabiExitFx.ascend,
+            outline: outline,
+          );
+
+      // Control: with the outline on, the fat outline layer is drawn.
+      final withOutline = layout(outline: true);
+      expect(withOutline, isNotEmpty);
+      expect(
+        paint(withOutline).where((o) => o.layer == 'outline'),
+        isNotEmpty,
+      );
+      // With the preset's outline off, no glyph carries the outline and
+      // the painter emits no outline layer at all.
+      final withoutOutline = layout(outline: false);
+      expect(withoutOutline, isNotEmpty);
+      expect(
+        withoutOutline.every((g) => g.outline == false),
+        isTrue,
+      );
+      expect(
+        paint(withoutOutline).where((o) => o.layer == 'outline'),
+        isEmpty,
+      );
+    });
+
+    test('single offset shadow: outline sits at main position', () {
+      List<HanabiGlyphDrawOp> paint(List<HanabiGlyphPlacement> glyphs) {
+        final ops = <HanabiGlyphDrawOp>[];
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        addTearDown(() => recorder.endRecording().dispose());
+        paintHanabiGlyphs(
+          canvas,
+          glyphs: glyphs,
+          recorder: ops.add,
+          shadowColor: _palette.ink,
+          outlineColor: _palette.ink,
+        );
+        return ops;
+      }
+
+      final glyphs = layoutHanabiText(
+        words: _words(),
+        layout: HanabiLayout.center,
+        nowMs: 2000,
+        size: _size,
+        seed: _seed,
+        palette: _palette,
+        enter: HanabiEnterFx.pop,
+        sing: HanabiSingFx.none,
+        exit: HanabiExitFx.ascend,
+        hardShadow: true,
+        outline: true,
+      );
+      expect(glyphs, isNotEmpty);
+      final ops = paint(glyphs);
+      final byGlyph = <int, List<HanabiGlyphDrawOp>>{};
+      for (final o in ops) {
+        (byGlyph[o.glyphIndex] ??= <HanabiGlyphDrawOp>[]).add(o);
+      }
+      for (final entry in byGlyph.entries) {
+        final main = entry.value.firstWhere((o) => o.layer == 'main');
+        final outline = entry.value.firstWhere((o) => o.layer == 'outline');
+        // The fat outline is at the SAME position as the main glyph
+        // (blueprint lyricText.ts:505-508 places rig.outline at x, y);
+        // it must not read as a second shadow.
+        expect(outline.position.dx, closeTo(main.position.dx, 1e-6));
+        expect(outline.position.dy, closeTo(main.position.dy, 1e-6));
+        // The hard shadow is the ONLY layer offset from the main glyph,
+        // by the blueprint (0.07, 0.085) x size (lyricText.ts:65-66).
+        final offsetLayers = entry.value.where((o) =>
+            (o.position.dx - main.position.dx).abs() > 1e-6 ||
+            (o.position.dy - main.position.dy).abs() > 1e-6);
+        expect(
+          offsetLayers.map((o) => o.layer),
+          <String>['shadow'],
+          reason: 'glyph ${entry.key} has an extra offset copy',
+        );
+        final shadow =
+            entry.value.firstWhere((o) => o.layer == 'shadow');
+        final size = glyphs
+            .firstWhere((g) => g.glyphIndex == entry.key)
+            .rigSize;
+        expect(
+          shadow.position.dx - main.position.dx,
+          closeTo(0.07 * size, 1.0),
+        );
+        expect(
+          shadow.position.dy - main.position.dy,
+          closeTo(0.085 * size, 1.0),
+        );
+      }
+    });
+
+    test('no offset shadow copy when hardShadow and outline are off', () {
+      final glyphs = layoutHanabiText(
+        words: _words(),
+        layout: HanabiLayout.center,
+        nowMs: 2000,
+        size: _size,
+        seed: _seed,
+        palette: _palette,
+        enter: HanabiEnterFx.pop,
+        sing: HanabiSingFx.none,
+        exit: HanabiExitFx.ascend,
+        hardShadow: false,
+        outline: false,
+      );
+      expect(glyphs, isNotEmpty);
+      final ops = <HanabiGlyphDrawOp>[];
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      addTearDown(() => recorder.endRecording().dispose());
+      paintHanabiGlyphs(
+        canvas,
+        glyphs: glyphs,
+        recorder: ops.add,
+        shadowColor: _palette.ink,
+        outlineColor: _palette.ink,
+      );
+      expect(ops.where((o) => o.layer == 'shadow'), isEmpty);
+      expect(ops.where((o) => o.layer == 'outline'), isEmpty);
+      // Every remaining op sits at its glyph's main position.
+      final mains = <int, Offset>{};
+      for (final o in ops) {
+        if (o.layer == 'main') mains[o.glyphIndex] = o.position;
+      }
+      for (final o in ops) {
+        final main = mains[o.glyphIndex]!;
+        expect(o.position.dx, closeTo(main.dx, 1e-6));
+        expect(o.position.dy, closeTo(main.dy, 1e-6));
+      }
+    });
+
+    test(
+        'rendered dark pixels stay within a thin rim of the glyph (no half-glyph ghost)',
+        () async {
+      // Raster-level check: the outline fat draws live inside
+      // _drawGlyphLayer, invisible to the op recorder. Before the fix the
+      // outline copies sat half a glyph down-right and read as extra
+      // shadow layers; after the fix the only dark pixels are the small
+      // hard-shadow offset (0.07/0.085 x size) and the centered fat rim
+      // (0.045 x size). Mid-grey background separates the white glyph
+      // from the dark ink copies.
+      const canvasSize = Size(600, 400);
+      final glyphs = layoutHanabiText(
+        words: <KaraokeWordTiming>[
+          KaraokeWordTiming(text: '花', startMs: 1000, endMs: 3000),
+        ],
+        layout: HanabiLayout.center,
+        nowMs: 2000,
+        size: canvasSize,
+        seed: _seed,
+        palette: _palette,
+        enter: HanabiEnterFx.pop,
+        sing: HanabiSingFx.none,
+        exit: HanabiExitFx.ascend,
+        hardShadow: true,
+        outline: true,
+      );
+      expect(glyphs, isNotEmpty);
+      final glyphSize = glyphs.first.rigSize;
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, canvasSize.width, canvasSize.height),
+        ui.Paint()..color = const Color(0xFF808080),
+      );
+      paintHanabiGlyphs(
+        canvas,
+        glyphs: glyphs,
+        shadowColor: _palette.ink,
+        outlineColor: _palette.ink,
+      );
+      final picture = recorder.endRecording();
+      addTearDown(picture.dispose);
+      final image = await picture.toImage(
+        canvasSize.width.toInt(),
+        canvasSize.height.toInt(),
+      );
+      addTearDown(image.dispose);
+      final bytes = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!
+          .buffer
+          .asUint8List();
+      var whiteMinX = 1 << 30;
+      var whiteMaxX = -1;
+      var whiteMinY = 1 << 30;
+      var whiteMaxY = -1;
+      var darkMaxX = -1;
+      var darkMaxY = -1;
+      final w = canvasSize.width.toInt();
+      for (var y = 0; y < canvasSize.height.toInt(); y++) {
+        for (var x = 0; x < w; x++) {
+          final i = (y * w + x) * 4;
+          final r = bytes[i];
+          final g = bytes[i + 1];
+          final b = bytes[i + 2];
+          if (r > 200 && g > 200 && b > 200) {
+            if (x < whiteMinX) whiteMinX = x;
+            if (x > whiteMaxX) whiteMaxX = x;
+            if (y < whiteMinY) whiteMinY = y;
+            if (y > whiteMaxY) whiteMaxY = y;
+          } else if (r < 110 && g < 110 && b < 110) {
+            if (x > darkMaxX) darkMaxX = x;
+            if (y > darkMaxY) darkMaxY = y;
+          }
+        }
+      }
+      expect(whiteMaxX, greaterThanOrEqualTo(0),
+          reason: 'expected a visible white glyph');
+      expect(darkMaxX, greaterThanOrEqualTo(0),
+          reason: 'expected a visible dark shadow copy');
+      // The half-glyph ghost used to sit ~0.5 x size down-right; the
+      // fixed layers stay within 0.3 x size of the white glyph.
+      final margin = 0.3 * glyphSize;
+      expect(darkMaxX, lessThanOrEqualTo(whiteMaxX + margin),
+          reason: 'dark copy extends too far right (ghost?)');
+      expect(darkMaxY, lessThanOrEqualTo(whiteMaxY + margin),
+          reason: 'dark copy extends too far down (ghost?)');
+    });
+
     test('two-line center row spacing is a full pitch (blueprint layout.ts)', () {
       // Blueprint: each row takes half a line pitch before it and half after
       // it, so adjacent baselines sit a full pitch apart. With emphasis 0
