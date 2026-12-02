@@ -35,7 +35,7 @@ if [ "${FORCE:-0}" != "1" ] && [ -d "$XCF" ]; then
 fi
 
 # cargo 不存在就装 rustup；vendored 的 rust-toolchain.toml 会让 cargo
-# 在首次运行时自动装 1.97.1 工具链。
+# 在首次运行时自动装 1.94.1 工具链。
 if ! command -v cargo >/dev/null 2>&1; then
   if [ -f "$HOME/.cargo/bin/cargo" ]; then
     export PATH="$HOME/.cargo/bin:$PATH"
