@@ -430,6 +430,7 @@ class BassPlayerPlugin :
         var openedDescriptor: ParcelFileDescriptor? = null
         var progressive: ProgressiveHttpSource? = null
         var requestToken: Any? = null
+        var networkErrorCode = 0
         val handle = try {
             if (!isRemote) grooveShift.load(source) else when (scheme) {
                 "http", "https", "ftp" -> {
@@ -445,7 +446,7 @@ class BassPlayerPlugin :
                         else -> {
                             requestToken = Any()
                             pendingNetworkRequest = requestToken
-                            withShortNetworkPrebuffer(shortNetworkPrebuffer) {
+                            val (created, errorCode) = withShortNetworkPrebuffer(shortNetworkPrebuffer) {
                                 createNetworkStream(
                                     format,
                                     urlWithHeaders(source, headers),
@@ -454,6 +455,8 @@ class BassPlayerPlugin :
                                     generation,
                                 )
                             }
+                            networkErrorCode = errorCode
+                            created
                         }
                     }
                 }
@@ -492,7 +495,10 @@ class BassPlayerPlugin :
             throw BassFailure(CANCELLED, "load", "load cancelled")
         }
         if (handle == 0) {
-            val code = BASS.BASS_ErrorGetCode()
+            // Prefer the code captured at stream creation: the network path
+            // restores a BASS config afterwards, which resets the thread
+            // error code to BASS_OK and would report the failure as 0.
+            val code = if (networkErrorCode != 0) networkErrorCode else BASS.BASS_ErrorGetCode()
             openedDescriptor?.close()
             processingState = STATE_ERROR
             emitSnapshot()
@@ -1608,18 +1614,30 @@ class BassPlayerPlugin :
         engineHandler.post { tracePlayback(if (available) "network_available" else "network_lost", emptyMap()) }
     }
 
-    private inline fun withShortNetworkPrebuffer(enabled: Boolean, openStream: () -> Int): Int {
-        if (!enabled) return openStream()
+    // Returns the stream handle plus the BASS error code captured right after
+    // the stream creation, so callers can report the real failure. A
+    // successful BASS_SetConfig resets this thread's error code to BASS_OK,
+    // so reading it after the finally below would hide the failure as 0.
+    private inline fun withShortNetworkPrebuffer(
+        enabled: Boolean,
+        openStream: () -> Int,
+    ): Pair<Int, Int> {
+        if (!enabled) {
+            val handle = openStream()
+            return handle to if (handle == 0) BASS.BASS_ErrorGetCode() else 0
+        }
         val option = BASS.BASS_CONFIG_NET_BUFFER or BASS.BASS_CONFIG_THREAD
         val previous = BASS.BASS_GetConfig(option)
         val bufferMs = SHORT_NETWORK_PREBUFFER_MS * 100 / NETWORK_PREBUFFER_PERCENT
         if (previous < 0 || !BASS.BASS_SetConfig(option, bufferMs)) {
             Log.w(TAG, "Unable to set short network prebuffer: ${BASS.BASS_ErrorGetCode()}")
-            return openStream()
+            val handle = openStream()
+            return handle to if (handle == 0) BASS.BASS_ErrorGetCode() else 0
         }
         // BASS captures the buffer length when the stream is created.
         return try {
-            openStream()
+            val handle = openStream()
+            handle to if (handle == 0) BASS.BASS_ErrorGetCode() else 0
         } finally {
             BASS.BASS_SetConfig(option, previous)
         }
