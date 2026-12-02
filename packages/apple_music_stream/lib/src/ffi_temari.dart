@@ -25,12 +25,15 @@ typedef _DecryptDart = int Function(
 );
 typedef _DestroyDart = void Function(Pointer<Void>);
 
-/// Minimal Windows binding for the Temari cdylib.
+/// Minimal FFI binding for the Temari cdylib.
 ///
-/// The library is shipped in `windows/x64/temari.dll` and copied next to the
-/// runner executable by `windows/runner/CMakeLists.txt`.
-final class WindowsTemariTemplate {
-  WindowsTemariTemplate._(this._handle);
+/// Windows: the library is shipped in `windows/x64/temari.dll` and copied
+/// next to the runner executable by `windows/runner/CMakeLists.txt`.
+/// iOS: the library is built from `temari/` (vendored Rust source) into
+/// `Temari.xcframework` by `tool/build_temari_ios.sh` and embedded in the app
+/// bundle by `ios/apple_music_stream.podspec`, so it opens by framework path.
+final class FfiTemariTemplate {
+  FfiTemariTemplate._(this._handle);
 
   final Pointer<Void> _handle;
   bool _closed = false;
@@ -42,24 +45,37 @@ final class WindowsTemariTemplate {
 
   static void _load() {
     if (_library != null) return;
-    final executable = Platform.resolvedExecutable;
-    final separator = Platform.pathSeparator;
-    final cut = executable.lastIndexOf(separator);
-    final candidates = <String>[
-      if (cut >= 0) '${executable.substring(0, cut + 1)}temari.dll',
-      'temari.dll',
-    ];
     DynamicLibrary? library;
-    for (final candidate in candidates) {
+    if (Platform.isIOS) {
+      // Embedded dynamic framework: dlopen resolves the framework path
+      // against the app bundle's Frameworks directory.
       try {
-        library = DynamicLibrary.open(candidate);
-        break;
+        library = DynamicLibrary.open('Temari.framework/Temari');
       } catch (_) {}
-    }
-    if (library == null) {
-      throw WindowsAppleStreamException(
-        'Temari 原生库不可用: ${candidates.first}',
-      );
+      if (library == null) {
+        throw const AppleStreamException(
+          'Temari 原生库不可用: Temari.xcframework 未嵌入应用（构建时需先跑 tool/build_temari_ios.sh）',
+        );
+      }
+    } else {
+      final executable = Platform.resolvedExecutable;
+      final separator = Platform.pathSeparator;
+      final cut = executable.lastIndexOf(separator);
+      final candidates = <String>[
+        if (cut >= 0) '${executable.substring(0, cut + 1)}temari.dll',
+        'temari.dll',
+      ];
+      for (final candidate in candidates) {
+        try {
+          library = DynamicLibrary.open(candidate);
+          break;
+        } catch (_) {}
+      }
+      if (library == null) {
+        throw AppleStreamException(
+          'Temari 原生库不可用: ${candidates.first}',
+        );
+      }
     }
     _library = library;
     _fromJson = library.lookupFunction<_FromJsonNative, _FromJsonDart>(
@@ -73,11 +89,11 @@ final class WindowsTemariTemplate {
     );
   }
 
-  factory WindowsTemariTemplate.fromJson(String json) {
+  factory FfiTemariTemplate.fromJson(String json) {
     _load();
     final bytes = utf8.encode(json);
     if (bytes.isEmpty) {
-      throw const WindowsAppleStreamException('Temari 模板为空');
+      throw const AppleStreamException('Temari 模板为空');
     }
     final input = malloc<Uint8>(bytes.length + 1);
     try {
@@ -87,9 +103,9 @@ final class WindowsTemariTemplate {
       input[bytes.length] = 0;
       final handle = _fromJson!(input.cast<Char>(), bytes.length);
       if (handle == nullptr) {
-        throw const WindowsAppleStreamException('Temari 模板解析失败');
+        throw const AppleStreamException('Temari 模板解析失败');
       }
-      return WindowsTemariTemplate._(handle);
+      return FfiTemariTemplate._(handle);
     } finally {
       malloc.free(input);
     }
@@ -97,7 +113,7 @@ final class WindowsTemariTemplate {
 
   Uint8List decrypt(Uint8List cipher) {
     if (_closed) {
-      throw const WindowsAppleStreamException('Temari 模板已释放');
+      throw const AppleStreamException('Temari 模板已释放');
     }
     if (cipher.isEmpty) return Uint8List(0);
     _load();
@@ -114,7 +130,7 @@ final class WindowsTemariTemplate {
         output,
       );
       if (written != cipher.length) {
-        throw const WindowsAppleStreamException('Temari 样本解密长度不符');
+        throw const AppleStreamException('Temari 样本解密长度不符');
       }
       return Uint8List.fromList(output.asTypedList(cipher.length));
     } finally {
@@ -132,9 +148,9 @@ final class WindowsTemariTemplate {
   }
 }
 
-/// Thrown for Windows-only preparation errors.
-final class WindowsAppleStreamException implements Exception {
-  const WindowsAppleStreamException(this.message, [this.timings]);
+/// Thrown for FFI preparation errors.
+final class AppleStreamException implements Exception {
+  const AppleStreamException(this.message, [this.timings]);
 
   final String message;
   final Map<String, Object?>? timings;

@@ -3,11 +3,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:apple_music_stream/apple_music_stream.dart'
-    show readExactly, windowsTemplatePayload;
+    show readExactly, ffiTemplatePayload;
+import 'package:apple_music_stream/src/ffi_temari.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('Windows Apple fragment reader does not listen twice', () async {
+  test('FFI Apple fragment reader does not listen twice', () async {
     final controller = StreamController<List<int>>();
     Future<void>.microtask(() async {
       controller.add(<int>[1, 2, 3]);
@@ -33,7 +34,7 @@ void main() {
       },
     });
     final payload = jsonDecode(
-      windowsTemplatePayload(response, service: 'ceru'),
+      ffiTemplatePayload(response, service: 'ceru'),
     ) as Map<String, dynamic>;
     expect(payload, <String, dynamic>{
       'adamId': '0',
@@ -51,7 +52,7 @@ void main() {
       },
     });
     expect(
-      jsonDecode(windowsTemplatePayload(response, service: 'ikun')),
+      jsonDecode(ffiTemplatePayload(response, service: 'ikun')),
       <String, dynamic>{
         'template': <String, dynamic>{'fake': 'template'},
       },
@@ -64,7 +65,7 @@ void main() {
       'ctx': 'FAKE-CTX',
     });
     expect(
-      jsonDecode(windowsTemplatePayload(response, service: 'ceru')),
+      jsonDecode(ffiTemplatePayload(response, service: 'ceru')),
       <String, dynamic>{
         'contentKey': 'FAKE-CONTENT-KEY',
         'ctx': 'FAKE-CTX',
@@ -75,11 +76,26 @@ void main() {
   test('Non-200 envelope codes still fail', () {
     final response = jsonEncode(<String, Object?>{'code': 403});
     expect(
-      () => windowsTemplatePayload(response, service: 'ceru'),
+      () => ffiTemplatePayload(response, service: 'ceru'),
       throwsA(isA<Exception>().having(
         (error) => error.toString(),
         'message',
         '卡密无效或已过期',
+      )),
+    );
+  });
+
+  test('FFI Temari loader reports a clear error when the native library is absent', () {
+    // Runs on the Linux test host, where neither temari.dll nor
+    // Temari.framework exists: the loader must fail with a message that
+    // names the missing library instead of a bare DynamicLibrary error.
+    // On iOS the same throw carries the build-script hint.
+    expect(
+      () => FfiTemariTemplate.fromJson('{"ctx":"e30=","state":"e30="}'),
+      throwsA(isA<AppleStreamException>().having(
+        (error) => error.message,
+        'message',
+        contains('Temari 原生库不可用'),
       )),
     );
   });

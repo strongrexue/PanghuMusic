@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# 从 vendored Rust 源码现编 Temari iOS 二进制，打包成 xcframework。
+#
+# 为什么在构建时现编而不是入库：
+#   Temari 是 Rust cdylib（SyngUp/Temari 0.3.1，源码在
+#   packages/apple_music_stream/temari/），iOS 需要 aarch64-apple-ios（真机）
+#   与 aarch64-apple-ios-sim（模拟器）两个切片；预编译二进制不入库，
+#   构建时从源码现编，与 BASS 二进制构建时下载的思路一致。
+#
+# 用法：
+#   bash tool/build_temari_ios.sh            # 编到 packages/apple_music_stream/ios/Frameworks/
+#   FORCE=1 bash tool/build_temari_ios.sh    # 强制重编（默认源码未变时跳过）
+#
+# 要求：macOS + Xcode（iOS SDK）+ 网络（首次装 rustup 工具链）。
+# 产物：packages/apple_music_stream/ios/Frameworks/Temari.xcframework
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CRATE="$ROOT/packages/apple_music_stream/temari"
+OUT="$ROOT/packages/apple_music_stream/ios/Frameworks"
+XCF="$OUT/Temari.xcframework"
+
+# 源码未变且产物已存在就跳过（CI 每次都是干净检出，一定会编）。
+if [ "${FORCE:-0}" != "1" ] && [ -d "$XCF" ]; then
+  if ! find "$CRATE" -type f -newer "$XCF/Info.plist" -print -quit | grep -q .; then
+    echo "[skip] Temari.xcframework 已是最新（源码未变）。强制重编：FORCE=1 bash tool/build_temari_ios.sh"
+    exit 0
+  fi
+fi
+
+# cargo 不存在就装 rustup；vendored 的 rust-toolchain.toml 会让 cargo
+# 在首次运行时自动装 1.97.1 工具链。
+if ! command -v cargo >/dev/null 2>&1; then
+  if [ -f "$HOME/.cargo/bin/cargo" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+  else
+    echo "[fetch] 安装 rustup ..."
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --default-toolchain none --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+fi
+
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+  echo "[build] $target ..."
+  cargo build --release --target "$target" --manifest-path "$CRATE/Cargo.toml"
+done
+
+DEVICE="$CRATE/target/aarch64-apple-ios/release/libtemari.dylib"
+SIM="$CRATE/target/aarch64-apple-ios-sim/release/libtemari.dylib"
+for lib in "$DEVICE" "$SIM"; do
+  [ -f "$lib" ] || { echo "[error] 未生成 $lib"; exit 1; }
+done
+
+# 导出的三个 FFI 符号必须齐全，缺了 Dart 侧 DynamicLibrary.open 当场就起不来。
+for lib in "$DEVICE" "$SIM"; do
+  for sym in tmpl_from_json decrypt_sample_ffi tmpl_destroy; do
+    if ! nm -gU "$lib" | grep -q " _${sym}\$"; then
+      echo "[error] $lib 缺少符号 $sym"
+      exit 1
+    fi
+  done
+done
+
+mkdir -p "$OUT"
+rm -rf "$XCF"
+xcodebuild -create-xcframework \
+  -library "$DEVICE" \
+  -library "$SIM" \
+  -output "$XCF"
+
+echo
+echo "[done] $XCF"
+find "$XCF" -name '*.dylib' | sed 's/^/       /'
+echo "[done] 现在可以执行: cd <项目根> && flutter pub get && (cd ios && pod install)"

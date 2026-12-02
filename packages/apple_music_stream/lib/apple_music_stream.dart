@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
-import 'src/windows_stream.dart';
+import 'src/ffi_stream.dart';
 
-export 'src/windows_mp4.dart'
+export 'src/mp4.dart'
     show
         AppleInitSegment,
         AppleTrackMetadata,
@@ -18,20 +18,24 @@ export 'src/windows_mp4.dart'
         readMp4Box,
         readU32,
         writeU32;
-export 'src/windows_stream.dart'
+export 'src/ffi_stream.dart'
     show
         AppleFragmentSlot,
         AppleTrackHeader,
         AppleTrackIndex,
         buildAppleTrackHeader,
         readExactly,
-        windowsTemplatePayload;
+        ffiTemplatePayload;
 
 class AppleMusicStream {
   const AppleMusicStream._();
 
   static const _channel = MethodChannel('cy_shine_music/apple_music_stream');
-  static final Map<String, WindowsAppleStreamSession> _windowsSessions = {};
+  static final Map<String, FfiAppleStreamSession> _ffiSessions = {};
+
+  /// Windows 与 iOS 走纯 Dart FFI 实现（本地回环服务 + Temari 解密），
+  /// Android 走原生 MethodChannel（Kotlin 实现）。其他平台无实现。
+  static bool get _useFfi => Platform.isWindows || Platform.isIOS;
 
   static Future<String> prepare({
     required String id,
@@ -43,8 +47,8 @@ class AppleMusicStream {
     String? codec,
     void Function(Map<Object?, Object?>)? onTimings,
   }) async {
-    if (Platform.isWindows) {
-      final session = await WindowsAppleStreamSession.prepare(
+    if (_useFfi) {
+      final session = await FfiAppleStreamSession.prepare(
         url: url,
         adamId: adamId,
         keyEndpoint: keyEndpoint,
@@ -53,7 +57,7 @@ class AppleMusicStream {
         codec: codec,
         onTimings: (timings) => onTimings?.call(timings),
       );
-      _windowsSessions[id] = session;
+      _ffiSessions[id] = session;
       return session.url;
     }
     try {
@@ -86,8 +90,8 @@ class AppleMusicStream {
   }
 
   static Future<void> release(String id) async {
-    if (Platform.isWindows) {
-      final session = _windowsSessions.remove(id);
+    if (_useFfi) {
+      final session = _ffiSessions.remove(id);
       await session?.release();
       return;
     }

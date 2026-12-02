@@ -18,3 +18,5 @@ flutter:
       android:
         package: com.cyshine.apple_music_stream
         pluginClass: AppleMusicStreamPlugin
+      ios:
+        pluginClass: AppleMusicStreamPlugin

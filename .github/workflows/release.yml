@@ -192,6 +192,11 @@ jobs:
       - name: Fetch BASS iOS binaries
         run: bash tool/fetch_bass_ios.sh
 
+      # Temari（Apple Music FairPlay 解密）的 iOS 二进制由 Rust 源码现编。
+      # 没有这一步，pod install 会直接报「未找到 Temari iOS 二进制」。
+      - name: Build Temari iOS xcframework
+        run: bash tool/build_temari_ios.sh
+
       # preload.js 在 Android 与 iOS 各有一份，必须是同一份内容。
       - name: Verify preload.js parity
         run: |

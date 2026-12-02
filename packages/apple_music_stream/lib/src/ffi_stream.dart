@@ -4,8 +4,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'windows_mp4.dart';
-import 'windows_temari.dart';
+import 'mp4.dart';
+import 'ffi_temari.dart';
 
 Future<Uint8List> readExactly(Stream<List<int>> source, int length) async {
   final result = BytesBuilder(copy: false);
@@ -153,7 +153,7 @@ final class PreparedAppleTrack {
   final ApplePlaylist playlist;
   final AppleInitSegment init;
   final AppleTrackHeader header;
-  final Map<String, WindowsTemariTemplate> templates;
+  final Map<String, FfiTemariTemplate> templates;
   final HttpClient client;
 
   int get size => header.totalSize;
@@ -166,8 +166,8 @@ final class PreparedAppleTrack {
   }
 }
 
-final class WindowsAppleStreamSession {
-  WindowsAppleStreamSession._(this._server, this._port, this._prepared, this._fetch, this._id);
+final class FfiAppleStreamSession {
+  FfiAppleStreamSession._(this._server, this._port, this._prepared, this._fetch, this._id);
 
   final HttpServer _server;
   final int _port;
@@ -180,7 +180,7 @@ final class WindowsAppleStreamSession {
 
   static const _cacheLimit = 24 * 1024 * 1024;
 
-  static Future<WindowsAppleStreamSession> prepare({
+  static Future<FfiAppleStreamSession> prepare({
     required String url,
     required String adamId,
     required String keyEndpoint,
@@ -199,10 +199,10 @@ final class WindowsAppleStreamSession {
       timings['playlistMs'] = sw.elapsedMilliseconds;
       final playlist = _parsePlaylist(playlistUrl, playlistText);
       if (playlist.segments.length > 2000) {
-        throw const WindowsAppleStreamException('HLS 分片过多');
+        throw const AppleStreamException('HLS 分片过多');
       }
       if (playlist.initializationEnd - playlist.initializationStart > 16 * 1024 * 1024) {
-        throw const WindowsAppleStreamException('HLS 初始化段过大');
+        throw const AppleStreamException('HLS 初始化段过大');
       }
 
       Future<Uint8List> fetch(String uri, int start, int end) =>
@@ -225,7 +225,7 @@ final class WindowsAppleStreamSession {
       timings['indexMs'] = sw.elapsedMilliseconds;
       timings['templateMs'] = sw.elapsedMilliseconds;
       final index = results[0] as AppleTrackIndex;
-      final templates = results[1] as Map<String, WindowsTemariTemplate>;
+      final templates = results[1] as Map<String, FfiTemariTemplate>;
       final header = buildAppleTrackHeader(init, index);
       final prepared = PreparedAppleTrack(
         fileUrl: playlist.fileUrl,
@@ -240,14 +240,14 @@ final class WindowsAppleStreamSession {
           .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
           .join();
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final session = WindowsAppleStreamSession._(server, server.port, prepared, fetch, id);
+      final session = FfiAppleStreamSession._(server, server.port, prepared, fetch, id);
       server.listen(session._handleRequest, onError: (Object error) {});
       onTimings?.call(Map<String, Object?>.from(timings));
       return session;
     } catch (error) {
-      final exception = error is WindowsAppleStreamException
+      final exception = error is AppleStreamException
           ? error
-          : WindowsAppleStreamException('Windows Apple Music 准备失败: $error');
+          : AppleStreamException('Apple Music 准备失败: $error');
       onTimings?.call({
         ...timings,
         'Status': 'Error',
@@ -336,7 +336,7 @@ final class WindowsAppleStreamSession {
   }
 
   Future<Uint8List> read(int start, int length) async {
-    if (_closed) throw const WindowsAppleStreamException('Apple Music 流已释放');
+    if (_closed) throw const AppleStreamException('Apple Music 流已释放');
     if (start < 0 || length <= 0) return Uint8List(0);
     final end = min(start + length, _prepared.size);
     if (start >= end) return Uint8List(0);
@@ -355,7 +355,7 @@ final class WindowsAppleStreamSession {
       final plain = await _loadFragment(slotIndex);
       final offset = position - slot.virtualStart;
       if (offset < 0 || offset >= plain.length) {
-        throw const WindowsAppleStreamException('Apple Music 虚拟样本偏移无效');
+        throw const AppleStreamException('Apple Music 虚拟样本偏移无效');
       }
       final count = min(plain.length - offset, end - position);
       result.setAll(position - start, plain.sublist(offset, offset + count));
@@ -386,17 +386,17 @@ final class WindowsAppleStreamSession {
     final segment = _prepared.playlist.segments[index];
     final template = _prepared.templates[segment.keyUri];
     if (template == null) {
-      throw const WindowsAppleStreamException('缺少 Temari 密钥模板');
+      throw const AppleStreamException('缺少 Temari 密钥模板');
     }
     final data = await _fetch(_prepared.fileUrl, slot.remoteStart, slot.remoteEnd);
     final moof = readMp4Box(data, 0);
     if (moof.type != 'moof') {
-      throw const WindowsAppleStreamException('Apple Music 分片起点不是 moof');
+      throw const AppleStreamException('Apple Music 分片起点不是 moof');
     }
     final info = _parseFragment(data, moof, _prepared.init.trex, _prepared.init.ivSize, slot.remoteStart);
     final plain = _decryptSamples(data, info, template);
     if (plain.length != slot.bytes) {
-      throw const WindowsAppleStreamException('Apple Music 分片解密后长度不符');
+      throw const AppleStreamException('Apple Music 分片解密后长度不符');
     }
     _putCache(index, plain);
     return plain;
@@ -421,7 +421,7 @@ Future<String> _selectVariant(HttpClient client, String url, String? codec) asyn
   final response = await request.close();
   if (response.statusCode != 200) {
     response.drain<void>();
-    throw WindowsAppleStreamException('Apple Music 清单请求失败 (${response.statusCode})');
+    throw AppleStreamException('Apple Music 清单请求失败 (${response.statusCode})');
   }
   final text = await utf8.decoder.bind(response).join();
   final lines = text.split('\n').map((line) => line.trim()).toList();
@@ -446,7 +446,7 @@ Future<String> _selectVariant(HttpClient client, String url, String? codec) asyn
   );
   final resolved = uri.resolve(selected.uri);
   if (resolved.scheme != 'https' || resolved.userInfo.isNotEmpty) {
-    throw const WindowsAppleStreamException('Apple Music HLS 音轨地址无效');
+    throw const AppleStreamException('Apple Music HLS 音轨地址无效');
   }
   return resolved.toString();
 }
@@ -456,7 +456,7 @@ Future<String> _readText(HttpClient client, String url) async {
   final response = await request.close();
   if (response.statusCode != 200) {
     response.drain<void>();
-    throw WindowsAppleStreamException('Apple Music HLS 读取失败 (${response.statusCode})');
+    throw AppleStreamException('Apple Music HLS 读取失败 (${response.statusCode})');
   }
   return utf8.decoder.bind(response).join();
 }
@@ -485,14 +485,14 @@ ApplePlaylist _parsePlaylist(String playlistUrl, String text) {
         final length = int.tryParse(parts[0]);
         final start = parts.length > 1 ? int.tryParse(parts[1]) : 0;
         if (length == null || length <= 0 || start == null || start < 0) {
-          throw const WindowsAppleStreamException('HLS 初始化段字节范围无效');
+          throw const AppleStreamException('HLS 初始化段字节范围无效');
         }
         final rangeStart = start;
         final rangeEnd = start + length;
         final url = base.resolve(uri).toString();
         if ((initStart != null || initLength != null) &&
             (initStart != rangeStart || initLength != length || initUrl != url)) {
-          throw const WindowsAppleStreamException('HLS 中途更换初始化段');
+          throw const AppleStreamException('HLS 中途更换初始化段');
         }
         initStart = rangeStart;
         initLength = length;
@@ -513,7 +513,7 @@ ApplePlaylist _parsePlaylist(String playlistUrl, String text) {
       final length = pendingLength;
       final start = pendingOffset ?? nextOffset;
       if (length == null || length <= 0 || start < 0) {
-        throw const WindowsAppleStreamException('HLS 分片字节范围无效');
+        throw const AppleStreamException('HLS 分片字节范围无效');
       }
       final end = start + length - 1;
       segments.add(AppleSegment(base.resolve(line).toString(), start, end, keyUri));
@@ -524,14 +524,14 @@ ApplePlaylist _parsePlaylist(String playlistUrl, String text) {
     }
   }
   if (segments.isEmpty) {
-    throw const WindowsAppleStreamException('HLS 没有可用的字节分片');
+    throw const AppleStreamException('HLS 没有可用的字节分片');
   }
   final fileUrl = segments.first.uri;
   if (segments.any((segment) => segment.uri != fileUrl)) {
-    throw const WindowsAppleStreamException('暂不支持多个独立音频文件组成的 HLS');
+    throw const AppleStreamException('暂不支持多个独立音频文件组成的 HLS');
   }
   if (initUrl != null && initUrl != fileUrl) {
-    throw const WindowsAppleStreamException('HLS 初始化段与音频分片位于不同文件');
+    throw const AppleStreamException('HLS 初始化段与音频分片位于不同文件');
   }
   return ApplePlaylist(
     fileUrl,
@@ -543,7 +543,7 @@ ApplePlaylist _parsePlaylist(String playlistUrl, String text) {
 
 Future<Uint8List> _fetchRange(HttpClient client, String url, int start, int end) async {
   if (start < 0 || end < start) {
-    throw const WindowsAppleStreamException('无效的 Apple Range');
+    throw const AppleStreamException('无效的 Apple Range');
   }
   final length = end - start + 1;
   final request = await client.getUrl(Uri.parse(url));
@@ -551,7 +551,7 @@ Future<Uint8List> _fetchRange(HttpClient client, String url, int start, int end)
   final response = await request.close();
   if (response.statusCode < 200 || response.statusCode >= 300) {
     response.drain<void>();
-    throw WindowsAppleStreamException('Apple Music 分片请求失败 (${response.statusCode})');
+    throw AppleStreamException('Apple Music 分片请求失败 (${response.statusCode})');
   }
   if (response.statusCode == 206) {
     final contentRange = response.headers.value('content-range') ?? '';
@@ -560,12 +560,12 @@ Future<Uint8List> _fetchRange(HttpClient client, String url, int start, int end)
         int.tryParse(match.group(1)!) != start ||
         int.tryParse(match.group(2)!) != end) {
       response.drain<void>();
-      throw const WindowsAppleStreamException('Apple Music 分片范围不符');
+      throw const AppleStreamException('Apple Music 分片范围不符');
     }
   }
   final bytes = await readExactly(response, length);
   if (bytes.length != length) {
-    throw const WindowsAppleStreamException('Apple Music 分片响应不完整');
+    throw const AppleStreamException('Apple Music 分片响应不完整');
   }
   return bytes;
 }
@@ -576,15 +576,15 @@ Future<Uint8List> _fetchRange(HttpClient client, String url, int start, int end)
 /// `android/src/main/kotlin/.../AppleTrackPreparer.kt`: ikun wraps the template
 /// in `{"code":200,"data":{...}}`, ceru may return either that envelope or a
 /// bare `data` object. The returned string is passed to Temari untouched.
-String windowsTemplatePayload(String text, {required String service}) {
+String ffiTemplatePayload(String text, {required String service}) {
   final decoded = jsonDecode(text);
   final envelope = decoded is Map ? decoded : <Object?, Object?>{};
   final code = envelope['code'];
   if (code is int && code != 200) {
     if (code == 401 || code == 403) {
-      throw const WindowsAppleStreamException('卡密无效或已过期');
+      throw const AppleStreamException('卡密无效或已过期');
     }
-    throw WindowsAppleStreamException('Temari 模板请求失败 (code=$code)');
+    throw AppleStreamException('Temari 模板请求失败 (code=$code)');
   }
   final data = envelope['data'] is Map
       ? envelope['data'] as Map
@@ -592,14 +592,14 @@ String windowsTemplatePayload(String text, {required String service}) {
           ? envelope
           : null;
   if (data is! Map) {
-    throw WindowsAppleStreamException('Temari 模板响应无效: $text');
+    throw AppleStreamException('Temari 模板响应无效: $text');
   }
   // Android hands templateData() to Temari verbatim; the native loader decides
   // which keys it needs. Forward the whole object for ceru's contentKey/ctx.
   return jsonEncode(data);
 }
 
-Future<Map<String, WindowsTemariTemplate>> _loadTemplates({
+Future<Map<String, FfiTemariTemplate>> _loadTemplates({
   required HttpClient client,
   required String keyEndpoint,
   required String card,
@@ -608,10 +608,10 @@ Future<Map<String, WindowsTemariTemplate>> _loadTemplates({
   required ApplePlaylist playlist,
 }) async {
   final endpoint = _serviceEndpoint(keyEndpoint, service);
-  final templates = <String, WindowsTemariTemplate>{};
+  final templates = <String, FfiTemariTemplate>{};
   for (final keyUri in playlist.segments.map((segment) => segment.keyUri).toSet()) {
     if (!keyUri.startsWith('skd://')) {
-      throw const WindowsAppleStreamException('Apple Music 密钥地址不是 skd://');
+      throw const AppleStreamException('Apple Music 密钥地址不是 skd://');
     }
     final musicId = keyUri == 'skd://itunes.apple.com/P000000000/s1/e1' ? '0' : adamId;
     final request = await client.postUrl(endpoint);
@@ -625,13 +625,13 @@ Future<Map<String, WindowsTemariTemplate>> _loadTemplates({
     final response = await request.close();
     final text = await utf8.decoder.bind(response).join();
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const WindowsAppleStreamException('卡密无效或已过期');
+      throw const AppleStreamException('卡密无效或已过期');
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw WindowsAppleStreamException('Temari 模板请求失败 (${response.statusCode})');
+      throw AppleStreamException('Temari 模板请求失败 (${response.statusCode})');
     }
-    templates[keyUri] = WindowsTemariTemplate.fromJson(
-      windowsTemplatePayload(text, service: service),
+    templates[keyUri] = FfiTemariTemplate.fromJson(
+      ffiTemplatePayload(text, service: service),
     );
   }
   return templates;
@@ -643,7 +643,7 @@ Uri _serviceEndpoint(String keyEndpoint, String service) {
       : 'c.wwwweb.top';
   final uri = Uri.parse(keyEndpoint);
   if (uri.scheme != 'https' || uri.host != allowed || uri.userInfo.isNotEmpty) {
-    throw WindowsAppleStreamException('卡密服务地址无效: $keyEndpoint');
+    throw AppleStreamException('卡密服务地址无效: $keyEndpoint');
   }
   return uri;
 }
@@ -669,7 +669,7 @@ Future<AppleTrackIndex> _readTrackIndex(
         final info = _locateFragment(data, trex, ivSize, segment.start);
         if (info != null) {
           if (info.samples.isEmpty) {
-            throw const WindowsAppleStreamException('HLS 分片没有样本');
+            throw const AppleStreamException('HLS 分片没有样本');
           }
           results[position] = _AppleSegmentIndex(segment.start + info.moofStart, info.samples);
           break;
@@ -678,7 +678,7 @@ Future<AppleTrackIndex> _readTrackIndex(
         window = min(window * 4, segment.end - segment.start + 1);
       }
       if (results[position] == null) {
-        throw const WindowsAppleStreamException('HLS 分片头解析失败');
+        throw const AppleStreamException('HLS 分片头解析失败');
       }
     }
   }
@@ -692,12 +692,12 @@ Future<AppleTrackIndex> _readTrackIndex(
     final segment = playlist.segments[i];
     final index = results[i]!;
     if (index.remoteStart < segment.start || index.remoteStart > segment.end) {
-      throw const WindowsAppleStreamException('HLS 分片远端起点无效');
+      throw const AppleStreamException('HLS 分片远端起点无效');
     }
     var bytes = 0;
     for (final sample in index.samples) {
       if (sample.size <= 0) {
-        throw const WindowsAppleStreamException('HLS 分片样本大小无效');
+        throw const AppleStreamException('HLS 分片样本大小无效');
       }
       bytes += sample.size;
       sampleSizes.add(sample.size);
@@ -734,7 +734,7 @@ AppleFragmentInfo? _locateFragment(Uint8List data, TrexTable trex, int ivSize, i
         }
         if (next.type == 'mdat') return _parseFragment(data, box, trex, ivSize, base);
         if (next.type != 'emsg' && next.type != 'prft') {
-          throw WindowsAppleStreamException('HLS 分片里 moof 后面是 ${next.type}');
+          throw AppleStreamException('HLS 分片里 moof 后面是 ${next.type}');
         }
         at = next.end;
       }
@@ -756,14 +756,14 @@ AppleFragmentInfo _parseFragment(
   int base,
 ) {
   if (moof.type != 'moof') {
-    throw const WindowsAppleStreamException('Apple Music 分片起点不是 moof');
+    throw const AppleStreamException('Apple Music 分片起点不是 moof');
   }
   var next = readMp4Box(data, moof.end);
   while (next.type == 'emsg' || next.type == 'prft') {
     next = readMp4Box(data, next.end);
   }
   if (next.type != 'mdat') {
-    throw const WindowsAppleStreamException('moof 后缺少 mdat');
+    throw const AppleStreamException('moof 后缺少 mdat');
   }
   final samples = <AppleFragmentSample>[];
   final allSubsamples = <List<AppleSubsample>>[];
@@ -841,7 +841,7 @@ _TrafInfo _parseTraf(Uint8List data, Mp4Box traf, TrexTable trex, int ivSize) {
               0x100, 0x200, 0x400, 0x800,
             ].where((flag) => flags & flag != 0).length * 4;
         if (fieldBytes == 0 || count > (child.end - at) ~/ fieldBytes) {
-          throw const WindowsAppleStreamException('trun 样本数越界');
+          throw const AppleStreamException('trun 样本数越界');
         }
         final samples = <_MutableSample>[];
         for (var i = 0; i < count; i++) {
@@ -885,7 +885,7 @@ _TrafInfo _parseTraf(Uint8List data, Mp4Box traf, TrexTable trex, int ivSize) {
     if (current.samples.isEmpty || current.samples.every((s) => s.size > 0)) continue;
     final delta = truns[i + 1].dataOffset - current.dataOffset;
     if (delta < 0 || delta % current.samples.length != 0) {
-      throw const WindowsAppleStreamException('trun 样本大小无法推导');
+      throw const AppleStreamException('trun 样本大小无法推导');
     }
     final size = delta ~/ current.samples.length;
     for (final sample in current.samples) {
@@ -911,7 +911,7 @@ List<List<AppleSubsample>> _parseSenc(Uint8List data, Mp4Box box, int sampleCoun
   final flags = readU32(data, at) & 0xffffff;
   final count = readU32(data, at + 4);
   if (count != sampleCount) {
-    throw const WindowsAppleStreamException('senc 与 trun 样本数不一致');
+    throw const AppleStreamException('senc 与 trun 样本数不一致');
   }
   if (flags & 2 == 0) {
     return List<List<AppleSubsample>>.generate(sampleCount, (_) => const <AppleSubsample>[]);
@@ -947,18 +947,18 @@ List<List<AppleSubsample>> _parseSenc(Uint8List data, Mp4Box box, int sampleCoun
     }
     if (valid && offset == bytes.length && result.length == sampleCount) return result;
   }
-  throw const WindowsAppleStreamException('senc 子样本信息解析失败');
+  throw const AppleStreamException('senc 子样本信息解析失败');
 }
 
 List<int> _decryptSamples(
   Uint8List data,
   AppleFragmentInfo info,
-  WindowsTemariTemplate template,
+  FfiTemariTemplate template,
 ) {
   var total = 0;
   for (final sample in info.samples) {
     if (sample.size <= 0 || sample.offset < 0 || sample.offset + sample.size > data.length) {
-      throw const WindowsAppleStreamException('MP4 样本越界');
+      throw const AppleStreamException('MP4 样本越界');
     }
     total += sample.size;
   }
@@ -971,7 +971,7 @@ List<int> _decryptSamples(
     if (patterns.isEmpty) {
       final plain = template.decrypt(cipher);
       if (plain.length != cipher.length) {
-        throw const WindowsAppleStreamException('Temari 样本解密长度不符');
+        throw const AppleStreamException('Temari 样本解密长度不符');
       }
       output.setAll(at, plain);
     } else {
@@ -980,12 +980,12 @@ List<int> _decryptSamples(
         final clearEnd = cursor + pattern.clearBytes;
         final protectedEnd = clearEnd + pattern.protectedBytes;
         if (clearEnd < cursor || protectedEnd < clearEnd || protectedEnd > cipher.length) {
-          throw const WindowsAppleStreamException('子样本范围越界');
+          throw const AppleStreamException('子样本范围越界');
         }
         output.setAll(at + cursor, cipher.sublist(cursor, clearEnd));
         final plain = template.decrypt(cipher.sublist(clearEnd, protectedEnd));
         if (plain.length != protectedEnd - clearEnd) {
-          throw const WindowsAppleStreamException('Temari 样本解密长度不符');
+          throw const AppleStreamException('Temari 样本解密长度不符');
         }
         output.setAll(at + clearEnd, plain);
         cursor = protectedEnd;
@@ -1001,37 +1001,37 @@ List<int> _decryptSamples(
 
 AppleTrackHeader buildAppleTrackHeader(AppleInitSegment init, AppleTrackIndex index) {
   if (index.sampleSizes.isEmpty) {
-    throw const WindowsAppleStreamException('HLS 分片没有样本');
+    throw const AppleStreamException('HLS 分片没有样本');
   }
   if (index.sampleSizes.length != index.sampleDurations.length) {
-    throw const WindowsAppleStreamException('样本大小与时长数量不一致');
+    throw const AppleStreamException('样本大小与时长数量不一致');
   }
   for (final size in index.sampleSizes) {
     if (size <= 0 || size > 0xffffffff) {
-      throw const WindowsAppleStreamException('样本大小无效');
+      throw const AppleStreamException('样本大小无效');
     }
   }
   final sampleBytes = index.sampleSizes.fold(0, (sum, size) => sum + size);
   if (sampleBytes != index.sampleBytes) {
-    throw const WindowsAppleStreamException('曲目样本字节数不一致');
+    throw const AppleStreamException('曲目样本字节数不一致');
   }
   var fragmentBytes = 0;
   for (final fragment in index.fragments) {
     if (fragment.sampleStart != fragmentBytes) {
-      throw const WindowsAppleStreamException('分片样本偏移不连续');
+      throw const AppleStreamException('分片样本偏移不连续');
     }
     fragmentBytes += fragment.bytes;
   }
   if (fragmentBytes != sampleBytes) {
-    throw const WindowsAppleStreamException('分片样本字节数不一致');
+    throw const AppleStreamException('分片样本字节数不一致');
   }
   final durations = List<int>.from(index.sampleDurations);
   if (durations.every((duration) => duration <= 0)) {
-    throw const WindowsAppleStreamException('分片没有样本时长，AAC 也没有可用的帧长');
+    throw const AppleStreamException('分片没有样本时长，AAC 也没有可用的帧长');
   }
   for (final duration in durations) {
     if (duration <= 0 || duration > 0xffffffff) {
-      throw const WindowsAppleStreamException('样本时长无效');
+      throw const AppleStreamException('样本时长无效');
     }
   }
   final trackDuration = durations.fold(0, (sum, duration) => sum + duration);
@@ -1104,7 +1104,7 @@ AppleTrackHeader buildAppleTrackHeader(AppleInitSegment init, AppleTrackIndex in
   final base = init.ftyp.length + probe.length + mdatHeader.length;
   final totalSize = base + sampleBytes;
   if (totalSize > 0xffffffff) {
-    throw const WindowsAppleStreamException('Apple Music 曲目过大，超出 32 位偏移');
+    throw const AppleStreamException('Apple Music 曲目过大，超出 32 位偏移');
   }
   writeU32(mdatHeader, 0, sampleBytes + mdatHeader.length);
   final offsets = <int>[];
@@ -1115,7 +1115,7 @@ AppleTrackHeader buildAppleTrackHeader(AppleInitSegment init, AppleTrackIndex in
   }
   final moov = build(offsets);
   if (moov.length != probe.length) {
-    throw const WindowsAppleStreamException('合成 moov 长度不稳定');
+    throw const AppleStreamException('合成 moov 长度不稳定');
   }
   final fragments = index.fragments
       .map(
@@ -1144,7 +1144,7 @@ AppleTrackHeader buildAppleTrackHeader(AppleInitSegment init, AppleTrackIndex in
 Mp4Box _child(Uint8List data, Mp4Box parent, String type) =>
     mp4Children(data, parent).firstWhere(
       (child) => child.type == type,
-      orElse: () => throw WindowsAppleStreamException('${parent.type} 里没有 $type'),
+      orElse: () => throw AppleStreamException('${parent.type} 里没有 $type'),
     );
 
 Uint8List _fullBox(String type, List<Uint8List> parts) =>
@@ -1162,7 +1162,7 @@ Uint8List _withDuration(Uint8List data, Mp4Box box, int duration) {
   final offset = switch (box.type) {
     'mvhd' || 'mdhd' => box.body + (version == 1 ? 24 : 16),
     'tkhd' => box.body + (version == 1 ? 28 : 20),
-    _ => throw WindowsAppleStreamException('不支持改写 ${box.type} 的时长'),
+    _ => throw AppleStreamException('不支持改写 ${box.type} 的时长'),
   };
   if (version == 1) {
     for (var i = 0; i < 8; i++) {

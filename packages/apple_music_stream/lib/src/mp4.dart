@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-import 'windows_temari.dart';
+import 'ffi_temari.dart';
 
-/// Minimal ISO-BMFF reader used by the Windows Apple Music stream.
+/// Minimal ISO-BMFF reader used by the Apple Music stream.
 final class Mp4Box {
   const Mp4Box(this.type, this.start, this.end, this.body, this.headerSize);
 
@@ -16,13 +16,13 @@ final class Mp4Box {
 Mp4Box readMp4Box(Uint8List data, int start, [int? limit]) {
   final end = limit ?? data.length;
   if (start < 0 || start + 8 > end) {
-    throw const WindowsAppleStreamException('MP4 盒头不完整');
+    throw const AppleStreamException('MP4 盒头不完整');
   }
   var size = readU32(data, start);
   var headerSize = 8;
   if (size == 1) {
     if (start + 16 > end) {
-      throw const WindowsAppleStreamException('MP4 扩展盒头不完整');
+      throw const AppleStreamException('MP4 扩展盒头不完整');
     }
     size = readU64(data, start + 8);
     headerSize = 16;
@@ -30,7 +30,7 @@ Mp4Box readMp4Box(Uint8List data, int start, [int? limit]) {
     size = end - start;
   }
   if (size < headerSize || start + size > end) {
-    throw WindowsAppleStreamException('MP4 盒 ${readAscii(data, start + 4, 4)} 长度无效');
+    throw AppleStreamException('MP4 盒 ${readAscii(data, start + 4, 4)} 长度无效');
   }
   final boxEnd = start + size;
   final type = readAscii(data, start + 4, 4);
@@ -81,14 +81,14 @@ bool isMp4Container(String type) => const {
 
 int readU32(Uint8List data, int at) {
   if (at < 0 || at + 4 > data.length) {
-    throw const WindowsAppleStreamException('MP4 字段越界');
+    throw const AppleStreamException('MP4 字段越界');
   }
   return (data[at] << 24) | (data[at + 1] << 16) | (data[at + 2] << 8) | data[at + 3];
 }
 
 int readU16(Uint8List data, int at) {
   if (at < 0 || at + 2 > data.length) {
-    throw const WindowsAppleStreamException('MP4 字段越界');
+    throw const AppleStreamException('MP4 字段越界');
   }
   return (data[at] << 8) | data[at + 1];
 }
@@ -101,7 +101,7 @@ int readU64(Uint8List data, int at) {
 
 String readAscii(Uint8List data, int start, int length) {
   if (start < 0 || start + length > data.length) {
-    throw const WindowsAppleStreamException('MP4 文本越界');
+    throw const AppleStreamException('MP4 文本越界');
   }
   return String.fromCharCodes(data, start, start + length);
 }
@@ -185,16 +185,16 @@ final class AppleInitSegment {
 AppleInitSegment parseAppleInitSegment(Uint8List data) {
   final ftyp = readMp4Box(data, 0);
   if (ftyp.type != 'ftyp') {
-    throw const WindowsAppleStreamException('HLS 初始化段开头不是 ftyp');
+    throw const AppleStreamException('HLS 初始化段开头不是 ftyp');
   }
   final moov = readMp4Box(data, ftyp.end);
   if (moov.type != 'moov') {
-    throw const WindowsAppleStreamException('HLS 初始化段里没有 moov');
+    throw const AppleStreamException('HLS 初始化段里没有 moov');
   }
   final transformed = Uint8List.fromList(_transformAppleInit(data, moov));
   final metadata = _readTrackMetadata(transformed);
   if (metadata.timescale <= 0) {
-    throw const WindowsAppleStreamException('moov 缺少 mdhd timescale');
+    throw const AppleStreamException('moov 缺少 mdhd timescale');
   }
   return AppleInitSegment(
     ftyp: boxBytes(data, ftyp),
@@ -321,7 +321,7 @@ Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
   }
   if (box.type == 'enca' || box.type == 'encv' || box.type == 'mp4a') {
     if (box.end - box.body < 28) {
-      throw const WindowsAppleStreamException('样本描述不完整');
+      throw const AppleStreamException('样本描述不完整');
     }
     var format = 'mp4a';
     int? audioSpecificConfig;
@@ -361,11 +361,11 @@ Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
   }
   if (box.type == 'stsd') {
     if (box.end - box.body < 8) {
-      throw const WindowsAppleStreamException('stsd 不完整');
+      throw const AppleStreamException('stsd 不完整');
     }
     final entries = mp4Children(data, box, box.body + 8);
     if (entries.isEmpty) {
-      throw const WindowsAppleStreamException('stsd 没有样本描述');
+      throw const AppleStreamException('stsd 没有样本描述');
     }
     final header = Uint8List(8);
     header.setAll(0, boxBytes(data, Mp4Box('raw', box.body, box.body + 4, box.body, 0)));
@@ -389,11 +389,11 @@ int _readAppleIvSize(Uint8List data, Mp4Box moov) {
   final tenc = findMp4Box(data, moov, 'tenc', true);
   if (tenc == null) return 0;
   if (tenc.end - tenc.body < 8) {
-    throw const WindowsAppleStreamException('tenc 不完整');
+    throw const AppleStreamException('tenc 不完整');
   }
   final version = data[tenc.body];
   if (version > 0 && (data[tenc.body + 5] & 0x0f) != 0) {
-    throw const WindowsAppleStreamException('暂不支持跳块加密的 Apple Music 码流');
+    throw const AppleStreamException('暂不支持跳块加密的 Apple Music 码流');
   }
   return data[tenc.body + 7];
 }
@@ -401,19 +401,19 @@ int _readAppleIvSize(Uint8List data, Mp4Box moov) {
 AppleTrackMetadata _readTrackMetadata(Uint8List moov) {
   final root = readMp4Box(moov, 0);
   if (root.type != 'moov') {
-    throw const WindowsAppleStreamException('轨道元数据不在 moov 中');
+    throw const AppleStreamException('轨道元数据不在 moov 中');
   }
   final stsd = findMp4Box(moov, root, 'stsd', true);
   if (stsd == null || stsd.end - stsd.body < 8) {
-    throw const WindowsAppleStreamException('moov 里没有 stsd');
+    throw const AppleStreamException('moov 里没有 stsd');
   }
   final entries = mp4Children(moov, stsd, stsd.body + 8);
   if (entries.isEmpty) {
-    throw const WindowsAppleStreamException('stsd 没有样本描述');
+    throw const AppleStreamException('stsd 没有样本描述');
   }
   final entry = entries.first;
   if (entry.end - entry.body < 28) {
-    throw const WindowsAppleStreamException('样本描述不完整');
+    throw const AppleStreamException('样本描述不完整');
   }
   final sampleRate = readU32(moov, entry.start + 32) >> 16;
   return AppleTrackMetadata(
@@ -428,7 +428,7 @@ int _readTimescale(Uint8List data, Mp4Box moov, String type) {
   final box = type == 'mvhd'
       ? mp4Children(data, moov).firstWhere(
           (child) => child.type == type,
-          orElse: () => throw const WindowsAppleStreamException('moov 缺少 mvhd'),
+          orElse: () => throw const AppleStreamException('moov 缺少 mvhd'),
         )
       : findMp4Box(data, moov, type, true);
   if (box == null || box.end - box.body < 1) return 0;
