@@ -47,6 +47,11 @@ if ! command -v cargo >/dev/null 2>&1; then
   fi
 fi
 
+# rustup 按当前目录向上找 rust-toolchain.toml，--manifest-path 不算。
+# 不 cd 进去就用 runner 默认 1.100.0，产出的 object LLVM 23 太新，
+# Xcode 26.6 的 nm/ld 报 Unknown attribute kind (105)。
+cd "$CRATE"
+
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
