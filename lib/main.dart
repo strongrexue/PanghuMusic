@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'app.dart';
 import 'core/audio/windows_bass_backend.dart';
@@ -22,6 +23,13 @@ import 'features/player/music_home_widget_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // sqflite 只自带 Android / iOS / macOS 的实现；Windows 与 Linux 必须
+  // 用 sqflite_common_ffi，否则听歌统计的数据库打不开
+  //（MissingPluginException），且写入失败被静默吞掉，表现为统计一直没有数据。
+  if (Platform.isWindows || Platform.isLinux) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
   AppLogger.installErrorHandlers();
   try {
     await _startApp();
