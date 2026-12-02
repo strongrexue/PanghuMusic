@@ -3,10 +3,10 @@ import 'package:panghu_music/features/folia/folia_b_group_params.dart';
 
 void main() {
   group('kBGroupParamSpecs', () {
-    test('B 组 9 样式全部有专属 schema', () {
+    test('B 组 7 样式全部有专属 schema', () {
       final expected = <String>{
         'cadenza', 'claddagh', 'cappella', 'monet', 'hanabi', 'tempera',
-        'lumiere', 'pendolo', 'diorama',
+        'pendolo',
       };
       expect(kBGroupParamSpecs.keys.toSet(), expected);
       for (final entry in kBGroupParamSpecs.entries) {

@@ -11,7 +11,7 @@ import 'package:flutter/material.dart';
 //   pixi/bloomFilter.ts:83-105              combine / peak hue-preserving clamp
 //   hanabi/mg/burstPlan.ts:654-663          flash halo + WHITE core
 //   hanabi/mg/fireworks.ts:39-69            flash uses glow texture in additive pool
-// The lumiereScaleMask/LUMIERE_NEUTRAL_OFFSET lines at pixi/bloomFilter.ts:5-8
+// The scaleMask/NEUTRAL_OFFSET lines at pixi/bloomFilter.ts:5-8
 // are inert dead code and were ignored.
 
 /// Bloom parameters equivalent to `glow.ts:10-17` + `hanabiScreenBloom.ts:17-64`.

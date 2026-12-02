@@ -29,7 +29,7 @@ import '../../core/storage/settings_store.dart';
 /// old stored value.
 
 /// 智能动感模式: whether beats drive the picture (blueprint copy:
-/// 商籁、镜台按节拍，时计按鼓点驱动画面).
+/// 商籁按节拍，时计按鼓点驱动画面).
 enum SmartBeatMode {
   /// All pictures exactly as they were; nothing read, nothing run.
   off,

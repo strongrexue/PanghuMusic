@@ -189,13 +189,6 @@ final Map<String, List<FoliaParamSpec>> kBGroupParamSpecs = {
     _s('postProcessVignette', '暗角', 0.85, 0, 2, 0.05),
     _s('postProcessLensDistortion', '透镜畸变', 0.3, 0, 2, 0.05),
   ],
-  'lumiere': [
-    _s('maxShotDuration', '单镜头最长时长', 7.0, 3, 12, 0.5, 's'),
-    _s('maxLinesPerShot', '单镜头最多行数', 2.0, 1, 4, 1),
-    _s('longLine', '长句独立成镜阈值', 3.6, 1, 8, 0.1),
-    _s('bridgeGap', '间奏镜头空隙阈值', 4.0, 1, 10, 0.5),
-    _s('darkField', '暗场强度', 0.75, 0, 1, 0.01),
-  ],
   'pendolo': [
     _s('arcRadius', '轮盘半径', 0.42, 0.25, 0.8, 0.01),
     _s('arcAngleDeg', '弧度角度', 100.0, 40, 160, 5, '°'),
@@ -208,20 +201,6 @@ final Map<String, List<FoliaParamSpec>> kBGroupParamSpecs = {
     _b('cover', '表盘显示专辑封面', false),
     _b('lineGlow', '线条发光效果', false),
     _b('mirror', '歌词左右镜像', false),
-  ],
-  'diorama': [
-    _s('cameraSpeed', '镜头速度', 1.0, 0.55, 1.85),
-    _s('motionAmount', '运动幅度', 1.0, 0.4, 1.6),
-    _s('audioReactivity', '点云音频响应', 0.8, 0, 1.5),
-    _s('particleDensity', '点云密度', 900.0, 96, 1536, 24),
-    _s('particleScale', '点云整体体积', 1.0, 0.65, 1.6),
-    _s('fontPx', '字号', 0.62, 0.3, 1.2, 0.02),
-    _s('fogNear', '近雾距离', 12.0, 4, 24, 1),
-    _s('fogFar', '远雾距离', 30.0, 16, 60, 1),
-    _b('glowEnabled', '普通辉光跟唱', true),
-    _b('soulEnabled', '灵魂出窍跟唱', true),
-    _s('soulIntensity', '灵魂出窍强度', 1.0, 0.1, 1.5),
-    _b('keywordColoringEnabled', '关键字着色', true),
   ],
 };
 

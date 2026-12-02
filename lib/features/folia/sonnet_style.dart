@@ -3,13 +3,11 @@ import 'cadenza_stage.dart';
 import 'cappella_stage.dart';
 import 'classic_stage.dart';
 import 'claddagh_stage.dart';
-import 'diorama_stage.dart';
 import 'folia_common_background.dart';
 import 'folia_latent_background.dart';
 import 'folia_stage_registry.dart';
 import 'fume_stage.dart';
 import 'hanabi_stage.dart';
-import 'lumiere_stage.dart';
 import 'monet_stage.dart';
 import 'monet_stage_background.dart';
 import 'partita_stage.dart';
@@ -51,9 +49,7 @@ void registerFoliaStyles([FoliaStageRegistry? registry]) {
   target.register(monetStageStyle());
   target.register(hanabiStageStyle());
   target.register(temperaStageStyle());
-  target.register(lumiereStageStyle());
   target.register(pendoloStageStyle());
-  target.register(dioramaStageStyle());
   // 'blank' has blueprint order=900 — always last in the picker.
   target.register(blankStageStyle());
   target.registerBackground(commonStageBackground());
