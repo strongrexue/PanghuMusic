@@ -83,37 +83,32 @@ class PlaylistDetailActions extends StatelessWidget {
     );
     return Padding(
       padding: padding,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // 窄栏（如宽屏分栏 ~308px 的左列）里两个按钮并排放不下，
-              // 收藏按钮换到下一行各占整行。
-              final stacked =
-                  showFavorite && constraints.maxWidth < _kStackedBreakpoint;
-              if (stacked) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    playButton,
-                    const SizedBox(height: 10),
-                    favoriteButton,
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(flex: 3, child: playButton),
-                  if (showFavorite) ...[
-                    const SizedBox(width: 10),
-                    Expanded(flex: 2, child: favoriteButton),
-                  ],
-                ],
-              );
-            },
-          ),
-        ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 窄栏（如宽屏分栏 ~308px 的左列）里两个按钮并排放不下，
+          // 收藏按钮换到下一行各占整行。
+          final stacked =
+              showFavorite && constraints.maxWidth < _kStackedBreakpoint;
+          if (stacked) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                playButton,
+                const SizedBox(height: 10),
+                favoriteButton,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(flex: 3, child: playButton),
+              if (showFavorite) ...[
+                const SizedBox(width: 10),
+                Expanded(flex: 2, child: favoriteButton),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

@@ -360,24 +360,19 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
           sliver: SliverToBoxAdapter(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: _PlaylistTracksSummary(
-                  count: filtered.length,
-                  totalCount: resolved.length,
-                  searching: _searchMode && _searchQuery.trim().isNotEmpty,
-                  sortMode: _sortMode,
-                  ascending: _ascending,
-                  batchMode: _batchMode,
-                  onOpenSort: _batchMode
-                      ? null
-                      : () => unawaited(_openSortSheet()),
-                  onToggleBatch: filtered.isEmpty || _batchSubmitting
-                      ? null
-                      : _toggleBatchMode,
-                ),
-              ),
+            child: _PlaylistTracksSummary(
+              count: filtered.length,
+              totalCount: resolved.length,
+              searching: _searchMode && _searchQuery.trim().isNotEmpty,
+              sortMode: _sortMode,
+              ascending: _ascending,
+              batchMode: _batchMode,
+              onOpenSort: _batchMode
+                  ? null
+                  : () => unawaited(_openSortSheet()),
+              onToggleBatch: filtered.isEmpty || _batchSubmitting
+                  ? null
+                  : _toggleBatchMode,
             ),
           ),
         ),
@@ -402,40 +397,30 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
           ),
           sliver: SliverList.separated(
             itemCount: filtered.length,
-            separatorBuilder: (_, _) => Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: const SongListDivider(),
-              ),
-            ),
+            separatorBuilder: (_, _) => const SongListDivider(),
             itemBuilder: (context, index) {
               final item = filtered[index];
-              return Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
-                  child: PlaylistTrackTile(
-                    playlistId: playlist.id,
-                    index: index,
-                    item: item,
-                    playing: false,
-                    batchMode: _batchMode,
-                    batchSubmitting: _batchSubmitting,
-                    selected: _selectedTrackIds.contains(item.track.id),
-                    onToggleSelected: () => _toggleSelection(item),
-                    onPlay: () => _playTrack(context, ref, item, queue),
-                    onAddNext: item.queueEntry == null
-                        ? null
-                        : () => _addNext(item.queueEntry!),
-                    onDownload: item.track.musicInfo == null
-                        ? null
-                        : () => showQualityPickerSheet(
-                            context,
-                            item.track.musicInfo!,
-                          ),
-                    onRemove: () =>
-                        _removeTrack(context, ref, playlist, item.track),
-                  ),
-                ),
+              return PlaylistTrackTile(
+                playlistId: playlist.id,
+                index: index,
+                item: item,
+                playing: false,
+                batchMode: _batchMode,
+                batchSubmitting: _batchSubmitting,
+                selected: _selectedTrackIds.contains(item.track.id),
+                onToggleSelected: () => _toggleSelection(item),
+                onPlay: () => _playTrack(context, ref, item, queue),
+                onAddNext: item.queueEntry == null
+                    ? null
+                    : () => _addNext(item.queueEntry!),
+                onDownload: item.track.musicInfo == null
+                    ? null
+                    : () => showQualityPickerSheet(
+                        context,
+                        item.track.musicInfo!,
+                      ),
+                onRemove: () =>
+                    _removeTrack(context, ref, playlist, item.track),
               );
             },
           ),

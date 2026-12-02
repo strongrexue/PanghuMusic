@@ -472,45 +472,40 @@ class PlaylistDetailInfo extends StatelessWidget {
       color: scheme.surface,
       child: Padding(
         padding: padding,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  title,
-                  key: const ValueKey('playlist-detail-title'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: _playlistDetailTitleStyle(context),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  metadata,
-                  key: const ValueKey('playlist-detail-metadata'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: 12.5,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  key: const ValueKey('playlist-description-slot'),
-                  height: 40,
-                  child: descriptionLoading && descriptionText.isEmpty
-                      ? const _DescriptionSkeleton()
-                      : descriptionText.isEmpty
-                      ? null
-                      : _DescriptionLongPressTooltip(text: descriptionText),
-                ),
-              ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              key: const ValueKey('playlist-detail-title'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: _playlistDetailTitleStyle(context),
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              metadata,
+              key: const ValueKey('playlist-detail-metadata'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 12.5,
+                height: 1.35,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              key: const ValueKey('playlist-description-slot'),
+              height: 40,
+              child: descriptionLoading && descriptionText.isEmpty
+                  ? const _DescriptionSkeleton()
+                  : descriptionText.isEmpty
+                  ? null
+                  : _DescriptionLongPressTooltip(text: descriptionText),
+            ),
+          ],
         ),
       ),
     );

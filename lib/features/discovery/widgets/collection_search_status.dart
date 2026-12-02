@@ -17,28 +17,23 @@ class CollectionSearchStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-    child: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 900),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                caption,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            caption,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
-            if (onSearchAll != null)
-              TextButton(
-                onPressed: loading ? null : onSearchAll,
-                child: Text(loading ? '正在加载' : actionLabel),
-              ),
-          ],
+          ),
         ),
-      ),
+        if (onSearchAll != null)
+          TextButton(
+            onPressed: loading ? null : onSearchAll,
+            child: Text(loading ? '正在加载' : actionLabel),
+          ),
+      ],
     ),
   );
 }

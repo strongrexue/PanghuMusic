@@ -638,29 +638,24 @@ class _OnlinePlaylistDetailPageState
                             final json = item.musicJson;
                             return json != null && json['id'] == music.id;
                           }).firstOrNull;
-                          final tile = Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 900),
-                              child: _OnlinePlaylistTrackTile(
-                                key: ValueKey(_trackKey(music)),
-                                music: music,
-                                rank: rankByTrackKey[_trackKey(music)],
-                                batchMode: _batchMode,
-                                selected: _selectedTrackIds.contains(
-                                  _trackKey(music),
-                                ),
-                                onToggleSelected: _batchSubmitting
-                                    ? null
-                                    : () => _toggleSelection(music),
-                                onPlay: entry == null
-                                    ? null
-                                    : () => _playQueue(
-                                        playbackPlaylist,
-                                        entry,
-                                        replaceQueue: false,
-                                      ),
-                              ),
+                          final tile = _OnlinePlaylistTrackTile(
+                            key: ValueKey(_trackKey(music)),
+                            music: music,
+                            rank: rankByTrackKey[_trackKey(music)],
+                            batchMode: _batchMode,
+                            selected: _selectedTrackIds.contains(
+                              _trackKey(music),
                             ),
+                            onToggleSelected: _batchSubmitting
+                                ? null
+                                : () => _toggleSelection(music),
+                            onPlay: entry == null
+                                ? null
+                                : () => _playQueue(
+                                    playbackPlaylist,
+                                    entry,
+                                    replaceQueue: false,
+                                  ),
                           );
                           return Column(
                             mainAxisSize: MainAxisSize.min,
@@ -1175,36 +1170,31 @@ class _PlaylistTracksHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: SizedBox(
-            height: 44,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _label,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0,
-                    ),
-                  ),
+      child: SizedBox(
+        height: 44,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _label,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0,
                 ),
-                if (onBatch != null)
-                  IconButton(
-                    tooltip: '批量操作',
-                    onPressed: onBatch,
-                    style: IconButton.styleFrom(
-                      foregroundColor: Theme.of(
-                        context,
-                      ).colorScheme.onSurfaceVariant,
-                    ),
-                    icon: const Icon(Icons.checklist_rounded, size: 21),
-                  ),
-              ],
+              ),
             ),
-          ),
+            if (onBatch != null)
+              IconButton(
+                tooltip: '批量操作',
+                onPressed: onBatch,
+                style: IconButton.styleFrom(
+                  foregroundColor: Theme.of(
+                    context,
+                  ).colorScheme.onSurfaceVariant,
+                ),
+                icon: const Icon(Icons.checklist_rounded, size: 21),
+              ),
+          ],
         ),
       ),
     );
@@ -1249,29 +1239,24 @@ class _LoadMoreTracksError extends StatelessWidget {
         16,
         ShellBottomArea.contentPadding(context, 156),
       ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: Text(
-                  message,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.onSurfaceVariant),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: '重试',
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded),
-              ),
-            ],
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
           ),
-        ),
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: '重试',
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
       ),
     );
   }
@@ -1283,59 +1268,54 @@ class _DetailTrackSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 与数据态的 SearchResultTile 行保持同宽同高（900 限宽居中、行高 62、
-    // 封面 44），loading → data 切换不跳动。
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 900),
-        child: SizedBox(
-          key: const ValueKey('detail-track-skeleton'),
-          height: 62,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 2, 2, 2),
-            child: Row(
-              children: [
-                const ClipRRect(
-                  borderRadius: BorderRadius.all(Radius.circular(8)),
-                  child: SizedBox.square(
-                    dimension: 44,
-                    child: CoverLoadingSkeleton(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      FractionallySizedBox(
-                        widthFactor: 0.58,
-                        child: Container(
-                          height: 12,
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 9),
-                      FractionallySizedBox(
-                        widthFactor: 0.36,
-                        child: Container(
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHigh,
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 44),
-              ],
+    // 与数据态的 SearchResultTile 行保持同宽同高（行高 62、封面 44），
+    // loading → data 切换不跳动。
+    return SizedBox(
+      key: const ValueKey('detail-track-skeleton'),
+      height: 62,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 2, 2, 2),
+        child: Row(
+          children: [
+            const ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(8)),
+              child: SizedBox.square(
+                dimension: 44,
+                child: CoverLoadingSkeleton(),
+              ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FractionallySizedBox(
+                    widthFactor: 0.58,
+                    child: Container(
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  FractionallySizedBox(
+                    widthFactor: 0.36,
+                    child: Container(
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 44),
+          ],
         ),
       ),
     );
@@ -1343,15 +1323,10 @@ class _DetailTrackSkeleton extends StatelessWidget {
 }
 
 Widget _trackListDivider(BuildContext context, ColorScheme scheme) {
-  return Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 900),
-      child: Divider(
-        height: 1,
-        indent: 56,
-        color: scheme.outlineVariant.withValues(alpha: 0.35),
-      ),
-    ),
+  return Divider(
+    height: 1,
+    indent: 56,
+    color: scheme.outlineVariant.withValues(alpha: 0.35),
   );
 }
 

@@ -63,9 +63,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final shelfCount = homeShelfCountForWidth(constraints.maxWidth);
-        // Wide screens center the content at ~1080px instead of stretching
-        // the shelves edge to edge; phones keep the 16px side margin.
-        final hPad = max(16.0, (constraints.maxWidth - 1080) / 2);
+        // Full width on all screens: 16px side margin, no centering cap.
+        const hPad = 16.0;
         return AppRefreshIndicator(
           onRefresh: () async {
             // Drop the pool caches first so the refresh fetches fresh

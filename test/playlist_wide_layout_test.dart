@@ -298,16 +298,10 @@ void main() {
     await _useViewport(tester, const Size(390, 844));
     await _pumpLocalDetail(tester, playlist: _localPlaylist());
 
-    // 歌曲列左右各 12dp 内边距，未触及 900 上限时用满可用宽。
+    // 歌曲列左右各 12dp 内边距，用满可用宽。
     expect(tester.getSize(find.byType(PlaylistTrackTile).first).width, 366);
-    // 操作区左右各 16dp 内边距，同样用满可用宽。
-    final actionsBox = find
-        .ancestor(
-          of: find.byKey(_playAllKey),
-          matching: find.byType(ConstrainedBox),
-        )
-        .first;
-    expect(tester.getSize(actionsBox).width, 390 - 32);
+    // 操作区左右各 16dp 内边距，播放全部按钮同样用满可用宽。
+    expect(tester.getRect(find.byKey(_playAllKey)).width, 390 - 32);
     expect(tester.takeException(), isNull);
   });
 
@@ -319,27 +313,19 @@ void main() {
 
     // 右列宽 1024-340=684，歌曲列再减左右 12dp 内边距。
     expect(tester.getSize(find.byType(PlaylistTrackTile).first).width, 660);
-    // 操作区落在 340 左列内：列内可用宽 340-20-12=308，不再套 900。
-    final actionsBox = find
-        .ancestor(
-          of: find.byKey(_playAllKey),
-          matching: find.byType(ConstrainedBox),
-        )
-        .first;
-    expect(tester.getSize(actionsBox).width, 308);
+    // 操作区落在 340 左列内：列内可用宽 340-20-12=308，播放全部按钮占满。
+    expect(tester.getRect(find.byKey(_playAllKey)).width, 308);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('track rows cap at 900 and center in an ultra-wide column', (
-    tester,
-  ) async {
+  testWidgets('track rows fill an ultra-wide column', (tester) async {
     await _useViewport(tester, const Size(1600, 900));
     await _pumpLocalDetail(tester, playlist: _localPlaylist());
 
     final tile = tester.getRect(find.byType(PlaylistTrackTile).first);
-    expect(tile.width, 900);
-    // 右列为 [340, 1600]，900 上限的歌曲行在列内居中。
-    expect(tile.center.dx, 340 + (1600 - 340) / 2);
+    // 右列宽 1600-340=1260，歌曲列再减左右 12dp 内边距，不再封顶 900。
+    expect(tile.width, 1236);
+    expect(tile.left, 340 + 12);
     expect(tester.takeException(), isNull);
   });
 
