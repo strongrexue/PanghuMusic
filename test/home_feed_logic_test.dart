@@ -73,18 +73,10 @@ void main() {
     });
   });
 
-  group('rankArtists / artistFingerprint', () {
+  group('rankArtists', () {
     test('sorts by weight desc, ties keep first-seen order', () {
       final ranked = rankArtists({'乙': 1.0, '甲': 3.0, '丙': 1.0});
       expect(ranked.map((entry) => entry.key), ['甲', '乙', '丙']);
-    });
-
-    test('fingerprint is stable for the same profile and changes with it', () {
-      final a = artistFingerprint({'甲': 3.0, '乙': 1.0});
-      final b = artistFingerprint({'甲': 3.0, '乙': 1.0});
-      final c = artistFingerprint({'甲': 4.0, '乙': 1.0});
-      expect(a, b);
-      expect(a, isNot(c));
     });
   });
 
@@ -334,18 +326,40 @@ void main() {
     });
   });
 
-  group('radarFingerprint', () {
-    test('stable for the same draw, changes with seeds or exclusions', () {
-      const seeds = ['a::甲', 'b::乙'];
-      expect(radarFingerprint(seeds, const []), radarFingerprint(seeds, const []));
-      expect(
-        radarFingerprint(seeds, const []),
-        isNot(radarFingerprint(seeds, ['x'])),
+  group('DailyCandidate JSON', () {
+    test('round-trips through toJson/fromJson', () {
+      final candidate = _candidate('a', 3, '歌手甲');
+      final decoded = DailyCandidate.fromJson(
+        Map<String, dynamic>.from(candidate.toJson()),
       );
+      expect(decoded.entry.id, candidate.entry.id);
+      expect(decoded.boardKey, candidate.boardKey);
+      expect(decoded.rank, 3);
+      expect(decoded.boardSize, candidate.boardSize);
+    });
+
+    test('tryFromJson drops a corrupt row instead of throwing', () {
+      expect(DailyCandidate.tryFromJson({'boardKey': 'a'}), isNull);
       expect(
-        radarFingerprint(seeds, const []),
-        isNot(radarFingerprint(['a::甲', 'c::丙'], const [])),
+        DailyCandidate.tryFromJson(
+          Map<String, dynamic>.from(_candidate('a', 0, '歌手甲').toJson()),
+        ),
+        isNotNull,
       );
+    });
+  });
+
+  group('slicePool', () {
+    test('nonce 0 takes the head, later nonces take the next slices', () {
+      final pool = [for (var i = 0; i < 10; i++) i];
+      expect(slicePool(pool, count: 4, nonce: 0), [0, 1, 2, 3]);
+      expect(slicePool(pool, count: 4, nonce: 1), [4, 5, 6, 7]);
+      expect(slicePool(pool, count: 4, nonce: 2), [8, 9, 0, 1]);
+    });
+
+    test('a pool smaller than the shelf returns the whole pool', () {
+      expect(slicePool([1, 2], count: 6, nonce: 1), [1, 2]);
+      expect(slicePool(<int>[], count: 6, nonce: 0), isEmpty);
     });
   });
 

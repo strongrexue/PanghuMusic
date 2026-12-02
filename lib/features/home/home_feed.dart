@@ -9,8 +9,10 @@ import '../../core/models/enums.dart';
 import '../../core/models/leaderboard_info.dart';
 import '../../core/models/music_info.dart';
 import '../../core/models/online_collection_kind.dart';
+import '../../core/models/playlist_info.dart';
 import '../../core/models/playlist_summary.dart';
 import '../../core/models/search_category.dart';
+import '../../core/models/search_response.dart';
 import '../../core/sdk/catalog_sdk.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_breakpoints.dart';
@@ -32,37 +34,78 @@ int homeShelfCountForWidth(double width) =>
 int homeDayIndex(DateTime now) =>
     DateTime(now.year, now.month, now.day).difference(DateTime(2024)).inDays;
 
-/// Daily-picks cache key: one key for the merged multi-source shelf
-/// (still per-day, still split by count). The source set is part of the
-/// key, so changing the enabled sources does not serve a stale mix.
-/// 换一批（nonce > 0）单独成键，不盖掉默认那份。
-String homeDailyCacheKey(
-  List<MusicSource> sources,
-  int count, [
-  int nonce = 0,
-]) =>
-    'home_daily_picks_${sources.map((source) => source.code).join('-')}_v2_c$count${nonce > 0 ? '_n$nonce' : ''}';
+/// Daily-picks candidate pool cache key: one key for the day's merged
+/// pool (all boards, all sources, deduped across platforms but NOT yet
+/// filtered by liked/recent — that filter runs at draw time, so a song
+/// liked or played after the pool was built still drops out of the next
+/// draw). The pool does not depend on the shelf count, so phone and
+/// expanded share it. 换一批 draws another slice from this pool instead of
+/// re-hitting the network.
+String homeDailyPoolCacheKey(List<MusicSource> sources) =>
+    'home_daily_pool_${sources.map((source) => source.code).join('-')}_v2';
 
-String homeRadarCacheKey(
-  List<MusicSource> sources,
-  String fingerprint,
-  int count,
-) =>
-    'home_radar_${sources.map((source) => source.code).join('-')}_${fingerprint}_c$count';
+/// Radar candidate pool cache key: the pool is generated once and reused
+/// for 换一批 (another slice) and 加载更多 (the next chunk). The key
+/// deliberately carries no seed fingerprint and no nonce: the pool is
+/// taste-based (liked + recent), and re-seeding on every shuffle tap and
+/// every song change used to invalidate the cache and force a full
+/// regeneration (3 engines x every source) before the shelf could show
+/// anything. The pool itself is timestamped (6h TTL, same as before).
+String homeRadarPoolKey(List<MusicSource> sources, int poolCount) =>
+    'home_radar_pool_${sources.map((source) => source.code).join('-')}_c$poolCount';
 
 String homeRadarLastKey(List<MusicSource> sources, int count) =>
     'home_radar_last_${sources.map((source) => source.code).join('-')}_c$count';
 
-/// Multi-source new-songs shelf cache key: one key for the merged shelf
-/// (still per-day, still split by count). The source set is part of the
-/// key, so changing the enabled sources does not serve a stale mix.
-/// 换一批（nonce > 0）单独成键，不盖掉默认那份。
-String homeNewSongsCacheKey(
-  List<MusicSource> sources,
-  int count, [
-  int nonce = 0,
-]) =>
-    'home_new_songs_${sources.map((source) => source.code).join('-')}_v2_c$count${nonce > 0 ? '_n$nonce' : ''}';
+/// New-songs candidate pool cache key: the per-(source, board) buckets,
+/// so 换一批 can rotate the bucket order without re-fetching. Count-free
+/// like the daily pool (boards are fetched at a fixed 20 tracks).
+String homeNewSongsPoolCacheKey(List<MusicSource> sources) =>
+    'home_new_songs_pool_${sources.map((source) => source.code).join('-')}_v2';
+
+/// Featured-playlists bucket cache key: the per-source buckets, so 换一批
+/// rotates instead of re-fetching. Buckets are fetched with limit=count,
+/// so the key keeps the count.
+String homeFeaturedCacheKey(List<MusicSource> sources, int count) =>
+    'home_featured_${sources.map((source) => source.code).join('-')}_c$count';
+
+/// Featured-playlists cache TTL: upstream playlists rotate slowly, so an
+/// hour-old shelf is fine and a cold start skips the network entirely.
+const Duration featuredCacheTtl = Duration(hours: 1);
+
+/// 百听不厌 resolution cache key: stats song id -> playable entry, so a
+/// song resolved once (by keyword search) never needs searching again.
+/// Song identity is stable, so this cache has no TTL — it only grows to
+/// its cap and then drops the oldest rows.
+const String homeTopPlayedResolvedKey = 'home_top_played_resolved_v1';
+const int homeTopPlayedResolvedCap = 200;
+
+/// Bounds one network leg so a single stalled source cannot stall the
+/// shelf: on error or after 10s the leg contributes [fallback] instead of
+/// failing (or hanging) the whole shelf. The SDKs already time out at
+/// 15s/30s, but a shelf gated on the slowest of a dozen parallel legs
+/// should not wait that long.
+Future<T> _withTimeout<T>(Future<T> future, T fallback) {
+  return future
+      .then<T>((value) => value, onError: (_) => fallback)
+      .timeout(const Duration(seconds: 10), onTimeout: () => fallback);
+}
+
+/// Drops the home shelf pool caches so a pull-to-refresh fetches fresh
+/// data instead of re-drawing from the pool. The 百听不厌 resolution
+/// cache is NOT cleared: it maps stable song ids to playable entries.
+/// The radar last-resort fallback is also kept — it only shows when
+/// generation fails.
+Future<void> clearHomePoolCaches(WidgetRef ref, int count) async {
+  final prefs = ref.read(sharedPreferencesProvider);
+  final sources = _sourcesFromSettings(ref.read(settingsProvider));
+  await Future.wait([
+    prefs.remove(homeDailyPoolCacheKey(sources)),
+    prefs.remove(homeNewSongsPoolCacheKey(sources)),
+    prefs.remove(homeFeaturedCacheKey(sources, count)),
+    prefs.remove(homeRadarPoolKey(sources, count * 3)),
+  ]);
+}
 
 /// Persisted radar exclusion list: song identity keys the user skipped with
 /// the card × (lx's DislikeManager). Never recommended again.
@@ -101,8 +144,7 @@ final topPlayedRefreshNonceProvider = StateProvider<int>((ref) => 0);
 
 /// All enabled sources in the user's discovery order (skipping `all`),
 /// so the multi-source shelves mix platforms instead of following one.
-List<MusicSource> _homeFeedSources(Ref ref) {
-  final settings = ref.watch(settingsProvider);
+List<MusicSource> _sourcesFromSettings(AppSettings settings) {
   final sources = [
     for (final source in settings.discoverySourceOrder)
       if (source != MusicSource.all &&
@@ -111,6 +153,9 @@ List<MusicSource> _homeFeedSources(Ref ref) {
   ];
   return sources.isEmpty ? [kDefaultDiscoverySourceOrder.first] : sources;
 }
+
+List<MusicSource> _homeFeedSources(Ref ref) =>
+    _sourcesFromSettings(ref.watch(settingsProvider));
 
 /// The home shelves use the first enabled source in the user's discovery
 /// order instead of following whatever source the discovery tab last had
@@ -147,12 +192,9 @@ List<DownloadHistoryEntry> _decodeEntries(Object? rows) {
 }
 
 /// 「每日推荐」：每天从全部启用音源的多个榜单混采，再按本地口味（喜欢+最近播放的
-/// 歌手权重）重排，剔除已经喜欢/听过的歌；结果按天缓存。每个（音源，榜单）是一桶，
-/// 桶按轮询交错拼成候选池（和新歌速递一样的混法），再按口味排序，所以同一首歌在
-/// 多个平台出现时只留一个，徽标显示留下的那个源。榜单详情是并行取的（一次拉完
-/// 各源的榜，再按榜单顺序拼回候选池，和原来串行循环拼出的池子一致，只是更快）。
-/// 换一批（nonce > 0）从同一天的候选池里再抽一拨，和每天自动换不冲突（默认那份
-/// 仍按天缓存，换出来的各存各的键）。
+/// 歌手权重）重排，剔除已经喜欢/听过的歌。候选池按天缓存（只存一次），换一批
+/// 从池里再抽一拨，不再重拉榜单；口味过滤在抽取时做，所以池建好之后喜欢或
+/// 听过的歌也不会再出现在下一拨里。
 final dailyPicksProvider = FutureProvider.autoDispose
     .family<List<DownloadHistoryEntry>, int>((ref, count) async {
       final api = ref.watch(musicApiProvider);
@@ -162,74 +204,28 @@ final dailyPicksProvider = FutureProvider.autoDispose
       final recent = ref.watch(recentPlaysProvider);
       final nonce = ref.watch(dailyRefreshNonceProvider);
       final day = homeDayIndex(DateTime.now());
-      final cacheKey = homeDailyCacheKey(sources, count, nonce);
+      final poolKey = homeDailyPoolCacheKey(sources);
 
-      final cached = prefs.getString(cacheKey);
-      if (cached != null && cached.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(cached);
-          if (decoded is Map && decoded['day'] == day) {
-            final entries = _decodeEntries(decoded['entries']);
-            if (entries.isNotEmpty) {
-              return List<DownloadHistoryEntry>.unmodifiable(entries);
-            }
-          }
-        } catch (_) {
-          // A stale or corrupt cache just falls through to the network.
-        }
-      }
-
-      // Leaderboards from every enabled source, fetched in parallel. A
-      // source that fails contributes no boards instead of failing the shelf.
-      final perSourceBoards = await Future.wait(
-        sources.map((source) async {
-          try {
-            return await api.getLeaderboards(source);
-          } catch (_) {
-            return const <LeaderboardSummary>[];
-          }
-        }),
-      );
-      // Rotate each source's boards by day so the mix drifts over the week,
-      // but always draw from several boards instead of a single chart.
-      final targets = <({MusicSource source, LeaderboardSummary board})>[];
-      for (var s = 0; s < sources.length; s++) {
-        final boards = perSourceBoards[s];
-        if (boards.isEmpty) continue;
-        final start = day % boards.length;
-        for (var i = 0; i < boards.length && i < 3; i++) {
-          targets.add(
-            (
-              source: sources[s],
-              board: boards[(start + i) % boards.length],
-            ),
+      var pool = _readDailyPool(prefs, poolKey, day);
+      if (pool.isEmpty) {
+        pool = await _fetchDailyPool(api: api, sources: sources, day: day);
+        // A clearly partial pool (some boards failed) is used but not
+        // locked into the day cache, so the next visit can retry for a
+        // full one.
+        if (pool.length >= count) {
+          await prefs.setString(
+            poolKey,
+            jsonEncode({
+              'day': day,
+              'candidates': [for (final item in pool) item.toJson()],
+            }),
           );
         }
       }
-      if (targets.isEmpty) return const [];
-      final details = await Future.wait(
-        targets.map((target) async {
-          try {
-            return await api.getLeaderboard(
-              source: target.source,
-              boardId: target.board.boardId,
-              maxTracks: 20,
-            );
-          } catch (_) {
-            // Skipping a broken board keeps the mix alive with the others.
-            return null;
-          }
-        }),
-      );
-      // One bucket per (source, board), interleaved round-robin so the pool
-      // order mixes platforms before taste ranking; `board.key` is already
-      // `source:boardId`, so the per-board cap in selectDailyPicks applies
-      // per (source, board). Two dedup keys: songIdentityKey drops exact
-      // (source, musicId) duplicates, radarSongKey (name + lead singer)
-      // collapses the same song across platforms to one — otherwise the
-      // shelf would show the same song once per source. Both sets are
-      // seeded with liked/recent, so a song already liked or played is
-      // excluded no matter which platform's copy shows up.
+      if (pool.isEmpty) return const [];
+      // Liked/recent exclusion runs at draw time (not pool-build time),
+      // so a song liked or played after the pool was cached still drops
+      // out of the next draw instead of lingering until tomorrow.
       final seen = <String>{
         for (final entry in [...liked, ...recent]) songIdentityKey(entry),
       };
@@ -237,52 +233,142 @@ final dailyPicksProvider = FutureProvider.autoDispose
         for (final entry in [...liked, ...recent])
           radarSongKeyForEntry(entry),
       };
-      final buckets = <List<DailyCandidate>>[];
-      for (var i = 0; i < targets.length; i++) {
-        final detail = details[i];
-        if (detail == null) continue;
-        final board = targets[i].board;
-        final entries = _entriesFor(detail.tracks, 'home-daily');
-        final bucket = <DailyCandidate>[
-          for (var index = 0; index < entries.length; index++)
-            DailyCandidate(
-              entry: entries[index],
-              boardKey: board.key,
-              rank: index,
-              boardSize: entries.length,
-            ),
-        ];
-        if (bucket.isNotEmpty) buckets.add(bucket);
-      }
-      if (buckets.isEmpty) return const [];
-      final pool = <DailyCandidate>[];
-      for (final candidate in interleaveBuckets(buckets)) {
-        if (!seen.add(songIdentityKey(candidate.entry))) continue;
-        if (!seenSongKeys.add(radarSongKeyForEntry(candidate.entry))) continue;
-        pool.add(candidate);
-      }
-      if (pool.isEmpty) return const [];
+      final drawable = <DailyCandidate>[
+        for (final candidate in pool)
+          if (seen.add(songIdentityKey(candidate.entry)) &&
+              seenSongKeys.add(radarSongKeyForEntry(candidate.entry)))
+            candidate,
+      ];
+      if (drawable.isEmpty) return const [];
       final weights = buildArtistWeights(recent: recent, liked: liked);
       final picks = selectDailyBatch(
-        pool: pool,
+        pool: drawable,
         weights: weights,
         count: count,
         nonce: nonce,
       );
       if (picks.isEmpty) return const [];
-      // A clearly partial result (some boards failed) is shown but not
-      // locked into the day cache, so the next visit can retry for a full one.
-      if (picks.length * 2 >= count) {
-        await prefs.setString(
-          cacheKey,
-          jsonEncode({
-            'day': day,
-            'entries': [for (final entry in picks) entry.toJson()],
-          }),
-        );
-      }
       return List<DownloadHistoryEntry>.unmodifiable(picks);
     });
+
+/// Reads the persisted daily candidate pool for [day]; a stale, corrupt
+/// or empty pool is the same as no pool and triggers a refetch.
+List<DailyCandidate> _readDailyPool(
+  SharedPreferences prefs,
+  String poolKey,
+  int day,
+) {
+  final cached = prefs.getString(poolKey);
+  if (cached == null || cached.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(cached);
+    if (decoded is! Map || decoded['day'] != day) return const [];
+    final rows = decoded['candidates'];
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows)
+        if (row is Map)
+          DailyCandidate.tryFromJson(Map<String, dynamic>.from(row)),
+    ].nonNulls.toList(growable: false);
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// Fetches the daily candidate pool from the network: leaderboards from
+/// every enabled source in parallel, then up to 3 boards per source in
+/// parallel. Each (source, board) is one bucket; the pool is the
+/// round-robin interleave deduped across platforms (the same song on two
+/// platforms collapses to one). Liked/recent are NOT excluded here — that
+/// happens at draw time, so the cached pool stays valid as taste changes.
+Future<List<DailyCandidate>> _fetchDailyPool({
+  required MusicApi api,
+  required List<MusicSource> sources,
+  required int day,
+}) async {
+  // Leaderboards from every enabled source, fetched in parallel. A
+  // source that fails or stalls contributes no boards instead of failing
+  // (or hanging) the shelf.
+  final perSourceBoards = await Future.wait(
+    sources.map((source) async {
+      try {
+        return await _withTimeout(
+          api.getLeaderboards(source),
+          const <LeaderboardSummary>[],
+        );
+      } catch (_) {
+        return const <LeaderboardSummary>[];
+      }
+    }),
+  );
+  // Rotate each source's boards by day so the mix drifts over the week,
+  // but always draw from several boards instead of a single chart.
+  final targets = <({MusicSource source, LeaderboardSummary board})>[];
+  for (var s = 0; s < sources.length; s++) {
+    final boards = perSourceBoards[s];
+    if (boards.isEmpty) continue;
+    final start = day % boards.length;
+    for (var i = 0; i < boards.length && i < 3; i++) {
+      targets.add(
+        (source: sources[s], board: boards[(start + i) % boards.length]),
+      );
+    }
+  }
+  if (targets.isEmpty) return const [];
+  // Board details are fetched in parallel (一次拉完各源的榜，再按榜单顺序
+  // 拼回候选池，和原来串行循环拼出的池子一致，只是更快）。
+  final details = await Future.wait(
+    targets.map((target) async {
+      try {
+        return await _withTimeout<PlaylistInfo?>(
+          api.getLeaderboard(
+            source: target.source,
+            boardId: target.board.boardId,
+            maxTracks: 20,
+          ),
+          null,
+        );
+      } catch (_) {
+        // Skipping a broken board keeps the mix alive with the others.
+        return null;
+      }
+    }),
+  );
+  // One bucket per (source, board), interleaved round-robin so the pool
+  // order mixes platforms before taste ranking; `board.key` is already
+  // `source:boardId`, so the per-board cap in selectDailyPicks applies
+  // per (source, board). Two dedup keys: songIdentityKey drops exact
+  // (source, musicId) duplicates, radarSongKey (name + lead singer)
+  // collapses the same song across platforms to one — otherwise the
+  // shelf would show the same song once per source.
+  final seen = <String>{};
+  final seenSongKeys = <String>{};
+  final buckets = <List<DailyCandidate>>[];
+  for (var i = 0; i < targets.length; i++) {
+    final detail = details[i];
+    if (detail == null) continue;
+    final board = targets[i].board;
+    final entries = _entriesFor(detail.tracks, 'home-daily');
+    final bucket = <DailyCandidate>[
+      for (var index = 0; index < entries.length; index++)
+        DailyCandidate(
+          entry: entries[index],
+          boardKey: board.key,
+          rank: index,
+          boardSize: entries.length,
+        ),
+    ];
+    if (bucket.isNotEmpty) buckets.add(bucket);
+  }
+  if (buckets.isEmpty) return const [];
+  final pool = <DailyCandidate>[];
+  for (final candidate in interleaveBuckets(buckets)) {
+    if (!seen.add(songIdentityKey(candidate.entry))) continue;
+    if (!seenSongKeys.add(radarSongKeyForEntry(candidate.entry))) continue;
+    pool.add(candidate);
+  }
+  return pool;
+}
 
 /// 「衍生雷达」：lx's radar, adapted — seeds are the playing song + random
 /// liked + random recent (max 5), three engines run in parallel and their
@@ -298,6 +384,11 @@ final radarPicksProvider = AsyncNotifierProvider.autoDispose.family<
 
 class RadarNotifier
     extends AutoDisposeFamilyAsyncNotifier<List<DownloadHistoryEntry>, int> {
+  /// The generated candidate pool (up to count*3) behind the shown slice.
+  /// 换一批 rotates the slice; 加载更多 appends the next chunk from here
+  /// instead of re-running the engines. Reset on every build().
+  List<DownloadHistoryEntry> _pool = const [];
+
   @override
   Future<List<DownloadHistoryEntry>> build(int count) async {
     final api = ref.watch(musicApiProvider);
@@ -317,6 +408,8 @@ class RadarNotifier
     );
     final dislikedKeys = _readDislikedKeys(prefs);
     final lastKey = homeRadarLastKey(sources, count);
+    final poolCount = count * 3;
+    final poolKey = homeRadarPoolKey(sources, poolCount);
 
     List<DownloadHistoryEntry> lastResort() {
       final raw = prefs.getString(lastKey);
@@ -332,102 +425,119 @@ class RadarNotifier
       return const [];
     }
 
-    final seeds = pickRadarSeeds(
+    // The pool is drawn from the taste profile (liked + recent) with a
+    // fixed nonce 0 draw; the shuffle nonce only picks which slice of
+    // the pool the shelf shows. That keeps the pool cache valid across
+    // 换一批 taps and song changes — previously every tap and every song
+    // change re-seeded, changed the fingerprint, and forced a full
+    // regeneration (3 engines x every source) before the shelf could
+    // show anything.
+    var pool = _readRadarPool(prefs, poolKey);
+    if (pool.isEmpty) {
+      final seeds = pickRadarSeeds(
+        current: current,
+        liked: liked,
+        recent: recent,
+        nonce: 0,
+      );
+      var effectiveSeeds = seeds;
+      if (effectiveSeeds.isEmpty) {
+        // No signal at all (brand-new user): fall back to the hot chart's
+        // top song as the seed, mirroring lx's overview-songs fallback and
+        // the old 猜你喜欢 hot-chart fallback.
+        try {
+          final boards = await _withTimeout(
+            api.getLeaderboards(source),
+            const <LeaderboardSummary>[],
+          );
+          if (boards.isNotEmpty) {
+            final hot = boards.firstWhere(
+              (board) =>
+                  board.name.contains('热歌') || board.name.contains('热门'),
+              orElse: () => boards.first,
+            );
+            final detail = await _withTimeout<PlaylistInfo?>(
+              api.getLeaderboard(
+                source: source,
+                boardId: hot.boardId,
+                maxTracks: 1,
+              ),
+              null,
+            );
+            if (detail != null) {
+              final entries = _entriesFor(detail.tracks, 'home-radar');
+              if (entries.isNotEmpty) effectiveSeeds = [entries.first];
+            }
+          }
+        } catch (_) {
+          // No seed, no radar; the shelf hides.
+        }
+      }
+      if (effectiveSeeds.isEmpty) return lastResort();
+
+      try {
+        final excludedIdentityKeys = <String>{
+          for (final entry in [...liked, ...recent]) songIdentityKey(entry),
+          ...dislikedKeys,
+        };
+        final excludedSongKeys = <String>{
+          for (final seed in effectiveSeeds) radarSongKeyForEntry(seed),
+          for (final entry in [...liked, ...recent])
+            radarSongKeyForEntry(entry),
+        };
+        pool = await _generateRadar(
+          api: api,
+          sources: sources,
+          seeds: effectiveSeeds,
+          excludedIdentityKeys: excludedIdentityKeys,
+          excludedSongKeys: excludedSongKeys,
+          count: poolCount,
+        );
+        if (pool.isEmpty) return lastResort();
+        await prefs.setString(
+          poolKey,
+          jsonEncode({
+            'ts': DateTime.now().millisecondsSinceEpoch,
+            'entries': [for (final entry in pool) entry.toJson()],
+          }),
+        );
+        await prefs.setString(
+          lastKey,
+          jsonEncode([
+            for (final entry in pool.take(count)) entry.toJson(),
+          ]),
+        );
+      } catch (_) {
+        return lastResort();
+      }
+    }
+    _pool = pool;
+    // Exclusions run at draw time (not pool-build time), so a song liked,
+    // played or disliked after the pool was built still drops out of the
+    // next draw instead of lingering until the pool expires.
+    final drawSeeds = pickRadarSeeds(
       current: current,
       liked: liked,
       recent: recent,
       nonce: nonce,
     );
-    var effectiveSeeds = seeds;
-    if (effectiveSeeds.isEmpty) {
-      // No signal at all (brand-new user): fall back to the hot chart's
-      // top song as the seed, mirroring lx's overview-songs fallback and
-      // the old 猜你喜欢 hot-chart fallback.
-      try {
-        final boards = await api.getLeaderboards(source);
-        if (boards.isNotEmpty) {
-          final hot = boards.firstWhere(
-            (board) =>
-                board.name.contains('热歌') || board.name.contains('热门'),
-            orElse: () => boards.first,
-          );
-          final detail = await api.getLeaderboard(
-            source: source,
-            boardId: hot.boardId,
-            maxTracks: 1,
-          );
-          final entries = _entriesFor(detail.tracks, 'home-radar');
-          if (entries.isNotEmpty) effectiveSeeds = [entries.first];
-        }
-      } catch (_) {
-        // No seed, no radar; the shelf hides.
-      }
-    }
-    if (effectiveSeeds.isEmpty) return lastResort();
-
-    final seedKeys = [
-      for (final seed in effectiveSeeds) radarSongKeyForEntry(seed),
+    final excludedIdentityKeys = <String>{
+      for (final entry in [...liked, ...recent]) songIdentityKey(entry),
+      ...dislikedKeys,
+    };
+    final excludedSongKeys = <String>{
+      for (final seed in drawSeeds) radarSongKeyForEntry(seed),
+      for (final entry in [...liked, ...recent]) radarSongKeyForEntry(entry),
+    };
+    final drawable = <DownloadHistoryEntry>[
+      for (final entry in pool)
+        if (excludedIdentityKeys.add(songIdentityKey(entry)) &&
+            excludedSongKeys.add(radarSongKeyForEntry(entry)))
+          entry,
     ];
-    final fingerprint = radarFingerprint(seedKeys, dislikedKeys);
-    final cacheKey = homeRadarCacheKey(sources, fingerprint, count);
-    final cached = prefs.getString(cacheKey);
-    if (cached != null && cached.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(cached);
-        // New format: {'ts': epochMs, 'entries': [...]}. A bare list is a
-        // pre-TTL cache — treat it as expired and recompute.
-        if (decoded is Map) {
-          final entries = _decodeEntries(decoded['entries']);
-          if (entries.isNotEmpty &&
-              isRadarCacheFresh(
-                cachedMs: decoded['ts'] is int ? decoded['ts'] as int : null,
-                nowMs: DateTime.now().millisecondsSinceEpoch,
-              )) {
-            return List<DownloadHistoryEntry>.unmodifiable(entries);
-          }
-        }
-      } catch (_) {
-        // A corrupt cache just falls through to a fresh computation.
-      }
-    }
-
-    try {
-      final excludedIdentityKeys = <String>{
-        for (final entry in [...liked, ...recent]) songIdentityKey(entry),
-        ...dislikedKeys,
-      };
-      final excludedSongKeys = <String>{
-        ...seedKeys,
-        for (final entry in [...liked, ...recent])
-          radarSongKeyForEntry(entry),
-      };
-      final picks = await _generateRadar(
-        api: api,
-        sources: sources,
-        seeds: effectiveSeeds,
-        excludedIdentityKeys: excludedIdentityKeys,
-        excludedSongKeys: excludedSongKeys,
-        count: count,
-      );
-      if (picks.isEmpty) return lastResort();
-      final result = picks.take(count).toList(growable: false);
-      final encoded = jsonEncode([
-        for (final entry in result) entry.toJson(),
-      ]);
-      // The fingerprint cache carries a timestamp (TTL); the last-resort
-      // fallback keeps the bare list, which lastResort() already reads.
-      await prefs.setString(
-        cacheKey,
-        jsonEncode({
-          'ts': DateTime.now().millisecondsSinceEpoch,
-          'entries': [for (final entry in result) entry.toJson()],
-        }),
-      );
-      await prefs.setString(lastKey, encoded);
-      return List<DownloadHistoryEntry>.unmodifiable(result);
-    } catch (_) {
-      return lastResort();
-    }
+    if (drawable.isEmpty) return lastResort();
+    final result = slicePool(drawable, count: count, nonce: nonce);
+    return List<DownloadHistoryEntry>.unmodifiable(result);
   }
 
   /// 换一批: re-draw the seeds and regenerate.
@@ -453,20 +563,16 @@ class RadarNotifier
     ]);
   }
 
-  /// 继续加载更多推荐: lx's `loadMoreRadar` — 4 random songs from the
-  /// current results become the new seeds, 18 more are requested and only
-  /// the not-yet-shown ones are appended. Returns how many were added.
+  /// 继续加载更多推荐：先从已生成的候选池里取下一拨没展示过、不重复的
+  /// （零网络）；池子吃完了才走老路——用当前结果里随机 4 首当新种子，
+  /// 再跑一遍引擎补 18 首。Returns how many were added.
   Future<int> loadMore() async {
     final current = state.valueOrNull;
     if (current == null || current.isEmpty) return 0;
-    final api = ref.read(musicApiProvider);
     final liked = ref.read(likedSongsProvider);
     final recent = ref.read(recentPlaysProvider);
     final prefs = ref.read(sharedPreferencesProvider);
     final dislikedKeys = _readDislikedKeys(prefs);
-    final pool = [...current]..shuffle(math.Random());
-    final seeds = pool.take(4).toList(growable: false);
-    if (seeds.isEmpty) return 0;
     final shownSongKeys = <String>{
       for (final entry in current) radarSongKeyForEntry(entry),
     };
@@ -480,6 +586,25 @@ class RadarNotifier
       for (final entry in [...liked, ...recent])
         radarSongKeyForEntry(entry),
     };
+    final appended = <DownloadHistoryEntry>[];
+    for (final entry in _pool) {
+      if (appended.length >= 18) break;
+      if (!shownSongKeys.add(radarSongKeyForEntry(entry))) continue;
+      if (!excludedIdentityKeys.add(songIdentityKey(entry))) continue;
+      if (!excludedSongKeys.add(radarSongKeyForEntry(entry))) continue;
+      appended.add(entry);
+    }
+    if (appended.isNotEmpty) {
+      state = AsyncValue.data([...current, ...appended]);
+      return appended.length;
+    }
+    // Pool exhausted (or empty after a rebuild): lx's `loadMoreRadar` —
+    // 4 random songs from the current results become the new seeds, 18
+    // more are requested and only the not-yet-shown ones are appended.
+    final api = ref.read(musicApiProvider);
+    final pool = [...current]..shuffle(math.Random());
+    final seeds = pool.take(4).toList(growable: false);
+    if (seeds.isEmpty) return 0;
     try {
       final fresh = await _generateRadar(
         api: api,
@@ -489,7 +614,6 @@ class RadarNotifier
         excludedSongKeys: excludedSongKeys,
         count: 18,
       );
-      final appended = <DownloadHistoryEntry>[];
       for (final entry in fresh) {
         if (appended.length >= 18) break;
         if (!shownSongKeys.add(radarSongKeyForEntry(entry))) continue;
@@ -522,6 +646,33 @@ class RadarNotifier
   }
 }
 
+/// Reads the persisted radar candidate pool; a stale (6h TTL), corrupt
+/// or empty pool is the same as no pool and triggers a regeneration.
+List<DownloadHistoryEntry> _readRadarPool(
+  SharedPreferences prefs,
+  String poolKey,
+) {
+  final cached = prefs.getString(poolKey);
+  if (cached == null || cached.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(cached);
+    if (decoded is! Map) return const [];
+    final ts = decoded['ts'];
+    if (ts is! int) return const [];
+    if (!isRadarCacheFresh(
+      cachedMs: ts,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    )) {
+      return const [];
+    }
+    final entries = _decodeEntries(decoded['entries']);
+    if (entries.isEmpty) return const [];
+    return entries;
+  } catch (_) {
+    return const [];
+  }
+}
+
 /// Runs the three radar engines on every enabled source in parallel
 /// (lx's `recommendFromSeeds` fan-out, widened to all sources). Every
 /// (engine, source) pair is one bucket; the round-robin interleave mixes
@@ -545,10 +696,24 @@ Future<List<DownloadHistoryEntry>> _generateRadar({
     if (!artists.contains(names.first)) artists.add(names.first);
     if (artists.length >= 3) break;
   }
+  // One bucket per (engine, source); a stalled engine contributes nothing
+  // instead of holding the whole radar hostage.
   final buckets = await Future.wait([
-    for (final source in sources) _singerBucket(api, source, artists),
-    for (final source in sources) _albumBucket(api, source, seeds),
-    for (final source in sources) _keywordBucket(api, source, seeds),
+    for (final source in sources)
+      _withTimeout(
+        _singerBucket(api, source, artists),
+        const <DownloadHistoryEntry>[],
+      ),
+    for (final source in sources)
+      _withTimeout(
+        _albumBucket(api, source, seeds),
+        const <DownloadHistoryEntry>[],
+      ),
+    for (final source in sources)
+      _withTimeout(
+        _keywordBucket(api, source, seeds),
+        const <DownloadHistoryEntry>[],
+      ),
   ]);
   final merged = <DownloadHistoryEntry>[];
   final seenSongKeys = <String>{...excludedSongKeys};
@@ -734,7 +899,9 @@ List<T> _rotated<T>(List<T> items, int nonce) {
 /// new-song charts are fetched in parallel and each (source, board) is one
 /// bucket in the round-robin interleave, deduped by song name + lead
 /// singer (lx's `dedupeSongs`, so the same song on two platforms collapses
-/// to one), then sliced to the shelf. A source that fails contributes no
+/// to one), then sliced to the shelf. The buckets are cached per day, so
+/// 换一批 just rotates the bucket order instead of re-fetching; liked/
+/// recent exclusion runs at draw time. A source that fails contributes no
 /// bucket instead of failing the shelf.
 final newSongsProvider = FutureProvider.autoDispose
     .family<List<DownloadHistoryEntry>, int>((ref, count) async {
@@ -745,56 +912,85 @@ final newSongsProvider = FutureProvider.autoDispose
       final recent = ref.watch(recentPlaysProvider);
       final nonce = ref.watch(newSongsRefreshNonceProvider);
       final day = homeDayIndex(DateTime.now());
-      final cacheKey = homeNewSongsCacheKey(sources, count, nonce);
+      final poolKey = homeNewSongsPoolCacheKey(sources);
 
-      final cached = prefs.getString(cacheKey);
-      if (cached != null && cached.isNotEmpty) {
-        try {
-          final decoded = jsonDecode(cached);
-          if (decoded is Map && decoded['day'] == day) {
-            final entries = _decodeEntries(decoded['entries']);
-            if (entries.isNotEmpty) {
-              return List<DownloadHistoryEntry>.unmodifiable(entries);
-            }
-          }
-        } catch (_) {
-          // A stale or corrupt cache just falls through to the network.
+      var buckets = _readNewSongsPool(prefs, poolKey, day);
+      if (buckets.isEmpty) {
+        buckets = await _fetchNewSongsPool(api, sources);
+        final total = buckets.fold<int>(0, (sum, bucket) => sum + bucket.length);
+        // A clearly partial pool (some boards failed) is used but not
+        // locked into the day cache, so the next visit can retry for a
+        // full one.
+        if (total >= count) {
+          await prefs.setString(
+            poolKey,
+            jsonEncode({
+              'day': day,
+              'buckets': [
+                for (final bucket in buckets)
+                  [for (final entry in bucket) entry.toJson()],
+              ],
+            }),
+          );
         }
       }
-
-      final perSourceBuckets = await Future.wait(
-        sources.map((source) => _loadNewSongBuckets(api, source)),
-      );
-      final buckets = _rotated(
-        [for (final list in perSourceBuckets) ...list],
-        nonce,
-      );
       if (buckets.every((bucket) => bucket.isEmpty)) return const [];
       final seenIdentityKeys = <String>{
         for (final entry in [...liked, ...recent]) songIdentityKey(entry),
       };
       final seenSongKeys = <String>{};
       final merged = <DownloadHistoryEntry>[];
-      for (final entry in interleaveBuckets(buckets)) {
+      for (final entry in interleaveBuckets(_rotated(buckets, nonce))) {
         if (merged.length >= count) break;
         if (!seenIdentityKeys.add(songIdentityKey(entry))) continue;
         if (!seenSongKeys.add(radarSongKeyForEntry(entry))) continue;
         merged.add(entry);
       }
       if (merged.isEmpty) return const [];
-      // A clearly partial result (some boards failed) is shown but not
-      // locked into the day cache, so the next visit can retry for a full one.
-      if (merged.length * 2 >= count) {
-        await prefs.setString(
-          cacheKey,
-          jsonEncode({
-            'day': day,
-            'entries': [for (final entry in merged) entry.toJson()],
-          }),
-        );
-      }
       return List<DownloadHistoryEntry>.unmodifiable(merged);
     });
+
+/// Reads the persisted new-songs buckets for [day]; a stale, corrupt or
+/// empty pool is the same as no pool and triggers a refetch.
+List<List<DownloadHistoryEntry>> _readNewSongsPool(
+  SharedPreferences prefs,
+  String poolKey,
+  int day,
+) {
+  final cached = prefs.getString(poolKey);
+  if (cached == null || cached.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(cached);
+    if (decoded is! Map || decoded['day'] != day) return const [];
+    final rows = decoded['buckets'];
+    if (rows is! List) return const [];
+    return [
+      for (final bucket in rows)
+        if (bucket is List)
+          [
+            for (final row in bucket)
+              if (row is Map)
+                DownloadHistoryEntry.fromJson(
+                  Map<String, dynamic>.from(row),
+                ),
+          ],
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
+
+/// Fetches the new-songs buckets from the network: one bucket per
+/// (source, board), each source fetched in parallel.
+Future<List<List<DownloadHistoryEntry>>> _fetchNewSongsPool(
+  MusicApi api,
+  List<MusicSource> sources,
+) async {
+  final perSourceBuckets = await Future.wait(
+    sources.map((source) => _loadNewSongBuckets(api, source)),
+  );
+  return [for (final list in perSourceBuckets) ...list];
+}
 
 /// One source's new-song buckets: its 新歌 charts (falling back to
 /// rising / hot charts when it has no 新歌 chart), up to 4 boards, each
@@ -805,7 +1001,10 @@ Future<List<List<DownloadHistoryEntry>>> _loadNewSongBuckets(
 ) async {
   List<LeaderboardSummary> boards;
   try {
-    boards = await api.getLeaderboards(source);
+    boards = await _withTimeout(
+      api.getLeaderboards(source),
+      const <LeaderboardSummary>[],
+    );
   } catch (_) {
     return const [];
   }
@@ -825,11 +1024,15 @@ Future<List<List<DownloadHistoryEntry>>> _loadNewSongBuckets(
   return Future.wait(
     picked.take(4).map((board) async {
       try {
-        final detail = await api.getLeaderboard(
-          source: source,
-          boardId: board.boardId,
-          maxTracks: 20,
+        final detail = await _withTimeout<PlaylistInfo?>(
+          api.getLeaderboard(
+            source: source,
+            boardId: board.boardId,
+            maxTracks: 20,
+          ),
+          null,
         );
+        if (detail == null) return const <DownloadHistoryEntry>[];
         return _entriesFor(detail.tracks, 'home-new-songs');
       } catch (_) {
         return const <DownloadHistoryEntry>[];
@@ -842,27 +1045,49 @@ Future<List<List<DownloadHistoryEntry>>> _loadNewSongBuckets(
 /// per enabled source in discovery order, fetched in parallel and
 /// interleaved round-robin (the same way lx does), sliced to the shelf.
 /// Each [PlaylistSummary] keeps its own [MusicSource], so every card
-/// knows its platform. A source that fails contributes no bucket instead
-/// of failing the shelf. Fetched once per home visit (pull-to-refresh
-/// re-fetches); no day cache, playlists rotate upstream.
+/// knows its platform. The buckets are cached for an hour, so cold start
+/// skips the network and 换一批 just rotates the bucket order. A source
+/// that fails contributes no bucket instead of failing the shelf.
+/// Fetched once per hour (pull-to-refresh re-fetches); playlists rotate
+/// upstream.
 final featuredPlaylistsHomeProvider = FutureProvider.autoDispose
     .family<List<PlaylistSummary>, int>((ref, count) async {
       final api = ref.watch(musicApiProvider);
       final sources = _homeFeedSources(ref);
       final nonce = ref.watch(featuredPlaylistsRefreshNonceProvider);
-      final buckets = await Future.wait(
-        sources.map((source) async {
-          try {
-            return await api.featuredPlaylists(
-              source: source,
-              page: 1,
-              limit: count,
-            );
-          } catch (_) {
-            return const <PlaylistSummary>[];
-          }
-        }),
-      );
+      final prefs = ref.watch(sharedPreferencesProvider);
+      final cacheKey = homeFeaturedCacheKey(sources, count);
+      var buckets = _readFeaturedBuckets(prefs, cacheKey);
+      if (buckets.isEmpty) {
+        buckets = await Future.wait(
+          sources.map((source) async {
+            try {
+              return await _withTimeout(
+                api.featuredPlaylists(
+                  source: source,
+                  page: 1,
+                  limit: count,
+                ),
+                const <PlaylistSummary>[],
+              );
+            } catch (_) {
+              return const <PlaylistSummary>[];
+            }
+          }),
+        );
+        if (buckets.any((bucket) => bucket.isNotEmpty)) {
+          await prefs.setString(
+            cacheKey,
+            jsonEncode({
+              'ts': DateTime.now().millisecondsSinceEpoch,
+              'buckets': [
+                for (final bucket in buckets)
+                  [for (final item in bucket) item.toJson()],
+              ],
+            }),
+          );
+        }
+      }
       // 换一批 rotates the per-source bucket order so a different
       // platform leads the interleave.
       final merged = interleaveBuckets(
@@ -870,6 +1095,43 @@ final featuredPlaylistsHomeProvider = FutureProvider.autoDispose
       ).take(count).toList(growable: false);
       return List<PlaylistSummary>.unmodifiable(merged);
     });
+
+/// Reads the persisted featured-playlists buckets; a stale (1h TTL),
+/// corrupt or empty cache is the same as no cache and triggers a refetch.
+List<List<PlaylistSummary>> _readFeaturedBuckets(
+  SharedPreferences prefs,
+  String cacheKey,
+) {
+  final cached = prefs.getString(cacheKey);
+  if (cached == null || cached.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(cached);
+    if (decoded is! Map) return const [];
+    final ts = decoded['ts'];
+    if (ts is! int) return const [];
+    if (!isRadarCacheFresh(
+      cachedMs: ts,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      ttl: featuredCacheTtl,
+    )) {
+      return const [];
+    }
+    final rows = decoded['buckets'];
+    if (rows is! List) return const [];
+    return [
+      for (final bucket in rows)
+        if (bucket is List)
+          [
+            for (final row in bucket)
+              if (row is Map)
+                PlaylistSummary.fromJson(Map<String, dynamic>.from(row)),
+          ].where((item) => item.id.isNotEmpty && item.name.isNotEmpty)
+          .toList(growable: false),
+    ];
+  } catch (_) {
+    return const [];
+  }
+}
 
 /// One 百听不厌 row: the playable entry plus its play count for the
 /// subtitle (e.g. 「王菲 · 128次」).
@@ -880,17 +1142,17 @@ class TopPlayedPick {
   final int playCount;
 }
 
-/// 「百听不厌」：lx's 汽水专栏 splits 我喜欢 / 最近播放 into two views;
-/// here the same split is playCount vs recency — the stats library's
-/// `fetchTopSongs`, resolved to playable entries. Local lookup first
-/// (by the stats song id), then a parallel keyword search for the rest.
-final topPlayedProvider = FutureProvider.autoDispose
+/// 百听不厌的解析池：把「统计 → 可播条目」的解析和「换一批」的旋转分开。
+/// 解析只依赖统计/喜欢/最近播放，不依赖 nonce，所以换一批不再重跑搜索；
+/// 最近播放每 30 秒更新一次时，解析也只重跑本地部分——已解析过的歌走
+/// 持久化解析缓存，不再发搜索请求。
+final topPlayedPoolProvider = FutureProvider.autoDispose
     .family<List<TopPlayedPick>, int>((ref, count) async {
       final api = ref.watch(musicApiProvider);
       final source = _homeFeedSource(ref);
       final liked = ref.watch(likedSongsProvider);
       final recent = ref.watch(recentPlaysProvider);
-      final nonce = ref.watch(topPlayedRefreshNonceProvider);
+      final prefs = ref.watch(sharedPreferencesProvider);
       try {
         final service = StatsService.instance;
         // Fetch a 3x pool so 换一批 can rotate through three tiers of
@@ -920,16 +1182,32 @@ final topPlayedProvider = FutureProvider.autoDispose
             missing.add(stat);
           }
         }
-        if (missing.isNotEmpty) {
+        // Songs resolved by search before are read back from the
+        // persistent resolution cache instead of being searched again.
+        final cachedResolved = readTopPlayedResolved(prefs);
+        final stillMissing = <SongListeningStat>[];
+        for (final stat in missing) {
+          final entry = cachedResolved[stat.songId];
+          if (entry != null) {
+            resolved[stat.songId] = entry;
+          } else {
+            stillMissing.add(stat);
+          }
+        }
+        if (stillMissing.isNotEmpty) {
           final found = await Future.wait(
-            missing.map((stat) async {
+            stillMissing.map((stat) async {
               final song = metadata[stat.songId]!;
               try {
-                final response = await api.searchMusic(
-                  keyword: '${song.title} ${song.artist}'.trim(),
-                  source: source,
-                  limit: 5,
+                final response = await _withTimeout<SearchResponse?>(
+                  api.searchMusic(
+                    keyword: '${song.title} ${song.artist}'.trim(),
+                    source: source,
+                    limit: 5,
+                  ),
+                  null,
                 );
+                if (response == null) return null;
                 final wanted = song.title.trim().toLowerCase();
                 for (final track in response.list) {
                   final name = track.name.trim().toLowerCase();
@@ -951,8 +1229,15 @@ final topPlayedProvider = FutureProvider.autoDispose
               return null;
             }),
           );
+          final newlyResolved = <String, DownloadHistoryEntry>{};
           for (final hit in found) {
-            if (hit != null) resolved[hit.$1] = hit.$2;
+            if (hit != null) {
+              resolved[hit.$1] = hit.$2;
+              newlyResolved[hit.$1] = hit.$2;
+            }
+          }
+          if (newlyResolved.isNotEmpty) {
+            await writeTopPlayedResolved(prefs, newlyResolved);
           }
         }
         final picks = <TopPlayedPick>[];
@@ -964,13 +1249,73 @@ final topPlayedProvider = FutureProvider.autoDispose
           picks.add(TopPlayedPick(entry: entry, playCount: stat.playCount));
         }
         if (picks.isEmpty) return const [];
+        return List<TopPlayedPick>.unmodifiable(picks);
+      } catch (_) {
+        return const [];
+      }
+    });
+
+/// Reads the persistent 百听不厌 resolution cache (stats song id ->
+/// playable entry). Corrupt rows are dropped, never fatal.
+Map<String, DownloadHistoryEntry> readTopPlayedResolved(
+  SharedPreferences prefs,
+) {
+  final raw = prefs.getString(homeTopPlayedResolvedKey);
+  if (raw == null || raw.isEmpty) return const {};
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return const {};
+    final out = <String, DownloadHistoryEntry>{};
+    decoded.forEach((key, value) {
+      if (key is! String || value is! Map) return;
+      try {
+        out[key] = DownloadHistoryEntry.fromJson(
+          Map<String, dynamic>.from(value),
+        );
+      } catch (_) {
+        // One bad row drops out, the rest stay.
+      }
+    });
+    return out;
+  } catch (_) {
+    return const {};
+  }
+}
+
+/// Merges newly resolved entries into the persistent resolution cache,
+/// trimming the oldest rows past the cap. The map keeps insertion order,
+/// so trimming drops the stalest entries first.
+Future<void> writeTopPlayedResolved(
+  SharedPreferences prefs,
+  Map<String, DownloadHistoryEntry> fresh,
+) async {
+  if (fresh.isEmpty) return;
+  final merged = {...readTopPlayedResolved(prefs), ...fresh};
+  final trimmed = merged.length > homeTopPlayedResolvedCap
+      ? Map<String, DownloadHistoryEntry>.fromEntries(
+          merged.entries.skip(merged.length - homeTopPlayedResolvedCap),
+        )
+      : merged;
+  await prefs.setString(
+    homeTopPlayedResolvedKey,
+    jsonEncode({for (final e in trimmed.entries) e.key: e.value.toJson()}),
+  );
+}
+
+/// 「百听不厌」：lx's 汽水专栏 splits 我喜欢 / 最近播放 into two views;
+/// here the same split is playCount vs recency — the stats library's
+/// `fetchTopSongs`, resolved to playable entries. The resolution lives in
+/// [topPlayedPoolProvider]; this provider only rotates the pool by nonce,
+/// so 换一批 is a pure index rotation with no stats query and no search.
+final topPlayedProvider = FutureProvider.autoDispose
+    .family<List<TopPlayedPick>, int>((ref, count) async {
+      final nonce = ref.watch(topPlayedRefreshNonceProvider);
+      try {
+        final pool = await ref.watch(topPlayedPoolProvider(count).future);
+        if (pool.isEmpty) return const [];
         // 换一批 rotates through the ranked pool by one shelf at a time,
         // wrapping around, so every tap shows the next tier of most-played.
-        final start = (nonce * count) % picks.length;
-        final take = count < picks.length ? count : picks.length;
-        final rotated = [
-          for (var i = 0; i < take; i++) picks[(start + i) % picks.length],
-        ];
+        final rotated = slicePool(pool, count: count, nonce: nonce);
         return List<TopPlayedPick>.unmodifiable(rotated);
       } catch (_) {
         return const [];

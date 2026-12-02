@@ -50,21 +50,6 @@ List<MapEntry<String, double>> rankArtists(Map<String, double> weights) {
   return [for (final index in order) entries[index]];
 }
 
-/// Stable fingerprint of the taste profile, used as the 衍生雷达 cache key:
-/// the same listening history always maps to the same cached shelf.
-String artistFingerprint(Map<String, double> weights) {
-  final raw = rankArtists(
-    weights,
-  ).take(8).map((entry) => '${entry.key}=${entry.value.toStringAsFixed(1)}').join('|');
-  // FNV-1a, so the fingerprint does not depend on Dart's per-run hash seed.
-  var hash = 0x811c9dc5;
-  for (final unit in raw.codeUnits) {
-    hash ^= unit;
-    hash = (hash * 0x01000193) & 0xffffffff;
-  }
-  return hash.toRadixString(16).padLeft(8, '0');
-}
-
 /// Whether [artist] is actually credited in a track's singer field.
 bool isTrackByArtist(String singerField, String artist) {
   final target = artist.trim().toLowerCase();
@@ -93,6 +78,54 @@ class DailyCandidate {
   final String boardKey;
   final int rank;
   final int boardSize;
+
+  Map<String, dynamic> toJson() => {
+    'entry': entry.toJson(),
+    'boardKey': boardKey,
+    'rank': rank,
+    'boardSize': boardSize,
+  };
+
+  factory DailyCandidate.fromJson(Map<String, dynamic> json) {
+    final rawEntry = json['entry'];
+    final entry = rawEntry is Map
+        ? DownloadHistoryEntry.fromJson(
+            Map<String, dynamic>.from(rawEntry),
+          )
+        : null;
+    if (entry == null) {
+      throw const FormatException('DailyCandidate entry missing');
+    }
+    return DailyCandidate(
+      entry: entry,
+      boardKey: json['boardKey']?.toString() ?? '',
+      rank: (json['rank'] as num?)?.toInt() ?? 0,
+      boardSize: (json['boardSize'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Lenient decode for the persisted pool: a corrupt row is skipped
+  /// instead of failing the whole pool.
+  static DailyCandidate? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return DailyCandidate.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Takes one [count]-sized slice out of a cached candidate pool, rotating
+/// by [nonce] so each 换一批 shows the next slice, wrapping around to the
+/// head when the pool runs short. The pool itself is already deduped, so
+/// this is pure index math — no network, no re-ranking.
+List<T> slicePool<T>(List<T> pool, {required int count, required int nonce}) {
+  if (pool.isEmpty || count <= 0) return const [];
+  final take = count < pool.length ? count : pool.length;
+  final start = (nonce * count) % pool.length;
+  return [
+    for (var i = 0; i < take; i++) pool[(start + i) % pool.length],
+  ];
 }
 
 /// Ranks the cross-board pool by local taste and takes [count] picks.
@@ -380,20 +413,8 @@ List<DownloadHistoryEntry> pickRadarSeeds({
   return picked;
 }
 
-/// Stable fingerprint of a radar draw, mirroring `artistFingerprint`:
-/// the same seeds + exclusion list always maps to the same cached shelf.
-String radarFingerprint(List<String> seedKeys, List<String> dislikedKeys) {
-  final raw = [...seedKeys, '#', ...dislikedKeys].join('|');
-  var hash = 0x811c9dc5;
-  for (final unit in raw.codeUnits) {
-    hash ^= unit;
-    hash = (hash * 0x01000193) & 0xffffffff;
-  }
-  return hash.toRadixString(16).padLeft(8, '0');
-}
-
-/// Radar fingerprint cache TTL: a cached draw is fresh for 6 hours; after
-/// that the next home visit recomputes it.
+/// Radar pool cache TTL: a cached pool is fresh for 6 hours; after
+/// that the next home visit regenerates it.
 const Duration radarCacheTtl = Duration(hours: 6);
 
 /// Whether a cached radar draw (stored at [cachedMs] epoch millis) is

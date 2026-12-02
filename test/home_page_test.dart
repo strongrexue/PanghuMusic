@@ -214,19 +214,27 @@ void main() {
       () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
+    final api = _HomeMusicApi();
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        musicApiProvider.overrideWithValue(_HomeMusicApi()),
+        musicApiProvider.overrideWithValue(api),
       ],
     );
     addTearDown(container.dispose);
 
     final first = await container.read(newSongsProvider(12).future);
     expect(first, hasLength(12));
+    final boards = api.leaderboardsCalls;
+    final details = api.leaderboardCalls;
+    expect(boards, greaterThan(0));
+    expect(details, greaterThan(0));
     container.read(newSongsRefreshNonceProvider.notifier).state++;
     final second = await container.read(newSongsProvider(12).future);
     expect(second, hasLength(12));
+    // The second draw comes from the cached pool: no extra network.
+    expect(api.leaderboardsCalls, boards);
+    expect(api.leaderboardCalls, details);
     expect(
       second.map((entry) => entry.name).toList(),
       isNot(first.map((entry) => entry.name).toList()),
@@ -241,10 +249,11 @@ void main() {
   test('featured-playlists refresh draws a different order', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
+    final api = _HomeMusicApi();
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        musicApiProvider.overrideWithValue(_HomeMusicApi()),
+        musicApiProvider.overrideWithValue(api),
       ],
     );
     addTearDown(container.dispose);
@@ -254,8 +263,12 @@ void main() {
       first.map((item) => item.source.code).toList(),
       ['wy', 'tx', 'kw', 'kg', 'qs', 'am'],
     );
+    final calls = api.featuredCalls;
+    expect(calls, greaterThan(0));
     container.read(featuredPlaylistsRefreshNonceProvider.notifier).state++;
     final second = await container.read(featuredPlaylistsHomeProvider(12).future);
+    // The second draw comes from the cached buckets: no extra network.
+    expect(api.featuredCalls, calls);
     expect(
       second.map((item) => item.source.code).toList(),
       isNot(first.map((item) => item.source.code).toList()),
@@ -265,11 +278,145 @@ void main() {
       first.map((item) => item.source.code).toSet(),
     );
   });
+
+  test('daily refresh draws another slice from the cached pool', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final api = _HomeMusicApi();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(api),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final first = await container.read(dailyPicksProvider(2).future);
+    expect(first, hasLength(2));
+    final boards = api.leaderboardsCalls;
+    final details = api.leaderboardCalls;
+    expect(boards, greaterThan(0));
+    expect(details, greaterThan(0));
+    container.read(dailyRefreshNonceProvider.notifier).state++;
+    final second = await container.read(dailyPicksProvider(2).future);
+    expect(second, hasLength(2));
+    // No extra network: the second draw is a slice of the cached pool.
+    expect(api.leaderboardsCalls, boards);
+    expect(api.leaderboardCalls, details);
+    expect(
+      second.map((entry) => entry.name).toList(),
+      isNot(first.map((entry) => entry.name).toList()),
+    );
+  });
+
+  test('radar refresh and load-more serve from the cached pool', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final api = _HomeMusicApi();
+    final audioHandler = PlayerAudioHandler();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(api),
+        playerAudioHandlerProvider.overrideWithValue(audioHandler),
+      ],
+    );
+    addTearDown(() {
+      container.dispose();
+      audioHandler.disposeHandler();
+    });
+    // Hold a subscription so the notifier (and its in-memory pool)
+    // survives across the refresh.
+    final sub = container.listen(radarPicksProvider(6), (_, _) {});
+    addTearDown(sub.close);
+
+    final first = await container.read(radarPicksProvider(6).future);
+    expect(first, hasLength(6));
+    final boards = api.leaderboardsCalls;
+    final details = api.leaderboardCalls;
+    final searches = api.searchMusicCalls;
+    final catalog = api.searchContentCalls;
+    expect(searches, greaterThan(0));
+
+    final notifier = container.read(radarPicksProvider(6).notifier);
+    await notifier.refreshSeeds();
+    final second = await container.read(radarPicksProvider(6).future);
+    expect(second, hasLength(6));
+    // No extra network: the refresh is another slice of the cached pool.
+    expect(api.leaderboardsCalls, boards);
+    expect(api.leaderboardCalls, details);
+    expect(api.searchMusicCalls, searches);
+    expect(api.searchContentCalls, catalog);
+    expect(
+      second.map((entry) => entry.name).toList(),
+      isNot(first.map((entry) => entry.name).toList()),
+    );
+
+    final added = await notifier.loadMore();
+    expect(added, 6);
+    expect(
+      container.read(radarPicksProvider(6)).valueOrNull,
+      hasLength(12),
+    );
+    // Load-more came from the pool too: still no extra network.
+    expect(api.leaderboardsCalls, boards);
+    expect(api.leaderboardCalls, details);
+    expect(api.searchMusicCalls, searches);
+    expect(api.searchContentCalls, catalog);
+  });
+
+  test('top-played resolution cache round-trips and drops bad rows', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    expect(readTopPlayedResolved(prefs), isEmpty);
+    final entry = _entry('x', '缓存歌');
+    await writeTopPlayedResolved(prefs, {'wy:x:remote': entry});
+    final back = readTopPlayedResolved(prefs);
+    expect(back['wy:x:remote']?.name, '缓存歌');
+    await prefs.setString(
+      homeTopPlayedResolvedKey,
+      '{"good":${jsonEncode(entry.toJson())},"bad":42}',
+    );
+    expect(readTopPlayedResolved(prefs).keys, ['good']);
+  });
+
+  test('top-played resolution cache trims the oldest rows past the cap',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final fresh = {
+      for (var i = 0; i < homeTopPlayedResolvedCap + 5; i++)
+        'wy:$i:remote': _entry('$i', '歌 $i'),
+    };
+    await writeTopPlayedResolved(prefs, fresh);
+    final back = readTopPlayedResolved(prefs);
+    expect(back, hasLength(homeTopPlayedResolvedCap));
+    expect(back.containsKey('wy:0:remote'), isFalse);
+    expect(
+      back.containsKey('wy:${homeTopPlayedResolvedCap + 4}:remote'),
+      isTrue,
+    );
+  });
 }
 
 class _HomeMusicApi extends MusicApi {
+  var leaderboardsCalls = 0;
+  var leaderboardCalls = 0;
+  var featuredCalls = 0;
+  var searchMusicCalls = 0;
+  var searchContentCalls = 0;
+
+  void resetCounts() {
+    leaderboardsCalls = 0;
+    leaderboardCalls = 0;
+    featuredCalls = 0;
+    searchMusicCalls = 0;
+    searchContentCalls = 0;
+  }
+
   @override
   Future<List<LeaderboardSummary>> getLeaderboards(MusicSource source) async {
+    leaderboardsCalls++;
     return [
       LeaderboardSummary(
         id: '${source.code}__1',
@@ -292,6 +439,7 @@ class _HomeMusicApi extends MusicApi {
     required String boardId,
     int? maxTracks,
   }) async {
+    leaderboardCalls++;
     if (boardId == '2') {
       return PlaylistInfo(
         id: boardId,
@@ -322,6 +470,7 @@ class _HomeMusicApi extends MusicApi {
     String? categoryId,
     String? tagId,
   }) async {
+    featuredCalls++;
     return [
       PlaylistSummary(
         id: 'pl-1',
@@ -340,6 +489,7 @@ class _HomeMusicApi extends MusicApi {
     int page = 1,
     int limit = 30,
   }) async {
+    searchContentCalls++;
     // No catalogue entries in the fake: the radar engines fall back to
     // keyword search (searchMusic) instead of hitting the real network.
     return SearchResponse(
@@ -359,6 +509,7 @@ class _HomeMusicApi extends MusicApi {
     int page = 1,
     int limit = 30,
   }) async {
+    searchMusicCalls++;
     return SearchResponse(
       list: [
         _music('radar-${source.code}-1', '雷达歌 ${source.code}-1', '歌手丙', source),

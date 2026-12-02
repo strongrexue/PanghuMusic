@@ -68,6 +68,9 @@ class _HomePageState extends ConsumerState<HomePage> {
         final hPad = max(16.0, (constraints.maxWidth - 1080) / 2);
         return AppRefreshIndicator(
           onRefresh: () async {
+            // Drop the pool caches first so the refresh fetches fresh
+            // data instead of re-drawing from the pool.
+            await clearHomePoolCaches(ref, shelfCount);
             ref.invalidate(dailyPicksProvider(shelfCount));
             ref.invalidate(radarPicksProvider(shelfCount));
             ref.invalidate(newSongsProvider(shelfCount));
@@ -196,6 +199,7 @@ class _DailyPicksSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final picks = ref.watch(dailyPicksProvider(shelfCount));
     return picks.when(
+      skipLoadingOnReload: true,
       loading: () => const _ShelfLoading(title: '每日推荐'),
       error: (_, _) => const SizedBox.shrink(),
       data: (entries) {
@@ -246,6 +250,7 @@ class _RadarSectionState extends ConsumerState<_RadarSection> {
   Widget build(BuildContext context) {
     final radar = ref.watch(radarPicksProvider(widget.shelfCount));
     return radar.when(
+      skipLoadingOnReload: true,
       loading: () => const _ShelfLoading(title: '衍生雷达'),
       error: (_, _) => const SizedBox.shrink(),
       data: (entries) {
@@ -332,6 +337,7 @@ class _NewSongsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final songs = ref.watch(newSongsProvider(shelfCount));
     return songs.when(
+      skipLoadingOnReload: true,
       loading: () => const _ShelfLoading(title: '新歌速递'),
       error: (_, _) => const SizedBox.shrink(),
       data: (entries) {
@@ -374,6 +380,7 @@ class _FeaturedPlaylistsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final lists = ref.watch(featuredPlaylistsHomeProvider(shelfCount));
     return lists.when(
+      skipLoadingOnReload: true,
       loading: () => const _ShelfLoading(title: '精选歌单'),
       error: (_, _) => const SizedBox.shrink(),
       data: (items) {
@@ -422,6 +429,7 @@ class _TopPlayedSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final picks = ref.watch(topPlayedProvider(shelfCount));
     return picks.when(
+      skipLoadingOnReload: true,
       loading: () => const _ShelfLoading(title: '百听不厌'),
       error: (_, _) => const SizedBox.shrink(),
       data: (items) {
