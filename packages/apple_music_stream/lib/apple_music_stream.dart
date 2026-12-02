@@ -18,7 +18,14 @@ export 'src/windows_mp4.dart'
         readMp4Box,
         readU32,
         writeU32;
-export 'src/windows_stream.dart' show readExactly, windowsTemplatePayload;
+export 'src/windows_stream.dart'
+    show
+        AppleFragmentSlot,
+        AppleTrackHeader,
+        AppleTrackIndex,
+        buildAppleTrackHeader,
+        readExactly,
+        windowsTemplatePayload;
 
 class AppleMusicStream {
   const AppleMusicStream._();

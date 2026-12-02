@@ -2,8 +2,11 @@ import 'dart:typed_data';
 
 import 'package:apple_music_stream/apple_music_stream.dart'
     show
+        AppleFragmentSlot,
+        AppleTrackIndex,
         Mp4Box,
         boxBytes,
+        buildAppleTrackHeader,
         findMp4Box,
         makeMp4Box,
         mp4Children,
@@ -239,6 +242,34 @@ void main() {
     writeU32(buffer, 0, 0x01020304);
     expect(buffer, <int>[1, 2, 3, 4]);
     expect(readU32(buffer, 0), 0x01020304);
+  });
+
+  test('track header holds header bytes only so media falls through to fragments', () {
+    final init = parseAppleInitSegment(_initSegment(
+      entryType: 'mp4a',
+      sampleRate: 44100,
+      channels: 2,
+    ));
+    const index = AppleTrackIndex(
+      sampleSizes: <int>[100, 200],
+      sampleDurations: <int>[1024, 1024],
+      fragments: <AppleFragmentSlot>[
+        AppleFragmentSlot(0, 300, 0, 300),
+      ],
+      sampleBytes: 300,
+    );
+    final header = buildAppleTrackHeader(init, index);
+    // Regression: the header buffer used to be allocated at totalSize and
+    // zero-filled past ftyp+moov+mdat, so read() served the whole file from
+    // it and _loadFragment was unreachable (silent playback, instant end).
+    expect(header.bytes.length, lessThan(header.totalSize));
+    expect(header.totalSize, header.bytes.length + 300);
+    expect(String.fromCharCodes(header.bytes.sublist(4, 8)), 'ftyp');
+    expect(
+      String.fromCharCodes(header.bytes.sublist(header.bytes.length - 4)),
+      'mdat',
+    );
+    expect(header.fragments.single.virtualStart, header.bytes.length);
   });
 }
 

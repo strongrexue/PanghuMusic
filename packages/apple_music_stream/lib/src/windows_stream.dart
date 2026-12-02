@@ -123,7 +123,7 @@ final class AppleTrackHeader {
     required this.bytes,
     required this.totalSize,
     required this.fragments,
-  }) : assert(bytes.length == totalSize);
+  }) : assert(bytes.length <= totalSize);
 
   final Uint8List bytes;
   final int totalSize;
@@ -226,7 +226,7 @@ final class WindowsAppleStreamSession {
       timings['templateMs'] = sw.elapsedMilliseconds;
       final index = results[0] as AppleTrackIndex;
       final templates = results[1] as Map<String, WindowsTemariTemplate>;
-      final header = _buildHeader(init, index);
+      final header = buildAppleTrackHeader(init, index);
       final prepared = PreparedAppleTrack(
         fileUrl: playlist.fileUrl,
         playlist: playlist,
@@ -999,7 +999,7 @@ List<int> _decryptSamples(
   return output;
 }
 
-AppleTrackHeader _buildHeader(AppleInitSegment init, AppleTrackIndex index) {
+AppleTrackHeader buildAppleTrackHeader(AppleInitSegment init, AppleTrackIndex index) {
   if (index.sampleSizes.isEmpty) {
     throw const WindowsAppleStreamException('HLS 分片没有样本');
   }
@@ -1131,7 +1131,12 @@ AppleTrackHeader _buildHeader(AppleInitSegment init, AppleTrackIndex index) {
         ),
       )
       .toList();
-  final bytes = Uint8List(totalSize);
+  // Header only: ftyp + moov + mdat header. The sample area is NOT part of
+  // these bytes; read() serves it from fragments via _loadFragment. Allocating
+  // Uint8List(totalSize) here used to zero-fill the whole media area and made
+  // every read() hit the header branch, so _loadFragment was unreachable and
+  // players decoded silence (instant completion, no sound).
+  final bytes = Uint8List(base);
   var at = 0;
   for (final part in <Uint8List>[init.ftyp, moov, mdatHeader]) {
     bytes.setAll(at, part);
