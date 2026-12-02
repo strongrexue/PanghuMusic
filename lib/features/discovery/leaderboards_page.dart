@@ -7,7 +7,6 @@ import '../../core/models/leaderboard_info.dart';
 import '../../core/models/online_collection_kind.dart';
 import '../../core/ui/app_breakpoints.dart';
 import '../../core/ui/app_refresh_indicator.dart';
-import '../../core/ui/centered_content.dart';
 import '../../core/ui/container_transform.dart';
 import '../../core/ui/widgets/spring_artwork_hero.dart';
 import '../shell/widgets/scrolling_page_header.dart';
@@ -142,9 +141,7 @@ class _LeaderboardsPageState extends ConsumerState<LeaderboardsPage> {
               SliverToBoxAdapter(
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: CenteredContent.maxWidth,
-                    ),
+                    constraints: const BoxConstraints(maxWidth: 1040),
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
                       child: Row(
@@ -203,25 +200,13 @@ class _LeaderboardsPageState extends ConsumerState<LeaderboardsPage> {
                 ),
               SliverLayoutBuilder(
                 builder: (context, constraints) {
-                  // Wide screens center the grid at 1080px like the home
-                  // page; the column count follows the centered width, so
-                  // it drops from ~9 to 4 columns on a wide window.
-                  // The column formula takes the width including the 12px
-                  // side padding (its historical input was the full
-                  // cross-axis extent), so only the centering inset above
-                  // 1080 is excluded: gridWidth + 2 * 12.
-                  final available = constraints.crossAxisExtent;
-                  final hPad = CenteredContent.horizontalPadding(
-                    available,
-                    minPadding: 12,
-                  );
-                  final gridWidth = available - hPad * 2;
-                  final columns = leaderboardGridColumnCount(gridWidth + 24);
+                  final width = constraints.crossAxisExtent;
+                  final columns = leaderboardGridColumnCount(width);
                   return SliverPadding(
                     padding: EdgeInsets.fromLTRB(
-                      hPad,
+                      12,
                       0,
-                      hPad,
+                      12,
                       ShellBottomArea.contentPadding(context, 156),
                     ),
                     sliver: SliverGrid.builder(

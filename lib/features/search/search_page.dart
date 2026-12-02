@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
-import '../../core/ui/centered_content.dart';
 import '../discovery/discovery_content.dart';
 import '../discovery/widgets/discovery_filter_bar.dart';
 import '../discovery/widgets/discovery_source_tabs.dart';
@@ -39,25 +38,15 @@ class SearchPage extends StatelessWidget {
                   ),
                   const Positioned(
                     top: 6,
-                    left: 0,
-                    right: 0,
-                    child: CenteredContentBox(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 14),
-                        child: DiscoverySourceTabs(),
-                      ),
-                    ),
+                    left: 14,
+                    right: 14,
+                    child: DiscoverySourceTabs(),
                   ),
                   const Positioned(
                     top: _tabsSlot - 2,
-                    left: 0,
-                    right: 0,
-                    child: CenteredContentBox(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 14),
-                        child: DiscoveryFilterBar(),
-                      ),
-                    ),
+                    left: 14,
+                    right: 14,
+                    child: DiscoveryFilterBar(),
                   ),
                 ],
               ),

@@ -83,21 +83,4 @@ void main() {
 
     expect(find.textContaining('没有已忽略的本地音乐'), findsOneWidget);
   });
-
-  testWidgets('content caps at 1080 on wide screens', (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1600, 800);
-    addTearDown(() {
-      tester.view.resetDevicePixelRatio();
-      tester.view.resetPhysicalSize();
-    });
-    await pumpPage(tester, {});
-
-    final box = find.byWidgetPredicate(
-      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
-    );
-    expect(box, findsOneWidget);
-    expect(tester.getSize(box).width, 1080);
-    expect(tester.takeException(), isNull);
-  });
 }

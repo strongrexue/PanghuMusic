@@ -34,24 +34,24 @@ void main() {
       expect(homeShelfCountForWidth(1920), 36);
     });
 
-    test('pool cache keys are bucketed by source set and count', () {
-      // The daily and new-songs pools are count-free (boards are fetched
-      // at a fixed 20 tracks), so phone and expanded share one pool; the
-      // key changes when the enabled source set changes.
-      expect(homeDailyPoolCacheKey([MusicSource.kw]), 'home_daily_pool_kw_v2');
+    test('cache keys are bucketed by count', () {
       expect(
-        homeDailyPoolCacheKey([MusicSource.wy, MusicSource.tx]),
-        isNot(homeDailyPoolCacheKey([MusicSource.wy])),
-      );
-      // Radar pool keys carry the pool size (count*3); the last-resort
-      // fallback keeps its own count-bucketed key.
-      expect(
-        homeRadarPoolKey([MusicSource.kw, MusicSource.tx], 36),
-        'home_radar_pool_kw-tx_c36',
+        homeDailyCacheKey([MusicSource.kw], 12),
+        'home_daily_picks_kw_v2_c12',
       );
       expect(
-        homeRadarPoolKey([MusicSource.kw, MusicSource.tx], 108),
-        isNot(homeRadarPoolKey([MusicSource.kw, MusicSource.tx], 36)),
+        homeDailyCacheKey([MusicSource.kw], 36),
+        'home_daily_picks_kw_v2_c36',
+      );
+      // Radar keys are multi-source now: the enabled source set is part
+      // of the key, so a different source set never reads a stale mix.
+      expect(
+        homeRadarCacheKey([MusicSource.kw, MusicSource.tx], 'fp', 12),
+        'home_radar_kw-tx_fp_c12',
+      );
+      expect(
+        homeRadarCacheKey([MusicSource.kw, MusicSource.tx], 'fp', 36),
+        'home_radar_kw-tx_fp_c36',
       );
       expect(
         homeRadarLastKey([MusicSource.kw, MusicSource.tx], 12),
@@ -61,25 +61,19 @@ void main() {
         homeRadarLastKey([MusicSource.kw, MusicSource.tx], 36),
         'home_radar_last_kw-tx_c36',
       );
-      // The multi-source new-songs pool key is one key for the merged
-      // buckets, and it changes when the enabled source set changes.
+      // The multi-source new-songs key is one key for the merged shelf,
+      // and it changes when the enabled source set changes.
       expect(
-        homeNewSongsPoolCacheKey([MusicSource.wy, MusicSource.tx]),
-        'home_new_songs_pool_wy-tx_v2',
+        homeNewSongsCacheKey([MusicSource.wy, MusicSource.tx], 12),
+        'home_new_songs_wy-tx_v2_c12',
       );
       expect(
-        homeNewSongsPoolCacheKey([MusicSource.wy]),
-        isNot(homeNewSongsPoolCacheKey([MusicSource.wy, MusicSource.tx])),
-      );
-      // Featured buckets are fetched with limit=count, so the key keeps
-      // the count.
-      expect(
-        homeFeaturedCacheKey([MusicSource.kw], 12),
-        'home_featured_kw_c12',
+        homeNewSongsCacheKey([MusicSource.wy, MusicSource.tx], 36),
+        'home_new_songs_wy-tx_v2_c36',
       );
       expect(
-        homeFeaturedCacheKey([MusicSource.kw], 36),
-        'home_featured_kw_c36',
+        homeNewSongsCacheKey([MusicSource.wy], 12),
+        isNot(homeNewSongsCacheKey([MusicSource.wy, MusicSource.tx], 12)),
       );
     });
   });

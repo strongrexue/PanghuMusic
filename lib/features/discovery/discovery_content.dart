@@ -6,8 +6,8 @@ import '../../core/models/enums.dart';
 import '../../core/models/playlist_category.dart';
 import '../../core/models/playlist_summary.dart';
 import '../../core/sdk/leaderboard_catalog.dart';
+import '../../core/ui/app_breakpoints.dart';
 import '../../core/ui/app_refresh_indicator.dart';
-import '../../core/ui/centered_content.dart';
 import '../../theme/app_motion.dart';
 import '../shell/shell_bottom_area.dart';
 import 'discovery_browse_cache.dart';
@@ -105,9 +105,8 @@ class _AppleMusicDiscovery extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final categoryId = ref.watch(
-      selectedDiscoveryCategoryProvider(MusicSource.am),
-    );
+    final categoryId =
+        ref.watch(selectedDiscoveryCategoryProvider(MusicSource.am));
     final tagId = ref.watch(selectedDiscoveryTagProvider(MusicSource.am));
     return _AppleMusicDiscoveryBody(
       topPadding: topPadding,
@@ -319,7 +318,6 @@ class _AppleMusicDiscoveryBodyState extends State<_AppleMusicDiscoveryBody> {
           key: const ValueKey('featured-grid-am'),
           items: _items,
           animateInitialItems: false,
-          maxWidth: CenteredContent.maxWidth,
         ),
         if (_loadingMore)
           const SliverToBoxAdapter(
@@ -369,26 +367,20 @@ class _AppleMusicDiscoveryBodyState extends State<_AppleMusicDiscoveryBody> {
                 // section the other platforms show; the amp-api chart shelf
                 // below it stays as the CN-only top charts.
                 const SliverToBoxAdapter(
-                  child: CenteredContentBox(
-                    child: LeaderboardSpotlight(source: MusicSource.am),
-                  ),
+                  child: LeaderboardSpotlight(source: MusicSource.am),
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: 20)),
-                const SliverToBoxAdapter(
-                  child: CenteredContentBox(child: AppleMusicChartShelf()),
-                ),
+                const SliverToBoxAdapter(child: AppleMusicChartShelf()),
                 const SliverToBoxAdapter(child: SizedBox(height: 20)),
                 SliverToBoxAdapter(
-                  child: CenteredContentBox(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-                        child: Text(
-                          '精选歌单',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+                      child: Text(
+                        '精选歌单',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
                   ),
@@ -714,10 +706,11 @@ class _DiscoveryListState extends State<_DiscoveryList> {
 
   @override
   Widget build(BuildContext context) {
-    // Wide screens cap the content at 1080px like the home page (the old
-    // expanded → no cap is gone); below that the cap is a no-op and the
-    // 12px sliver padding is the side margin, so phones are unchanged.
-    const constraints = BoxConstraints(maxWidth: CenteredContent.maxWidth);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final wideContent = AppBreakpoints.isExpanded(viewportWidth);
+    final constraints = wideContent
+        ? const BoxConstraints()
+        : const BoxConstraints(maxWidth: 960);
     return AppRefreshIndicator(
       onRefresh: widget.onRefresh,
       child: CustomScrollView(

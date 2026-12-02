@@ -9,7 +9,6 @@ import '../../core/services/local_audio_source.dart';
 import '../../core/services/download_service.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/animated_empty_state.dart';
-import '../../core/ui/centered_content.dart';
 import '../../core/ui/configurable_m3e_progress.dart';
 import '../../core/ui/cover_image_source.dart';
 import '../../theme/app_motion.dart';
@@ -46,99 +45,97 @@ class _DownloadHistoryPageState extends ConsumerState<DownloadHistoryPage> {
         .toList(growable: false);
 
     return Scaffold(
-      body: CenteredContentBox(
-        child: CustomScrollView(
-          key: const PageStorageKey('downloads-scroll'),
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
+      body: CustomScrollView(
+        key: const PageStorageKey('downloads-scroll'),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
+          const SliverToBoxAdapter(child: ScrollHeaderSpacer()),
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: BatchDownloadTasksButton(),
+              ),
+            ),
           ),
-          slivers: [
-            const SliverToBoxAdapter(child: ScrollHeaderSpacer()),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: _SectionHeader(
+                title: '进行中',
+                count: busyTasks.length,
+                actionLabel: finishedTasks.isEmpty ? null : '清理队列',
+                onAction: finishedTasks.isEmpty
+                    ? null
+                    : () => ref
+                          .read(downloadProgressProvider.notifier)
+                          .clearFinished(),
+              ),
+            ),
+          ),
+          if (busyTasks.isEmpty)
             const SliverPadding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
-              sliver: SliverToBoxAdapter(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: BatchDownloadTasksButton(),
-                ),
-              ),
-            ),
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
+              sliver: SliverToBoxAdapter(child: _EmptyDownloads()),
+            )
+          else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              sliver: SliverToBoxAdapter(
-                child: _SectionHeader(
-                  title: '进行中',
-                  count: busyTasks.length,
-                  actionLabel: finishedTasks.isEmpty ? null : '清理队列',
-                  onAction: finishedTasks.isEmpty
-                      ? null
-                      : () => ref
-                            .read(downloadProgressProvider.notifier)
-                            .clearFinished(),
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              sliver: SliverList.separated(
+                itemCount: busyTasks.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  return _AnimatedListItem(
+                    index: index,
+                    child: _TaskCard(task: busyTasks[index]),
+                  );
+                },
               ),
             ),
-            if (busyTasks.isEmpty)
-              const SliverPadding(
-                padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
-                sliver: SliverToBoxAdapter(child: _EmptyDownloads()),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                sliver: SliverList.separated(
-                  itemCount: busyTasks.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: _SectionHeader(
+                title: '歌曲列表',
+                count: history.length,
+                actionLabel: history.isEmpty ? null : '清空',
+                onAction: history.isEmpty ? null : _confirmClear,
+              ),
+            ),
+          ),
+          if (history.isEmpty)
+            const SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 10, 16, 24),
+              sliver: SliverToBoxAdapter(child: _EmptyHistory()),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+              sliver: SlidableAutoCloseBehavior(
+                child: SliverList.separated(
+                  itemCount: history.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
+                    final entry = history[index];
                     return _AnimatedListItem(
                       index: index,
-                      child: _TaskCard(task: busyTasks[index]),
+                      child: _HistoryTile(
+                        key: ValueKey(entry.id),
+                        entry: entry,
+                        onPlay: entry.savedPath == null
+                            ? null
+                            : () => _play(entry),
+                        onRemove: () => _confirmRemove(entry),
+                      ),
                     );
                   },
                 ),
               ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
-              sliver: SliverToBoxAdapter(
-                child: _SectionHeader(
-                  title: '歌曲列表',
-                  count: history.length,
-                  actionLabel: history.isEmpty ? null : '清空',
-                  onAction: history.isEmpty ? null : _confirmClear,
-                ),
-              ),
             ),
-            if (history.isEmpty)
-              const SliverPadding(
-                padding: EdgeInsets.fromLTRB(16, 10, 16, 24),
-                sliver: SliverToBoxAdapter(child: _EmptyHistory()),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
-                sliver: SlidableAutoCloseBehavior(
-                  child: SliverList.separated(
-                    itemCount: history.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 6),
-                    itemBuilder: (context, index) {
-                      final entry = history[index];
-                      return _AnimatedListItem(
-                        index: index,
-                        child: _HistoryTile(
-                          key: ValueKey(entry.id),
-                          entry: entry,
-                          onPlay: entry.savedPath == null
-                              ? null
-                              : () => _play(entry),
-                          onRemove: () => _confirmRemove(entry),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-          ],
-        ),
+        ],
       ),
     );
   }
