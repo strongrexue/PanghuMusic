@@ -11,7 +11,6 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -200,15 +199,23 @@ DioramaProjected dioramaProject(
   );
 }
 
-/// 雾/远近双向溶解：near 之前淡入、far 之后淡出（dioramaSceneUnits.ts:95-99）。
+/// 可见度（蓝本 dioramaSceneUnits.ts resolveTextLife + three.js Fog）：
+/// 贴近镜头时溶解（TEXT_DISSOLVE 0.9–2.0，smoothstep），2.0–near 全显，
+/// near–far 线性雾化到背景色，far 之外不可见。旧版把 near（12）当溶解
+/// 带用，导致 12 以内的歌词/粒子全被抹掉，且在 depth 24 处跳变。
 double dioramaFogAlpha(double depth, double near, double far) {
-  if (depth <= near) return 0;
-  if (depth >= far) return 0;
-  if (depth < near * 2) return ((depth - near) / near).clamp(0.0, 1.0);
-  if (depth > far * 0.6) {
-    return ((far - depth) / (far * 0.4)).clamp(0.0, 1.0);
+  // 近端溶解：TEXT_DISSOLVE_END 0.9 → TEXT_DISSOLVE_START 2.0。
+  const dissolveEnd = 0.9;
+  const dissolveStart = 2.0;
+  if (depth <= dissolveEnd) return 0;
+  if (depth < dissolveStart) {
+    final t = (depth - dissolveEnd) / (dissolveStart - dissolveEnd);
+    return t * t * (3 - 2 * t);
   }
-  return 1;
+  // three.js Fog：near 之前全显，near–far 线性淡出。
+  if (depth <= near) return 1;
+  if (depth >= far) return 0;
+  return 1 - (depth - near) / (far - near);
 }
 
 // ---------------------------------------------------------------------------
@@ -731,6 +738,67 @@ List<DioramaParticle> dioramaBuildParticleField({
   return particles;
 }
 
+/// 走廊点阵场（蓝本 dioramaGeometry.ts：box/sphere/cone 簇沿走廊排布，
+/// 行距 DIORAMA_STEP_DISTANCE=8）。把粒子分成沿走廊的形状簇（圆柱/方块/
+/// 球/圆环/环带 —— 蓝本的 box/sphere/cone 在本移植里对应 box/blobs/
+/// cylinder），其余为环境点云尘。单用 pointCloud 只能得到弥散球形尘，
+/// 形不成蓝本视频里那种点阵圆柱/结构。
+List<DioramaParticle> dioramaBuildCorridorField({
+  required int count,
+  required int seed,
+}) {
+  const clusterFamilies = <DioramaFamily>[
+    DioramaFamily.cylinder,
+    DioramaFamily.box,
+    DioramaFamily.blobs,
+    DioramaFamily.torus,
+    DioramaFamily.rings,
+  ];
+  // 簇沿走廊的 z 槽（相对场中心；场中心在相机前方 8 单位，
+  // 深度 ≈ 8 + z，落在可见/雾化带 2–30 内）。
+  const clusterZ = [-4.0, 2.0, 8.0, 14.0, 20.0];
+  // 簇放大倍数：族尺寸 0.55–0.8 太小，放大后才读得出结构。
+  const clusterScale = 2.2;
+  final n = count.clamp(0, 65536);
+  final particles = <DioramaParticle>[];
+  // 约 60% 粒子组成形状簇，其余为环境尘。
+  final clusterBudget = (n * 0.6).round();
+  final perCluster = clusterBudget ~/ clusterZ.length;
+  for (var k = 0; k < clusterZ.length; k++) {
+    final family = clusterFamilies[(seed + k) % clusterFamilies.length];
+    final cx = (dioramaRand(seed, k * 13 + 1) - 0.5) * 6.0;
+    final cy = (dioramaRand(seed, k * 13 + 2) - 0.5) * 4.0;
+    final cluster = dioramaBuildParticleField(
+      count: perCluster,
+      seed: seed + k * 1000,
+      family: family,
+    );
+    for (final p in cluster) {
+      particles.add(
+        DioramaParticle(
+          base: DioramaVec3(
+            p.base.x * clusterScale + cx,
+            p.base.y * clusterScale + cy,
+            p.base.z * clusterScale + clusterZ[k],
+          ),
+          normal: p.normal,
+          phase: p.phase,
+          radius: p.radius * clusterScale,
+          family: p.family,
+        ),
+      );
+    }
+  }
+  particles.addAll(
+    dioramaBuildParticleField(
+      count: n - particles.length,
+      seed: seed + 777,
+      family: DioramaFamily.pointCloud,
+    ),
+  );
+  return particles;
+}
+
 /// 粒子位移：base + normal*(swell*localRadius)，swell 由音频+涟漪合成。
 DioramaVec3 dioramaDisplaceParticle(
   DioramaParticle particle,
@@ -799,6 +867,22 @@ double dioramaGradientEnergy(double sungMix, double sinceSung) {
   return sungMix * trail;
 }
 
+/// 逐行适配缩放（蓝本 resolveFrameFitScale / MIN_FIT_SCALE=0.28）：
+/// 行跨 5.2 世界单位（偏移 ±2.6），相邻字中心距 5.2/(total-1)，
+/// 字宽 LINE_FONT_SIZE=0.62；缩放使字宽不超过字距，避免长行重叠。
+/// 留 5% 余量，防字体实际 advance 略大于 1em。
+double dioramaGlyphFitScale(int total) {
+  if (total <= 1) return 1.0;
+  final advance = 5.2 / (total - 1);
+  return (advance / 0.62 * 0.95).clamp(0.28, 1.0);
+}
+
+/// 歌词 canvas 缩放：把字渲染成 LINE_FONT_SIZE（0.62）世界单位高
+/// （×逐行适配），即屏幕高度 = 0.62 × projected.scale × fitScale。
+double dioramaGlyphScale(double projectedScale, double fontPx, double fitScale) {
+  return (0.62 * projectedScale * fitScale / fontPx).clamp(0.2, 4.0);
+}
+
 // ---------------------------------------------------------------------------
 // 缓存的字形 painter（TextPainter 代替 CanvasTexture）
 // ---------------------------------------------------------------------------
@@ -808,8 +892,12 @@ class _DioramaTextCache {
 
   TextPainter painter(String text, TextStyle style) {
     final fallback = style.fontFamilyFallback?.join(',') ?? '';
+    final shadows = style.shadows
+            ?.map((s) => '${s.color.toARGB32()}:${s.blurRadius}')
+            .join(',') ??
+        '';
     final key = '$text|${style.fontSize}|${style.fontWeight}|'
-        '${style.color?.toARGB32()}|${style.fontFamily}|$fallback';
+        '${style.color?.toARGB32()}|${style.fontFamily}|$fallback|$shadows';
     final cached = _painters[key];
     if (cached != null) return cached;
     final fresher = TextPainter(
@@ -921,15 +1009,13 @@ class _DioramaStageWidgetState extends State<DioramaStageWidget>
   }
 
   List<DioramaParticle> _particles(DioramaTuning tuning) {
-    final family = DioramaFamily.pointCloud;
-    final key = '${tuning.safeDensity}|${widget.stage.songId}|${family.index}';
+    final key = '${tuning.safeDensity}|${widget.stage.songId}|corridor';
     final cached = _particleCache[key];
     if (cached != null) return cached;
     final seed = widget.stage.songId.hashCode & 0x7fffffff;
-    final particles = dioramaBuildParticleField(
+    final particles = dioramaBuildCorridorField(
       count: tuning.safeDensity,
       seed: seed,
-      family: family,
     );
     _particleCache[key] = particles;
     return particles;
@@ -1095,13 +1181,32 @@ class _DioramaPainter extends CustomPainter {
   static const double glyphGlowBlur = 10.0;
   static const double particleHaloFactor = 2.4;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    _paintParticles(canvas, size);
-    _paintGlyphs(canvas, size);
+  /// Diorama 是暗色 3D 场景（蓝本：雾化向暗色背景色，默认 latent 暗色，
+  /// 歌词白色）。强制暗色内容配色，让场景在日光模式下也读作暗空间
+  /// （日光下全局 common 背景是浅色，会把场景洗白）；保留歌曲 accent
+  /// 做唱到高亮。已是暗色主题时原样返回。
+  static FoliaTheme _darkSceneTheme(FoliaTheme theme) {
+    if (theme.background.computeLuminance() < 0.5) return theme;
+    return theme.copyWith(
+      background: const Color(0xFF0D0D12),
+      primary: Colors.white,
+      secondaryColor: const Color(0xFF71717a),
+    );
   }
 
-  void _paintParticles(Canvas canvas, Size size) {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final darkTheme = _darkSceneTheme(theme);
+    // 不透明暗底：蓝本的镜台是暗 3D 空间，不透出浅色全局背景。
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, size.width, size.height),
+      Paint()..color = darkTheme.background,
+    );
+    _paintParticles(canvas, size, darkTheme);
+    _paintGlyphs(canvas, size, darkTheme);
+  }
+
+  void _paintParticles(Canvas canvas, Size size, FoliaTheme theme) {
     // 音频响应：bass 慢宽长波、treble 快窄紧波（报告 §2）。
     final swell = (bass.sustained * 1.6 + treble.transient * 0.8)
         .clamp(-1.6, 1.6) *
@@ -1164,7 +1269,7 @@ class _DioramaPainter extends CustomPainter {
     }
   }
 
-  void _paintGlyphs(Canvas canvas, Size size) {
+  void _paintGlyphs(Canvas canvas, Size size, FoliaTheme theme) {
     if (glyphs.isEmpty) return;
     final family = <String>[
       if (customFontFamily != null && customFontFamily!.isNotEmpty)
@@ -1180,7 +1285,11 @@ class _DioramaPainter extends CustomPainter {
     );
 
     final total = glyphs.length;
-    const glyphZ = 18.0; // 相机前方 18 单位，落在 fog 12–30 之间。
+    // 蓝本 DIORAMA_HERO_DISTANCE=5.2：相机跟在读头后 5.2 单位。
+    // 旧值 18 太远，投影后字只有 ~17px；5.2 处字约 0.62 世界单位高，
+    // 在 592px 短边上约 70px。
+    const glyphZ = 5.2;
+    final fitScale = dioramaGlyphFitScale(total);
     for (final glyph in glyphs) {
       final sungMix = glyph.sungMixAt(nowMs);
       final offset = glyph.offsetInLine(total);
@@ -1206,46 +1315,32 @@ class _DioramaPainter extends CustomPainter {
       final gradient = dioramaGradientEnergy(sungMix, 0.35);
       final lit = Color.lerp(wordColor, theme.accent, gradient * 0.7) ??
           wordColor;
+      // 辉光改 TextStyle.shadows：旧实现用 drawPaint + maskFilter，
+      // Paint 默认黑色，先画了一个带模糊的不透明黑矩形（黑条根因）。
       final style = baseStyle.copyWith(
         color: lit.withValues(
           alpha: (0.2 + 0.8 * sungMix) * lyricsOpacity * fog,
         ),
+        shadows: tuning.glowEnabled && sungMix > 0.01
+            ? <Shadow>[
+                Shadow(
+                  color: theme.accent.withValues(
+                    alpha: 0.45 * sungMix * lyricsOpacity,
+                  ),
+                  blurRadius: glyphGlowBlur,
+                ),
+              ]
+            : null,
       );
       final painter = textCache.painter(glyph.text, style);
       final dx = projected.x - painter.width / 2.0;
       final dy = projected.y - painter.height / 2.0;
-      final scale = (projected.scale / 60.0).clamp(0.45, 1.8);
+      final scale = dioramaGlyphScale(projected.scale, fontPx, fitScale);
 
       canvas.save();
       canvas.translate(projected.x, projected.y);
       canvas.scale(scale);
       canvas.translate(-painter.width / 2.0, -painter.height / 2.0);
-
-      // 普通辉光：固定 blur，唱到才显现。
-      if (tuning.glowEnabled && sungMix > 0.01) {
-        final glowStyle = baseStyle.copyWith(
-          color: theme.accent.withValues(alpha: 0.45 * sungMix * lyricsOpacity),
-        );
-        final glowPainter = textCache.painter(glyph.text, glowStyle);
-        // blur 常量固定，不随 energy 每帧变化（A 组卡顿教训）。
-        final glowFilter = ui.MaskFilter.blur(
-          ui.BlurStyle.normal,
-          glyphGlowBlur,
-        );
-        final glowRecorder = ui.PictureRecorder();
-        final glowCanvas = ui.Canvas(
-          glowRecorder,
-          Rect.fromLTWH(0, 0, glowPainter.width + 16, glowPainter.height + 16),
-        );
-        glowCanvas.save();
-        glowCanvas.clipRect(
-          Rect.fromLTWH(8, 8, glowPainter.width, glowPainter.height),
-        );
-        glowCanvas.drawPaint(Paint()..maskFilter = glowFilter);
-        glowCanvas.restore();
-        glowPainter.paint(glowCanvas, const Offset(8, 8));
-        canvas.drawPicture(glowRecorder.endRecording());
-      }
 
       // 灵魂出窍：当前字漂移副本（固定偏移，不随帧抖动）。
       if (tuning.soulEnabled && sungMix > 0.01) {

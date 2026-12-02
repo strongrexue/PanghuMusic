@@ -126,8 +126,44 @@ void main() {
       viewport: const Size(800, 400),
     );
     expect(behind.visible, isFalse);
-    expect(dioramaFogAlpha(10, 12, 30), 0);
+    // 蓝本 resolveTextLife + three.js Fog：2.0–12 全显，12–30 线性雾化，
+    // 0.9–2.0 近端溶解，30 之外不可见。
+    expect(dioramaFogAlpha(0.5, 12, 30), 0);
+    expect(dioramaFogAlpha(1.45, 12, 30), closeTo(0.5, 0.01));
+    expect(dioramaFogAlpha(5, 12, 30), 1);
+    expect(dioramaFogAlpha(10, 12, 30), 1);
+    expect(dioramaFogAlpha(21, 12, 30), closeTo(0.5, 1e-9));
     expect(dioramaFogAlpha(35, 12, 30), 0);
+  });
+
+  test('corridor field: shape clusters + dust, fit scale + glyph scale', () {
+    final field = dioramaBuildCorridorField(count: 576, seed: 42);
+    expect(field.length, 576);
+    // 簇 + 尘：不全是 pointCloud，且 z 沿走廊展开。
+    final families = field.map((p) => p.family).toSet();
+    expect(families.length, greaterThan(1));
+    expect(families.contains(DioramaFamily.pointCloud), isTrue);
+    final zs = field.map((p) => p.base.z).toList();
+    expect(zs.reduce((a, b) => a < b ? a : b), lessThan(0));
+    expect(zs.reduce((a, b) => a > b ? a : b), greaterThan(15));
+    // 逐行适配：短行不缩，长行缩到不重叠，下限 0.28。
+    expect(dioramaGlyphFitScale(1), 1.0);
+    expect(dioramaGlyphFitScale(10), closeTo(0.885, 0.01));
+    expect(dioramaGlyphFitScale(24), closeTo(0.347, 0.01));
+    // hero 距离 5.2、592px 短边：字约 0.62 世界单位高 ≈ 73px。
+    const camera = DioramaCameraPose(
+      position: DioramaVec3(0, 0, 0),
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+    );
+    final hero = dioramaProject(
+      const DioramaVec3(0, 0, 5.2),
+      camera,
+      viewport: const Size(1280, 592),
+    );
+    expect(hero.visible, isTrue);
+    expect(29.76 * dioramaGlyphScale(hero.scale, 29.76, 1.0), closeTo(73, 3));
   });
 
   test('envelope mapping: 5 bands to 3 and band tracker onset', () {
