@@ -14,6 +14,7 @@ import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart' show immutable;
 
+import 'package:panghu_music/features/folia/hanabi_catalog.dart';
 import 'package:panghu_music/features/player/lyric_parser.dart';
 
 // ---------------------------------------------------------------------------
@@ -584,98 +585,35 @@ List<_Piece> _splitLine({
 // Program compilation (H/hanabiProgram.ts:106-221)
 // ---------------------------------------------------------------------------
 
-const _presets = [
-  'kiku',
-  'botan',
-  'yanagi',
-  'kamuro',
-  'senrin',
-  'ring',
-  'heart',
-  'star',
-  'palm',
-  'crossette',
-  'strobe',
-  'hachi',
-  'willow-ring',
-  'mine',
-];
-const _bridgePresets = ['senrin', 'kiku', 'yanagi', 'willow-ring'];
-const _typographies = [
-  'center',
-  'left',
-  'right',
-  'stagger',
-  'diagonal',
-  'arc',
-  'vertical',
-  'vertical-split',
-  'scatter',
-];
-const _blocks = [
-  'tile',
-  'circle',
-  'stair',
-  'marker',
-  'slant',
-  'double',
-  'pill',
-  'split',
-  'ticket',
-  'band',
-  'outline',
-  'blossom',
-];
-const _enters = [
-  'rise',
-  'drop',
-  'bloom',
-  'slide',
-  'fade',
-  'zoom',
-  'spin',
-  'burst',
-  'wave',
-  'wipe',
-  'float',
-  'pulse',
-  'twinkle',
-  'sweep',
-  'peek',
-  'drift',
-  'flare',
-];
-const _sings = [
-  'bounce',
-  'glow',
-  'swell',
-  'shake',
-  'jump',
-  'underline',
-  'color',
-  'focus',
-  'pulse',
-];
-const _exits = [
-  'fade',
-  'rise',
-  'shrink',
-  'slide',
-  'scatter',
-  'dim',
-  'burst',
-];
+// ---------------------------------------------------------------------------
+// 成套预设选角（蓝本 program.ts `castShot` + catalog.ts）。
+//
+// 旧实现把 preset/typography/block/enter/sing/exit 各自独立随机抽；蓝本是
+// 一镜只抽一种成套预设（50 种），全部属性从该种里取。`_castShot` 只返回
+// profile kind，`_makeShot` 再从 `hanabiProfileOf(kind)` 填全部字段。
+// 过滤顺序与蓝本一致：间奏 → 桥接族；段落 mood；避开最近 6 个；避开上一族。
+// 段落 kind 目前用副歌近似（见 `_paragraphIsChorusLike`）：副歌段按
+// chorus（loud/neutral），其余按 verse（neutral/quiet）；蓝本完整的
+// `classifyParagraph`（breath/lift/outro/break）尚未移植。
+// ---------------------------------------------------------------------------
 
 const _bridgeTail = 0.6;
 const _bridgeSplit = 10.0;
 const _bridgeShot = 7.0;
 const _recentLimit = 6;
 
-String _familyOf(String preset) {
-  if (preset == 'kiku' || preset == 'botan' || preset == 'hachi') return 'kiku';
-  if (preset == 'yanagi' || preset == 'willow-ring') return 'yanagi';
-  if (preset == 'senrin' || preset == 'strobe') return 'senrin';
-  return 'ring';
+/// 副歌近似：与文末 chorusSpans 同一判定（♪/chorus/副歌，或 ≥4 行且 ≥10s）。
+bool _paragraphIsChorusLike(
+  List<KaraokeLyricLine> lines,
+  List<int> lineIndices,
+  double startTime,
+  double endTime,
+) {
+  final text = lineIndices.map((index) => lines[index].text).join(' ');
+  return text.contains('♪') ||
+      text.toLowerCase().contains('chorus') ||
+      text.contains('副歌') ||
+      (lineIndices.length >= 4 && endTime - startTime >= 10);
 }
 
 class _Structure {
@@ -743,52 +681,39 @@ HanabiTransitionKind _chooseTransition(
   return choices[(roll >> 1) % choices.length];
 }
 
-class _ShotProperties {
-  const _ShotProperties(
-    this.preset,
-    this.typography,
-    this.block,
-    this.enter,
-    this.sing,
-    this.exit,
-  );
-
-  final String preset;
-  final String typography;
-  final String block;
-  final String enter;
-  final String sing;
-  final String exit;
-}
-
-_ShotProperties _castShot({
+/// 一镜只抽一种成套预设，返回 profile kind（蓝本 program.ts `castShot`）。
+/// 过滤窄化时若候选为空则保留上一轮（蓝本 `narrow` 的语义），因此
+/// `candidates` 恒非空。
+String _castShot({
   required int seed,
   required int paragraphIndex,
   required int shotIndex,
   required bool isBridge,
+  required bool isChorusLike,
   required List<String> recent,
   required String? lastFamily,
 }) {
   final rng = HanabiRng(
     hanabiRngSeed('$seed:$paragraphIndex:$shotIndex:hanabi-cast'),
   );
-  var candidates = isBridge ? _bridgePresets : _presets;
-  final filtered = candidates
-      .where((preset) =>
-          !recent.contains(preset) && (lastFamily == null || _familyOf(preset) != lastFamily))
-      .toList();
-  if (filtered.isNotEmpty) candidates = filtered;
-  final preset = candidates[(rng.next() * candidates.length).floor()];
+  var candidates = kHanabiProfileKinds;
+  void narrow(bool Function(String kind) keep) {
+    final next = candidates.where(keep).toList();
+    if (next.isNotEmpty) candidates = next;
+  }
 
-  String pick(List<String> pool) => pool[(rng.next() * pool.length).floor()];
-  return _ShotProperties(
-    preset,
-    pick(_typographies),
-    pick(_blocks),
-    pick(_enters),
-    pick(_sings),
-    pick(_exits),
-  );
+  if (isBridge) {
+    narrow((kind) => kHanabiBridgeFamilies.contains(hanabiProfileOf(kind).family));
+  }
+  final moods = kHanabiMoodsByParagraphKind[isChorusLike ? 'chorus' : 'verse'];
+  if (moods != null) {
+    narrow((kind) => moods.contains(hanabiProfileOf(kind).mood));
+  }
+  narrow((kind) => !recent.contains(kind));
+  if (lastFamily != null) {
+    narrow((kind) => hanabiProfileOf(kind).family != lastFamily);
+  }
+  return candidates[(rng.next() * candidates.length).floor()];
 }
 
 List<HanabiShot> _splitLongBridges(List<HanabiShot> shots) {
@@ -818,6 +743,10 @@ List<HanabiShot> _splitLongBridges(List<HanabiShot> shots) {
         sing: shot.sing,
         exit: shot.exit,
         transitionIn: shot.transitionIn,
+        cameraRise: shot.cameraRise,
+        cameraPush: shot.cameraPush,
+        cameraRoll: shot.cameraRoll,
+        cameraPunch: shot.cameraPunch,
       ));
     }
   }
@@ -873,6 +802,15 @@ HanabiProgram compileHanabiProgram(
     final draft = drafts[p];
     final paragraphStart = draft.first.start;
     final paragraphEnd = p + 1 < drafts.length ? drafts[p + 1].first.start : programEnd;
+    final paragraphLineIndices =
+        draft.map((structure) => structure.index).toList();
+    // 段落 mood 的副歌近似（与文末 chorusSpans 同一判定），供 _castShot 过滤。
+    final isChorusLike = _paragraphIsChorusLike(
+      lines,
+      paragraphLineIndices,
+      paragraphStart,
+      paragraphEnd,
+    );
 
     final pieces = <_Piece>[];
     for (final structure in draft) {
@@ -915,6 +853,7 @@ HanabiProgram compileHanabiProgram(
           seed: seed,
           paragraphIndex: p,
           shotIndex: i,
+          isChorusLike: isChorusLike,
           recent: recent,
           lastFamily: lastFamily,
           transitionIn: transitions[p],
@@ -923,7 +862,7 @@ HanabiProgram compileHanabiProgram(
           onCast: (preset) {
             recent.add(preset);
             if (recent.length > _recentLimit) recent.removeAt(0);
-            lastFamily = _familyOf(preset);
+            lastFamily = hanabiProfileOf(preset).family;
           },
         ));
         shots.add(_makeShot(
@@ -937,13 +876,14 @@ HanabiProgram compileHanabiProgram(
           seed: seed,
           paragraphIndex: p,
           shotIndex: i + 1000,
+          isChorusLike: isChorusLike,
           recent: recent,
           lastFamily: lastFamily,
           transitionIn: transitions[p],
           onCast: (preset) {
             recent.add(preset);
             if (recent.length > _recentLimit) recent.removeAt(0);
-            lastFamily = _familyOf(preset);
+            lastFamily = hanabiProfileOf(preset).family;
           },
         ));
       } else {
@@ -959,6 +899,7 @@ HanabiProgram compileHanabiProgram(
           seed: seed,
           paragraphIndex: p,
           shotIndex: i,
+          isChorusLike: isChorusLike,
           recent: recent,
           lastFamily: lastFamily,
           transitionIn: transitions[p],
@@ -967,7 +908,7 @@ HanabiProgram compileHanabiProgram(
           onCast: (preset) {
             recent.add(preset);
             if (recent.length > _recentLimit) recent.removeAt(0);
-            lastFamily = _familyOf(preset);
+            lastFamily = hanabiProfileOf(preset).family;
           },
         ));
       }
@@ -986,13 +927,14 @@ HanabiProgram compileHanabiProgram(
         seed: seed,
         paragraphIndex: p,
         shotIndex: 0,
+        isChorusLike: isChorusLike,
         recent: recent,
         lastFamily: lastFamily,
         transitionIn: transitions[p],
         onCast: (preset) {
           recent.add(preset);
           if (recent.length > _recentLimit) recent.removeAt(0);
-          lastFamily = _familyOf(preset);
+          lastFamily = hanabiProfileOf(preset).family;
         },
       ));
     }
@@ -1042,14 +984,21 @@ HanabiProgram compileHanabiProgram(
         cameraPunch: previous.cameraPunch,
       );
       final tailStart = tail.last.endTime;
-      final properties = _castShot(
+      final preset = _castShot(
         seed: seed,
         paragraphIndex: paragraphs.length - 1,
         shotIndex: tail.length + 2000,
         isBridge: true,
+        isChorusLike: _paragraphIsChorusLike(
+          lines,
+          last.lineIndices,
+          last.startTime,
+          last.endTime,
+        ),
         recent: recent,
         lastFamily: lastFamily,
       );
+      final tailProfile = hanabiProfileOf(preset);
       tail.add(HanabiShot(
         id: nextId++,
         kind: HanabiShotKind.bridge,
@@ -1058,13 +1007,17 @@ HanabiProgram compileHanabiProgram(
         endTime: programEnd,
         lyricEndTime: programEnd,
         isBridge: true,
-        preset: properties.preset,
-        typography: properties.typography,
-        block: properties.block,
-        enter: properties.enter,
-        sing: properties.sing,
-        exit: properties.exit,
+        preset: preset,
+        typography: tailProfile.layout,
+        block: tailProfile.block,
+        enter: tailProfile.enter,
+        sing: tailProfile.sing,
+        exit: tailProfile.exit,
         transitionIn: null,
+        cameraRise: tailProfile.cameraRise,
+        cameraPush: tailProfile.cameraPush,
+        cameraRoll: tailProfile.cameraRoll,
+        cameraPunch: tailProfile.cameraPunch,
       ));
       paragraphs[paragraphs.length - 1] = HanabiParagraph(
         id: last.id,
@@ -1113,15 +1066,12 @@ HanabiProgram compileHanabiProgram(
 
   final chorusSpans = <({double start, double end})>[];
   for (final paragraph in paragraphs) {
-    final text = paragraph.lineIndices
-        .map((index) => lines[index].text)
-        .join(' ');
-    final chorusLike = text.contains('♪') ||
-        text.toLowerCase().contains('chorus') ||
-        text.contains('副歌') ||
-        (paragraph.lineIndices.length >= 4 &&
-            paragraph.endTime - paragraph.startTime >= 10);
-    if (chorusLike) {
+    if (_paragraphIsChorusLike(
+      lines,
+      paragraph.lineIndices,
+      paragraph.startTime,
+      paragraph.endTime,
+    )) {
       chorusSpans.add((start: paragraph.startTime, end: paragraph.endTime));
     }
   }
@@ -1144,6 +1094,7 @@ HanabiShot _makeShot({
   required int seed,
   required int paragraphIndex,
   required int shotIndex,
+  required bool isChorusLike,
   required List<String> recent,
   required String? lastFamily,
   required HanabiTransitionKind? transitionIn,
@@ -1151,15 +1102,17 @@ HanabiShot _makeShot({
   double? firstSung,
   double? lastSungEnd,
 }) {
-  final properties = _castShot(
+  final preset = _castShot(
     seed: seed,
     paragraphIndex: paragraphIndex,
     shotIndex: shotIndex,
     isBridge: isBridge,
+    isChorusLike: isChorusLike,
     recent: recent,
     lastFamily: lastFamily,
   );
-  onCast(properties.preset);
+  onCast(preset);
+  final profile = hanabiProfileOf(preset);
   return HanabiShot(
     id: id,
     kind: kind,
@@ -1168,16 +1121,19 @@ HanabiShot _makeShot({
     endTime: math.max(start + 0.05, end),
     lyricEndTime: math.min(lyricEnd, math.max(start + 0.05, end)),
     isBridge: isBridge,
-    preset: properties.preset,
-    typography: properties.typography,
-    block: properties.block,
-    enter: properties.enter,
-    sing: properties.sing,
-    exit: properties.exit,
+    preset: preset,
+    typography: profile.layout,
+    block: profile.block,
+    enter: profile.enter,
+    sing: profile.sing,
+    exit: profile.exit,
     transitionIn: transitionIn,
     firstSung: firstSung,
     lastSungEnd: lastSungEnd,
-    cameraRise: isBridge ? 0.4 : 1.0,
+    cameraRise: profile.cameraRise,
+    cameraPush: profile.cameraPush,
+    cameraRoll: profile.cameraRoll,
+    cameraPunch: profile.cameraPunch,
   );
 }
 

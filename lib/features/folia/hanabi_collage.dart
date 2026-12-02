@@ -24,7 +24,6 @@ enum HanabiCollageRecipe {
   stickerbomb,
   quiet,
   bridge,
-  opening,
 }
 
 enum HanabiDecorLayer { back, front }
@@ -935,76 +934,6 @@ List<HanabiDecorItem> _bridge(_Layout l, double amount) {
   return items;
 }
 
-List<HanabiDecorItem> _opening(_Layout l, double amount) {
-  final items = <HanabiDecorItem>[];
-  const title = 'HANABI';
-  final len = title.length;
-  final titleSize = math.min(l.unit * 0.11,
-      (l.size.width * 0.5) / math.max(4, len * 0.62));
-  final width = math.min(l.size.width * 0.72,
-      math.max(l.unit * 0.6, titleSize * len * 0.7 + l.unit * 0.2));
-  final bar = math.max(16.0, l.unit * 0.045);
-  final height = titleSize * 1.9 + bar + l.unit * 0.06;
-  final cy = l.size.height * 0.42;
-  items.add(_item(
-    kind: 'headline',
-    rect: Rect.fromCenter(
-        center: Offset(l.size.width / 2, cy), width: width, height: height),
-    color: l.pickCandy(),
-    text: title,
-    layer: HanabiDecorLayer.back,
-    at: 0.25 + 0.18,
-  ));
-  items.add(_item(
-    kind: 'bar',
-    rect: Rect.fromLTWH(l.size.width / 2 - width / 2, cy - height / 2,
-        width, bar),
-    color: l.pickCandy(),
-    text: '♪ now playing',
-    layer: HanabiDecorLayer.back,
-    at: 0.25,
-  ));
-  items.add(_item(
-    kind: 'label',
-    rect: Rect.fromCenter(
-        center: Offset(l.size.width / 2, cy + height / 2 - bar),
-        width: width * 0.5,
-        height: math.max(12.0, l.unit * 0.028) * 1.7),
-    color: l.pickCandy(),
-    text: 'FOLIA',
-    at: 0.25 + 0.18 + 0.12,
-  ));
-  final shapes = <String>['heart', 'star', 'ribbon', 'sparkle'];
-  final pad = l.unit * 0.03;
-  for (var i = 0; i < 4; i++) {
-    items.add(_item(
-      kind: 'sticker',
-      rect: _centered(l.corner(i, l.unit * 0.05, pad),
-          l.unit * 0.075, l.unit * 0.075),
-      angle: (i.isEven ? -1 : 1) * l.rng.range(0.15, 0.3),
-      color: l.pickCandy(),
-      text: shapes[i],
-      at: 0.25 + 0.18 + 0.1 * i,
-    ));
-  }
-  final n = hanabiDecorCount(5, amount, min: 2);
-  for (var k = 0; k < n; k++) {
-    items.add(_item(
-      kind: 'balloon',
-      rect: Rect.fromCenter(
-        center: Offset(l.size.width * (0.15 + 0.7 * l.rng.next()),
-            l.size.height * 1.08),
-        width: l.unit * 0.055,
-        height: l.unit * 0.075,
-      ),
-      color: l.pickCandy(),
-      at: 0.4 + k * 0.1,
-      duration: 4.2,
-    ));
-  }
-  return items;
-}
-
 /// §2.4 exact signature with `HanabiPalette` replaced by four base colors.
 /// `amount <= 0` returns no decor; empty sizes are handled without throwing.
 List<HanabiDecorItem> planHanabiCollage({
@@ -1033,7 +962,6 @@ List<HanabiDecorItem> planHanabiCollage({
     HanabiCollageRecipe.stickerbomb => _stickerbomb(layout, a),
     HanabiCollageRecipe.quiet => _quiet(layout, a),
     HanabiCollageRecipe.bridge => _bridge(layout, a),
-    HanabiCollageRecipe.opening => _opening(layout, a),
   };
 }
 
@@ -1792,14 +1720,20 @@ void _drawStrip(
 }
 
 void _drawEcho(Canvas canvas, Rect rect, Color color, double alpha, String text) {
+  // 蓝本 echo 纹理是纯描边字（collagePainters.ts:503 strokeText，
+  // 线宽 max(1.5, px*0.045)），不是实心填充。
+  final fontSize = rect.height * 0.72;
   _drawTextCentered(
     canvas,
     text,
     rect.center,
     TextStyle(
-      fontSize: rect.height * 0.72,
+      fontSize: fontSize,
       fontWeight: FontWeight.w800,
-      color: color.withValues(alpha: alpha),
+      foreground: Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.5, fontSize * 0.045)
+        ..color = color.withValues(alpha: alpha),
     ),
   );
 }

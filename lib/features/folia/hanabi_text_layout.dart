@@ -581,61 +581,105 @@ class _Role {
   final Color glow;
 }
 
-// Nine roles from color.ts:175-194 (palette values, not semanticColors).
+// Nine roles from color.ts:175-194, copied verbatim (0xRRGGBB → 0xFFRRGGBB).
 const Map<String, _Role> _kRoles = <String, _Role>{
   'night': _Role(
-    blocks: <Color>[Color(0xFF3F51B5), Color(0xFF7E57C2), Color(0xFFB06AB3)],
-    sparks: <Color>[Color(0xFFFFD166), Color(0xFF8AC4FF), Color(0xFFFFFFFF)],
-    accent: Color(0xFF8AC4FF),
-    glow: Color(0xFFB06AB3),
+    blocks: <Color>[Color(0xFF1D2B7A), Color(0xFFD62F74), Color(0xFF5B3CC4)],
+    sparks: <Color>[
+      Color(0xFFFFD166),
+      Color(0xFFFF6FA5),
+      Color(0xFF7BDFF2),
+      Color(0xFFFFFFFF),
+      Color(0xFFB79CFF),
+    ],
+    accent: Color(0xFFFFD166),
+    glow: Color(0xFFFFE3A3),
   ),
   'festival': _Role(
-    blocks: <Color>[Color(0xFFE4572E), Color(0xFFFFB547), Color(0xFFF45B69)],
-    sparks: <Color>[Color(0xFFFFE066), Color(0xFFFF9A3C), Color(0xFFFFFFFF)],
-    accent: Color(0xFFFFB547),
-    glow: Color(0xFFFF6B6B),
+    blocks: <Color>[Color(0xFFE60033), Color(0xFF1E50A2), Color(0xFFD9480F)],
+    sparks: <Color>[
+      Color(0xFFFFCC1A),
+      Color(0xFFFF3355),
+      Color(0xFF3CC8FF),
+      Color(0xFF6DFF9A),
+      Color(0xFFFFFFFF),
+    ],
+    accent: Color(0xFFFFC400),
+    glow: Color(0xFFFFA24A),
   ),
   'pastel': _Role(
-    blocks: <Color>[Color(0xFFF7B2AD), Color(0xFFB8E0D2), Color(0xFFC7CEEA)],
-    sparks: <Color>[Color(0xFFFFF1F2), Color(0xFFE0F7FA), Color(0xFFFFFFFF)],
-    accent: Color(0xFFFFB7B2),
-    glow: Color(0xFFC7CEEA),
+    blocks: <Color>[Color(0xFFFF9EC0), Color(0xFF8FD8FF), Color(0xFFFFF08A)],
+    sparks: <Color>[
+      Color(0xFFFFC4E1),
+      Color(0xFFA8E8FF),
+      Color(0xFFFFF5B0),
+      Color(0xFFD4BFFF),
+    ],
+    accent: Color(0xFFFF7FB2),
+    glow: Color(0xFFFFF0F6),
   ),
   'mono': _Role(
-    blocks: <Color>[Color(0xFF3F3F46), Color(0xFF71717A), Color(0xFFA1A1AA)],
-    sparks: <Color>[Color(0xFFE4E4E7), Color(0xFFD4D4D8), Color(0xFFFFFFFF)],
-    accent: Color(0xFFD4D4D8),
-    glow: Color(0xFFA1A1AA),
+    blocks: <Color>[Color(0xFFF4F1EA), Color(0xFFC9C3B3)],
+    sparks: <Color>[Color(0xFFFFFFFF), Color(0xFFE8E2D0), Color(0xFFFFF3D6)],
+    accent: Color(0xFFFFFFFF),
+    glow: Color(0xFFFFF7E6),
   ),
   'gold': _Role(
-    blocks: <Color>[Color(0xFFC08A2E), Color(0xFFE5B94B), Color(0xFFFFD98A)],
-    sparks: <Color>[Color(0xFFFFF0B3), Color(0xFFFFD166), Color(0xFFFFFFFF)],
-    accent: Color(0xFFFFD166),
-    glow: Color(0xFFFFC300),
+    blocks: <Color>[Color(0xFFF2B01E), Color(0xFFFFD970), Color(0xFFFFF1C9)],
+    sparks: <Color>[
+      Color(0xFFFFD36E),
+      Color(0xFFFFAE3B),
+      Color(0xFFFFF1C1),
+      Color(0xFFFF8A3D),
+    ],
+    accent: Color(0xFFFFC94A),
+    glow: Color(0xFFFFCF70),
   ),
   'neon': _Role(
-    blocks: <Color>[Color(0xFF00C2A8), Color(0xFF7C4DFF), Color(0xFFFF2E88)],
-    sparks: <Color>[Color(0xFF7CFFCB), Color(0xFF66E0FF), Color(0xFFFFFFFF)],
-    accent: Color(0xFF66E0FF),
-    glow: Color(0xFFFF2E88),
+    blocks: <Color>[Color(0xFFFF2BD6), Color(0xFF00E5FF), Color(0xFF7A2CFF)],
+    sparks: <Color>[
+      Color(0xFFFF2BD6),
+      Color(0xFF00F0FF),
+      Color(0xFFB8FF1F),
+      Color(0xFFFFFFFF),
+      Color(0xFF8F6BFF),
+    ],
+    accent: Color(0xFF00F0FF),
+    glow: Color(0xFFFF6BF0),
   ),
   'sakura': _Role(
-    blocks: <Color>[Color(0xFFF48FB1), Color(0xFFFFC1CC), Color(0xFFF8BBD0)],
-    sparks: <Color>[Color(0xFFFFE4EC), Color(0xFFFFD1DC), Color(0xFFFFFFFF)],
-    accent: Color(0xFFFF8FAB),
-    glow: Color(0xFFF48FB1),
+    blocks: <Color>[Color(0xFFFF5F9E), Color(0xFFFFF4F8), Color(0xFFFFB8D2)],
+    sparks: <Color>[
+      Color(0xFFFFB7D5),
+      Color(0xFFFFFFFF),
+      Color(0xFFFF6FAE),
+      Color(0xFFFFE0EC),
+    ],
+    accent: Color(0xFFFF4F93),
+    glow: Color(0xFFFFD6E8),
   ),
   'kawaii': _Role(
-    blocks: <Color>[Color(0xFFFF9EC0), Color(0xFFA0E9FF), Color(0xFFFFE066)],
-    sparks: <Color>[Color(0xFFFFF0F6), Color(0xFFE0F7FF), Color(0xFFFFFFFF)],
-    accent: Color(0xFFFF9EC0),
-    glow: Color(0xFFA0E9FF),
+    blocks: <Color>[Color(0xFFFF7EB6), Color(0xFF7FD8FF), Color(0xFFFFE066)],
+    sparks: <Color>[
+      Color(0xFFFFB3D9),
+      Color(0xFFA0F0FF),
+      Color(0xFFFFF3A0),
+      Color(0xFFD9B8FF),
+      Color(0xFFFFFFFF),
+    ],
+    accent: Color(0xFFFF5FA2),
+    glow: Color(0xFFFFD1E8),
   ),
   'ocean': _Role(
-    blocks: <Color>[Color(0xFF1565C0), Color(0xFF0288D1), Color(0xFF26C6DA)],
-    sparks: <Color>[Color(0xFFB3E5FC), Color(0xFF80DEEA), Color(0xFFFFFFFF)],
-    accent: Color(0xFF4FC3F7),
-    glow: Color(0xFF26C6DA),
+    blocks: <Color>[Color(0xFF0A5CFF), Color(0xFF00C2B8), Color(0xFFEAF6FF)],
+    sparks: <Color>[
+      Color(0xFF5CE1FF),
+      Color(0xFF2BFFD5),
+      Color(0xFFFFFFFF),
+      Color(0xFF4D86FF),
+    ],
+    accent: Color(0xFF5CE1FF),
+    glow: Color(0xFFA8F0FF),
   ),
 };
 
@@ -654,12 +698,17 @@ String _roleNameFor(Color accent) {
 /// Resolve palette for mixed / vivid / theme. No `semanticColors` identifier
 /// exists in the blueprint (deep report 搂8.2); this uses blocks/sparks/accent/
 /// glow + theme primary/accent/secondary + ensureContrast instead.
+///
+/// [roleName] pins the role (blueprint: the profile's `palette` field);
+/// when null the role is picked from the theme accent hue as before.
+/// Unknown names fall back to the hue-picked role.
 HanabiPalette resolveHanabiPalette({
   required String colorMode,
   required Color primary,
   required Color accent,
   required Color secondary,
   required Color background,
+  String? roleName,
 }) {
   final backdrop = background;
   final paper = _luminance(background) > 0.4
@@ -692,7 +741,7 @@ HanabiPalette resolveHanabiPalette({
     rawAccent = themeAccent;
     rawGlow = themeGlow;
   } else if (mode == 'vivid') {
-    final role = _kRoles[_roleNameFor(accent)]!;
+    final role = _kRoles[roleName] ?? _kRoles[_roleNameFor(accent)]!;
     rawBlocks = role.blocks;
     rawSparks = role.sparks;
     rawAccent = _vivid(accent, 0.8, 0.58);
@@ -700,7 +749,7 @@ HanabiPalette resolveHanabiPalette({
   } else {
     // mixed: role hue shifted 40% toward the theme accent; first block and
     // accent are the theme version (color.ts:216-231).
-    final role = _kRoles[_roleNameFor(accent)]!;
+    final role = _kRoles[roleName] ?? _kRoles[_roleNameFor(accent)]!;
     rawBlocks = <Color>[
       themeBlocks.first,
       _ensureContrast(_mixHue(role.blocks[1], accent, 0.4), backdrop, 2.5),
@@ -816,32 +865,55 @@ const _kDefaultParams = _BlockParams(
   padding: .18,
 );
 
-Rect _regionFor(HanabiLayout layout, double width, double height) {
-  // catalog.ts:94-109 fractions, converted to a centered rect.
+/// Region fractions (cx, cy, w, h) per layout. Blueprint `REGIONS` via
+/// `REGION_OF_LAYOUT` (catalog.ts:94-109): the region is NOT always centered
+/// (left 0.42/0.56, right 0.58/0.46, verticalRight 0.62/0.5, arc cy 0.54…).
+({double cx, double cy, double w, double h}) _regionFractionsFor(
+  HanabiLayout layout,
+) {
+  // catalog.ts:94-109 fractions.
+  double cx = 0.5;
+  double cy = 0.5;
   double w = 0.74;
   double h = 0.34;
   switch (layout) {
+    case HanabiLayout.left:
+      cx = 0.42;
+      cy = 0.56;
+      w = 0.6;
+      break;
+    case HanabiLayout.right:
+      cx = 0.58;
+      cy = 0.46;
+      w = 0.6;
+      break;
     case HanabiLayout.vertical:
+      w = 0.34;
+      h = 0.72;
+      break;
     case HanabiLayout.verticalSplit:
-      w = 0.42;
-      h = 0.76;
+      w = 0.46;
+      h = 0.72;
       break;
     case HanabiLayout.arc:
-      w = 0.84;
-      h = 0.48;
+      cy = 0.54;
+      h = 0.4;
       break;
     case HanabiLayout.scatter:
-      w = 0.86;
-      h = 0.62;
+      w = 0.78;
+      h = 0.56;
       break;
     case HanabiLayout.diagonal:
-      w = 0.82;
-      h = 0.44;
+      h = 0.5;
+      break;
+    case HanabiLayout.stagger:
+      w = 0.7;
+      h = 0.46;
       break;
     default:
       break;
   }
-  return Rect.fromLTWH(-width * w / 2, -height * h / 2, width * w, height * h);
+  return (cx: cx, cy: cy, w: w, h: h);
 }
 
 List<_Unit> _buildUnits(List<_LG> glyphs, List<KaraokeWordTiming> words) {
@@ -1479,6 +1551,15 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   double textMotion = 1,
   double blockOpacity = 1,
   double emphasis = 1,
+  // Blueprint TextSpec, taken from the shot's profile (catalog.ts):
+  // fontPx = heroSize × min(W, H) (lyricText.ts:138); hero 1 + 0.8 ×
+  // emphasis (layout.ts); stagger is the enter step in seconds; tilt
+  // rotates the block (layout.ts:599-605); region overrides the
+  // layout-default fractions (REGION_OF_LAYOUT).
+  double heroSize = 0.1,
+  double stagger = 0.035,
+  double tilt = 0,
+  ({double cx, double cy, double w, double h})? region,
 }) {
   if (words.isEmpty || size.width <= 0 || size.height <= 0) {
     return const <HanabiGlyphPlacement>[];
@@ -1486,10 +1567,12 @@ List<HanabiGlyphPlacement> layoutHanabiText({
 
   final W = size.width;
   final H = size.height;
-  final region = _regionFor(layout, W, H);
-  final rw = region.width;
-  final rh = region.height;
-  final fontPx = .13 * math.min(W, H);
+  final regionFractions = region ?? _regionFractionsFor(layout);
+  final rw = regionFractions.w * W;
+  final rh = regionFractions.h * H;
+  final regionOffsetX = (regionFractions.cx - 0.5) * W;
+  final regionOffsetY = (regionFractions.cy - 0.5) * H;
+  final fontPx = heroSize * math.min(W, H);
   final params = _kDefaultParams;
   final rng = _Rng('$seed:layout');
 
@@ -1870,12 +1953,12 @@ List<HanabiGlyphPlacement> layoutHanabiText({
     }
     measure();
   }
-  final shiftX = layout == HanabiLayout.left
+  final shiftX = (layout == HanabiLayout.left
       ? -rw / 2 - minX
       : layout == HanabiLayout.right
       ? rw / 2 - maxX
-      : -(minX + maxX) / 2;
-  final shiftY = -(minY + maxY) / 2;
+      : -(minX + maxX) / 2) + regionOffsetX;
+  final shiftY = -(minY + maxY) / 2 + regionOffsetY;
 
   // --- timing / poses --------------------------------------------------------
   // Camera boundaries are not part of KaraokeWordTiming; the word boundary is
@@ -1891,7 +1974,7 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   var enterAt = boundary - .4;
   final maxRank = ranks.isEmpty ? 0 : ranks.reduce(math.max);
   // Compress stagger against the first sung deadline (animations.ts:572-595).
-  var enterStep = .035 * _staggerFactor(enter);
+  var enterStep = stagger * _staggerFactor(enter);
   final available = math.max(0.0, firstSung - enterAt);
   if (enterStep * maxRank + enterDur > available) {
     enterStep = maxRank > 0
@@ -1922,8 +2005,17 @@ List<HanabiGlyphPlacement> layoutHanabiText({
     final r1 = _hash01(seed, g.glyphIndex * 4 + 1);
     final r2 = _hash01(seed, g.glyphIndex * 4 + 2);
     final r3 = _hash01(seed, g.glyphIndex * 4 + 3);
-    final baseX = W / 2 + g.x + shiftX;
-    final baseY = H / 2 + g.y + shiftY;
+    // Blueprint layout.ts:599-605: tilt rotates the word positions around
+    // the region center and adds to each word's angle/rotation. The block
+    // is centered at (0, 0) in layout-local coords by shiftX/shiftY, so
+    // rotating (g.x + shiftX, g.y + shiftY) around (0, 0) is the region
+    // center rotation.
+    final localX = g.x + shiftX;
+    final localY = g.y + shiftY;
+    final cosTilt = math.cos(tilt);
+    final sinTilt = math.sin(tilt);
+    final baseX = W / 2 + localX * cosTilt - localY * sinTilt;
+    final baseY = H / 2 + localX * sinTilt + localY * cosTilt;
     final toCenterX = (W / 2 - baseX) / math.max(g.size, 1);
     final toCenterY = (H / 2 - baseY) / math.max(g.size, 1);
     final dirLen = math.sqrt(toCenterX * toCenterX + toCenterY * toCenterY);
@@ -2009,7 +2101,7 @@ List<HanabiGlyphPlacement> layoutHanabiText({
         char: g.char,
         position: Offset(baseX + pose.dx * g.size, baseY + pose.dy * g.size),
         size: math.max(0.01, scaledSize),
-        rotation: g.rotation + pose.rotation,
+        rotation: g.rotation + pose.rotation + tilt,
         alpha: _clamp01(pose.alpha),
         color: color,
         boxW: math.max(0.01, g.boxW * sx.abs()),
@@ -2033,7 +2125,7 @@ List<HanabiGlyphPlacement> layoutHanabiText({
         scaleX: sx,
         scaleY: sy,
         poseRotation: pose.rotation,
-        layoutRotation: g.rotation,
+        layoutRotation: g.rotation + tilt,
         poseAlpha: pose.alpha,
         skew: pose.skew,
         poseScrambleFrame: pose.scramble,
@@ -2051,6 +2143,7 @@ List<HanabiGlyphPlacement> layoutHanabiText({
           baseY + (lagged.dy + currentSing.dy) * g.size + .085 * g.size,
         ),
         shadowRotation: g.rotation +
+            tilt +
             lagged.rotation +
             currentSing.rotation * textMotion,
         shadowScaleX: lagged.scaleX *

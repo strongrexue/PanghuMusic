@@ -405,13 +405,21 @@ class _PlanBuilder {
     required this.amount,
     required this.birth,
     required this.delay,
+    this.countOverride,
+    this.radiusOverride,
+    this.durationOverride,
+    this.trailOverride,
+    this.spreadOverride,
   })  : spec = hanabiBurstCatalog[preset]!,
         rng = _HanabiRandom(seed ^ 0x9e3779b9) {
-    radius = math.max(4.0, spec.radius * unit * scale);
-    duration = math.max(0.2, spec.duration);
-    count = _clampInt((spec.count * math.max(0, amount)).round(), 10, 160);
-    trailK = _clamp01(spec.trail);
-    twinkleK = _clamp01(spec.spread);
+    radius = math.max(4.0, (radiusOverride ?? spec.radius) * unit * scale);
+    duration = math.max(0.2, durationOverride ?? spec.duration);
+    count = _clampInt(
+        ((countOverride ?? spec.count) * math.max(0, amount)).round(),
+        10,
+        160);
+    trailK = _clamp01(trailOverride ?? spec.trail);
+    twinkleK = _clamp01(spreadOverride ?? spec.spread);
     minSize = math.max(1.4, unit * 0.0022);
   }
 
@@ -424,6 +432,11 @@ class _PlanBuilder {
   final double amount;
   final double birth;
   final double delay;
+  final int? countOverride;
+  final double? radiusOverride;
+  final double? durationOverride;
+  final double? trailOverride;
+  final double? spreadOverride;
   final HanabiBurstSpec spec;
   final _HanabiRandom rng;
 
@@ -1177,6 +1190,8 @@ class _PlanBuilder {
 }
 
 /// 由 seed 生成一份可 seek 的开花方案。
+/// [count]/[radius]/[duration]/[trail]/[spread] override the catalog
+/// preset (blueprint `burst()` patch); null keeps the preset value.
 HanabiBurstPlan planHanabiBurst({
   required HanabiBurstPreset preset,
   required int seed,
@@ -1187,6 +1202,11 @@ HanabiBurstPlan planHanabiBurst({
   double amount = 1,
   double birth = 0,
   double delay = 0,
+  int? count,
+  double? radius,
+  double? duration,
+  double? trail,
+  double? spread,
 }) {
   return _PlanBuilder(
     preset: preset,
@@ -1198,6 +1218,11 @@ HanabiBurstPlan planHanabiBurst({
     amount: amount,
     birth: birth,
     delay: delay,
+    countOverride: count,
+    radiusOverride: radius,
+    durationOverride: duration,
+    trailOverride: trail,
+    spreadOverride: spread,
   ).build();
 }
 

@@ -12,6 +12,7 @@ import 'folia_envelope_approximations.dart';
 import 'folia_stage_registry.dart';
 import 'hanabi_ambient_overlay.dart' as ambient_overlay;
 import 'hanabi_bloom.dart' as bloom;
+import 'hanabi_catalog.dart';
 import 'hanabi_collage.dart' as collage;
 import 'hanabi_composition.dart' as composition;
 import 'hanabi_effects.dart' as effects;
@@ -545,6 +546,8 @@ class _HanabiShotScene {
     required this.blockStyle,
     required this.decorRecipe,
     required this.decorSeed,
+    required this.profile,
+    required this.palette,
   });
 
   final int shotIndex;
@@ -558,6 +561,12 @@ class _HanabiShotScene {
   final String blockStyle;
   final collage.HanabiCollageRecipe decorRecipe;
   final int decorSeed;
+
+  /// 这一镜的成套预设（字号/调色板角色/烟花/装饰件都从这里取）。
+  final HanabiProfileData profile;
+
+  /// 按 profile.palette 解出的本镜调色板（role 固定，见 color.ts）。
+  final text_layout.HanabiPalette palette;
 }
 
 @immutable
@@ -583,9 +592,43 @@ class _HanabiSceneCache {
   final List<collage.HanabiDecorItem> credits;
 }
 
+/// 主烟花开花位置（蓝本 burstAt）：behind → 字组中心；above → 字组上方；
+/// sides → 左右两侧（3 发按左/右/中排）；sky → 高空。3 发之间保留旧的
+/// (k-1)×0.18 unit 横向散开。region 是预设的文字区。
+Offset _hanabiBurstCenter({
+  required String burstAt,
+  required double regionCx,
+  required double regionCy,
+  required Size size,
+  required double unit,
+  required int seed,
+  required int k,
+}) {
+  final cx = size.width * regionCx;
+  final cy = size.height * regionCy;
+  final jx = (hanabiSeededUnit(seed, 5) - 0.5) * unit * 0.12;
+  final jy = (hanabiSeededUnit(seed, 6) - 0.5) * unit * 0.08;
+  final spread = Offset((k - 1) * unit * 0.18, k * unit * 0.04);
+  switch (burstAt) {
+    case 'above':
+      return Offset(cx + jx, cy - unit * 0.25 + jy) + spread;
+    case 'sides':
+      final side = k == 0 ? -1.0 : k == 1 ? 1.0 : 0.0;
+      return Offset(cx + side * size.width * 0.3 + jx, cy + jy) + spread;
+    case 'sky':
+      return Offset(cx + jx, size.height * 0.18 + jy) + spread;
+    case 'behind':
+    default:
+      return Offset(cx + jx, cy + jy) + spread;
+  }
+}
+
 particles.HanabiBurstPreset _particlePreset(String id) =>
     particles.HanabiBurstPreset.values.firstWhere(
-      (v) => v.name == id.replaceAll('-', ''),
+      // 蓝本 kind 名是 kebab-case（如 'willow-ring'）；枚举名是 camelCase
+      // （willowRing），去掉 '-' 后再忽略大小写比较，否则 willow-ring
+      // 会误退回 kiku。
+      (v) => v.name.toLowerCase() == id.replaceAll('-', '').toLowerCase(),
       orElse: () => particles.HanabiBurstPreset.kiku,
     );
 
@@ -629,21 +672,26 @@ text_layout.HanabiSingFx _singFx(String id) => switch (id) {
       'glow' => text_layout.HanabiSingFx.glow,
       'underline' => text_layout.HanabiSingFx.underline,
       'color' => text_layout.HanabiSingFx.color,
+      'none' => text_layout.HanabiSingFx.none,
       _ => text_layout.HanabiSingFx.bounce,
     };
 
 text_layout.HanabiExitFx _exitFx(String id) => switch (id) {
-      'rise' => text_layout.HanabiExitFx.ascend,
+      'ascend' => text_layout.HanabiExitFx.ascend,
       'shrink' => text_layout.HanabiExitFx.shrink,
       'slide' => text_layout.HanabiExitFx.slide,
       'scatter' => text_layout.HanabiExitFx.scatter,
+      'dissolve' => text_layout.HanabiExitFx.dissolve,
+      'blink' => text_layout.HanabiExitFx.blink,
+      'fall' => text_layout.HanabiExitFx.fall,
+      // 旧名兼容：'rise' 即 ascend，'burst' 即 scatter。
+      'rise' => text_layout.HanabiExitFx.ascend,
       'burst' => text_layout.HanabiExitFx.scatter,
       _ => text_layout.HanabiExitFx.fall,
     };
 
 collage.HanabiCollageRecipe _decorRecipe(program.HanabiShot shot) {
   if (shot.isBridge) return collage.HanabiCollageRecipe.bridge;
-  if (shot.id == 0) return collage.HanabiCollageRecipe.opening;
   return switch (shot.typography) {
     'center' => collage.HanabiCollageRecipe.scrapbook,
     'left' => collage.HanabiCollageRecipe.strips,
@@ -829,23 +877,48 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     final scenes = <_HanabiShotScene>[];
     for (var i = 0; i < compiled.shots.length; i++) {
       final shot = compiled.shots[i];
-      final preset = _particlePreset(shot.preset);
-      final center = Offset(
-        size.width * (0.22 + 0.6 * hanabiSeededUnit(seed + shot.id, 5)),
-        size.height * (0.24 + 0.22 * hanabiSeededUnit(seed + shot.id, 6)),
+      final profile = hanabiProfileOf(shot.preset);
+      // 本镜调色板：role 取自预设（蓝本 color.ts: resolveHanabiPalette），
+      // 其余与整首歌的解析一致（theme 颜色 + 夜空背景）。
+      final shotPalette = text_layout.resolveHanabiPalette(
+        colorMode: rt.colorMode,
+        primary: theme.primary,
+        accent: theme.accent,
+        secondary: theme.secondaryColor,
+        background: collage.hanabiSkyBackdrop,
+        roleName: profile.palette,
       );
       final bursts = <particles.HanabiBurstPlan>[];
-      if (rt.launches) {
+      final burstSpec = profile.burst;
+      if (rt.launches && profile.launch && burstSpec != null) {
+        final preset = _particlePreset(burstSpec.kind);
         for (var k = 0; k < 3; k++) {
+          final colorIndex = burstSpec.colors.isEmpty
+              ? 0
+              : burstSpec.colors[k % burstSpec.colors.length];
           bursts.add(particles.planHanabiBurst(
             preset: preset,
             seed: seed + shot.id * 7919 + k * 131,
-            center: center + Offset((k - 1) * unit * 0.18, k * unit * 0.04),
-            color: palette.sparks[(shot.id + k) % palette.sparks.length],
+            center: _hanabiBurstCenter(
+              burstAt: profile.burstAt,
+              regionCx: profile.region.cx,
+              regionCy: profile.region.cy,
+              size: size,
+              unit: unit,
+              seed: seed + shot.id * 7919 + k * 131,
+              k: k,
+            ),
+            color: shotPalette.sparks[
+                colorIndex % shotPalette.sparks.length],
             unit: unit,
             scale: quality.glowScale,
-            amount: rt.sparkAmount * (rt.launches ? 1.0 : 0.0),
+            amount: rt.sparkAmount,
             birth: shot.startTime + k * 0.35,
+            count: burstSpec.count,
+            radius: burstSpec.radius,
+            duration: burstSpec.duration,
+            trail: burstSpec.trail,
+            spread: burstSpec.twinkle,
           ));
         }
       }
@@ -894,6 +967,8 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         blockStyle: shot.block,
         decorRecipe: _decorRecipe(shot),
         decorSeed: seed + shot.id * 104729,
+        profile: profile,
+        palette: shotPalette,
       ));
     }
 
@@ -1055,6 +1130,8 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         blockStyle: scene.blockStyle,
         decorRecipe: scene.decorRecipe,
         decorSeed: scene.decorSeed,
+        profile: scene.profile,
+        palette: scene.palette,
       ));
     }
 
@@ -1113,6 +1190,9 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
 
     final glyphs = <text_layout.HanabiGlyphPlacement>[];
     final blocks = <text_layout.HanabiBlockPainterSpec>[];
+    // 每镜的装饰件（按 profile.ornaments 规划，back 在字形前、front 在字形后）。
+    final ornamentBack = <ornaments.HanabiOrnament>[];
+    final ornamentFront = <ornaments.HanabiOrnament>[];
     for (final scene in shots) {
       if (scene.words.isEmpty) continue;
       final shotIndex = scene.shotIndex;
@@ -1130,18 +1210,29 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
           if (frameTransition.alpha <= 0.01) continue;
         }
       }
+      final profile = scene.profile;
       final placed = text_layout.layoutHanabiText(
         words: scene.words,
         layout: scene.layout,
         nowMs: nowMs,
         size: size,
         seed: seed + shotIndex * 7919,
-        palette: palette,
+        palette: scene.palette,
         enter: scene.enter,
         sing: scene.sing,
         exit: scene.exit,
         textMotion: rt.textMotion,
         blockOpacity: rt.blockOpacity,
+        emphasis: profile.emphasis,
+        heroSize: profile.heroSize,
+        stagger: profile.stagger,
+        tilt: profile.tilt,
+        region: (
+          cx: profile.region.cx,
+          cy: profile.region.cy,
+          w: profile.region.w,
+          h: profile.region.h,
+        ),
       );
       for (final glyph in placed) {
         glyphs.add(glyph);
@@ -1150,10 +1241,69 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         blocks.addAll(text_layout.hanabiBlockSpecs(
           placed,
           blockStyle: scene.blockStyle,
-          palette: palette,
+          palette: scene.palette,
           opacity: rt.blockOpacity * scene.weight,
           nowSec: tSec,
         ));
+      }
+      // 本镜装饰件：落点取本镜字组包围盒与字位（unit 空间，原点屏中心）；
+      // 无字时退回预设文字区。生命周期取本镜 timing。
+      if (!rt.textOnly && rt.ornamentAmount > 0 && profile.ornaments.isNotEmpty) {
+        var minX = double.infinity;
+        var maxX = -double.infinity;
+        var minY = double.infinity;
+        var maxY = -double.infinity;
+        final glyphSites = <ornaments.HanabiGlyphSite>[];
+        for (final g in placed) {
+          if (g.blank) continue;
+          final gx = (g.position.dx - size.width / 2) / unit;
+          final gy = (g.position.dy - size.height / 2) / unit;
+          final hw = g.boxW / 2 / unit;
+          final hh = g.boxH / 2 / unit;
+          minX = math.min(minX, gx - hw);
+          maxX = math.max(maxX, gx + hw);
+          minY = math.min(minY, gy - hh);
+          maxY = math.max(maxY, gy + hh);
+          glyphSites.add((x: gx, y: gy, size: g.size / unit, sungAt: g.startMs / 1000));
+        }
+        final bounds = minX.isFinite
+            ? (
+                cx: (minX + maxX) / 2,
+                cy: (minY + maxY) / 2,
+                hw: (maxX - minX) / 2,
+                hh: (maxY - minY) / 2,
+              )
+            : (
+                cx: (profile.region.cx - 0.5) * size.width / unit,
+                cy: (profile.region.cy - 0.5) * size.height / unit,
+                hw: profile.region.w * size.width / 2 / unit,
+                hh: profile.region.h * size.height / 2 / unit,
+              );
+        final timing = shotIndex >= 0 && shotIndex < cache.timings.length
+            ? cache.timings[shotIndex]
+            : null;
+        final items = ornaments.planHanabiOrnaments(
+          seed: seed + shotIndex * 7919,
+          tSec: tSec,
+          size: size,
+          amount: rt.ornamentAmount,
+          palette: scene.palette,
+          specs: profile.ornaments,
+          enterAt: timing?.enterAt ?? 0,
+          exitAt: timing?.exitAt ?? double.infinity,
+          exitDuration: timing?.exitDuration ?? 0.5,
+          bounds: bounds,
+          glyphs: glyphSites,
+          vertical: scene.layout == text_layout.HanabiLayout.vertical ||
+              scene.layout == text_layout.HanabiLayout.verticalSplit,
+        );
+        for (final item in items) {
+          if (item.layer == 'front') {
+            ornamentFront.add(item);
+          } else {
+            ornamentBack.add(item);
+          }
+        }
       }
     }
 
@@ -1190,16 +1340,6 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
             palette: palette.sparks,
           )
         : <ambient_overlay.HanabiAmbientSpec>[];
-    final ornamentItems = (!rt.textOnly && rt.ornamentAmount > 0)
-        ? ornaments.planHanabiOrnaments(
-            seed: seed,
-            tSec: tSec,
-            size: size,
-            amount: rt.ornamentAmount,
-            palette: palette.sparks,
-            isChorus: chorusWeight > 0,
-          )
-        : <ornaments.HanabiOrnament>[];
 
     Widget sceneLayer({required bool textOnly}) {
       final children = <Widget>[];
@@ -1249,6 +1389,14 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
             size: Size.infinite,
           ));
         }
+        // 每镜装饰 back 层：unit 空间（中心 + 短边缩放），字形之前。
+        if (ornamentBack.isNotEmpty) {
+          children.add(CustomPaint(
+            painter: _HanabiOrnamentsPainter(ornamentBack, size, unit),
+            size: Size.infinite,
+            isComplex: true,
+          ));
+        }
       }
       // 逐字全 13 通道姿态（阴影/描边/main/reveal/halo/rgbSplit/split）。
       children.add(CustomPaint(
@@ -1257,10 +1405,10 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         isComplex: true,
       ));
       if (!textOnly) {
-        // 21 种装饰：unit 空间（中心 + 短边缩放），glyph 之后、前景 decor 之前。
-        if (ornamentItems.isNotEmpty) {
+        // 每镜装饰 front 层：glyph 之后、前景 decor 之前。
+        if (ornamentFront.isNotEmpty) {
           children.add(CustomPaint(
-            painter: _HanabiOrnamentsPainter(ornamentItems, size, unit),
+            painter: _HanabiOrnamentsPainter(ornamentFront, size, unit),
             size: Size.infinite,
             isComplex: true,
           ));

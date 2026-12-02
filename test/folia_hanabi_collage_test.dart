@@ -150,15 +150,6 @@ void main() {
       expect(counts['balloon'], hanabiDecorCount(7, 1.0, min: 3));
     });
 
-    test('opening: headline, bar, label, 4 stickers, balloons', () {
-      final counts = _kindCounts(_plan(HanabiCollageRecipe.opening));
-      expect(counts['headline'], 1);
-      expect(counts['bar'], 1);
-      expect(counts['label'], 1);
-      expect(counts['sticker'], 4);
-      expect(counts['balloon'], hanabiDecorCount(5, 1.0, min: 2));
-    });
-
     test('countOf matches blueprint at low/medium/high amount', () {
       expect(hanabiDecorCount(1.5, 0.5), 1);
       expect(hanabiDecorCount(2, 1.0), 2);

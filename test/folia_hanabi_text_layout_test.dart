@@ -43,6 +43,7 @@ List<HanabiGlyphPlacement> _layout({
   HanabiExitFx exit = HanabiExitFx.ascend,
   int seed = _seed,
   double emphasis = 1,
+  double heroSize = 0.1,
   List<KaraokeWordTiming>? words,
 }) => layoutHanabiText(
   words: words ?? _words(),
@@ -55,6 +56,7 @@ List<HanabiGlyphPlacement> _layout({
   sing: sing,
   exit: exit,
   emphasis: emphasis,
+  heroSize: heroSize,
 );
 
 void main() {
@@ -221,6 +223,63 @@ void main() {
       final minorFlat = flat.where((g) => g.word == 1).first.size;
       expect(heroFull - minorFull, greaterThan(heroFlat - minorFlat));
       expect(heroFlat, closeTo(minorFlat, 1e-6));
+    });
+
+    // 字号（蓝本 lyricText.ts:138、layout.ts）：fontPx = heroSize × min(W, H)，
+    // 主角词 = fontPx × (1 + 0.8 × emphasis)；其余词在 [0.6, 1.6] 区间。
+    // baseSize 是未叠加姿态缩放的静态字号。注意任务书的「1.48×/0.13 上限」
+    // 是错的：蓝本 emphasis 上限 0.8 → 主角词 1.64×，shakudama heroSize 0.19。
+    test('base font size is heroSize × min(W, H), hero is 1 + 0.8 × emphasis', () {
+      final glyphs = _layout(
+        words: _words(const <String>['花火大会', 'の', 'a', 'the']),
+        nowMs: 2200,
+        emphasis: 0.45,
+        heroSize: 0.1,
+      );
+      const fontPx = 0.1 * 700; // min(1000, 700)
+      final hero = glyphs.where((g) => g.word == 0);
+      expect(hero, isNotEmpty);
+      for (final g in hero) {
+        expect(g.baseSize, closeTo(fontPx * (1 + 0.8 * 0.45), 1e-6));
+      }
+      for (final g in glyphs) {
+        expect(g.baseSize, greaterThanOrEqualTo(fontPx * 0.6 - 1e-6));
+        expect(g.baseSize, lessThanOrEqualTo(fontPx * 1.64 + 1e-6));
+      }
+    });
+
+    test('blueprint bounds: heroSize ≤ 0.19, hero scale ≤ 1.64', () {
+      // emphasis 上限 0.8 → 主角词 1.64×。断言精确值时用短行（无 region 适配，
+      // fit = 1）；长行在高字号下会被适配缩放，只能断言上界。
+      final exact = _layout(
+        words: _words(const <String>['花火', 'の']),
+        nowMs: 2200,
+        emphasis: 0.8,
+        heroSize: 0.1,
+      );
+      const fontPx = 0.1 * 700;
+      final heroExact = exact.where((g) => g.word == 0);
+      expect(heroExact, isNotEmpty);
+      for (final g in heroExact) {
+        expect(g.baseSize, closeTo(fontPx * 1.64, 1e-6));
+      }
+      // heroSize 0.19 时行宽/行高会触发 region 适配（fit ≤ 1），只断言上界。
+      final capped = _layout(
+        words: _words(const <String>['花火大会', 'の', 'a', 'the']),
+        nowMs: 2200,
+        emphasis: 0.8,
+        heroSize: 0.19,
+      );
+      const maxPx = 0.19 * 700;
+      expect(capped, isNotEmpty);
+      for (final g in capped) {
+        expect(g.baseSize, lessThanOrEqualTo(maxPx * 1.64 + 1e-6));
+      }
+      final heroCapped = capped.where((g) => g.word == 0);
+      expect(heroCapped, isNotEmpty);
+      final maxBase = capped.map((g) => g.baseSize).reduce((a, b) => a > b ? a : b);
+      expect(heroCapped.first.baseSize, closeTo(maxBase, 1e-6),
+          reason: '适配缩放后主角词仍是最大字号');
     });
 
     test('per-glyph continuous time: waiting / enter / sing / exit', () {

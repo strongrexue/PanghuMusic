@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:panghu_music/features/folia/hanabi_catalog.dart';
 import 'package:panghu_music/features/folia/hanabi_program.dart';
 import 'package:panghu_music/features/player/lyric_parser.dart';
 
@@ -95,6 +96,32 @@ void main() {
                 '${s.preset}/${s.typography}/${s.block}/${s.enter}/${s.sing}/${s.exit}/${s.transitionIn}')
             .join(',')),
       );
+    });
+
+    test('one shot, one preset: all attributes come from the preset profile', () {
+      final lines = [
+        _line(startMs: 0, endMs: 3000, text: 'hello world'),
+        _line(startMs: 4000, endMs: 7000, text: 'another line'),
+        _line(startMs: 8000, endMs: 11000, text: 'third line'),
+        _line(startMs: 12000, endMs: 15000, text: 'fourth line'),
+        _line(startMs: 16000, endMs: 19000, text: 'fifth line'),
+        _line(startMs: 20000, endMs: 23000, text: 'sixth line'),
+      ];
+      final program = compileHanabiProgram(lines, seed: 42);
+      expect(program.shots, isNotEmpty);
+      for (final shot in program.shots) {
+        final profile = hanabiProfileOf(shot.preset);
+        expect(profile.kind, shot.preset);
+        expect(shot.typography, profile.layout);
+        expect(shot.block, profile.block);
+        expect(shot.enter, profile.enter);
+        expect(shot.sing, profile.sing);
+        expect(shot.exit, profile.exit);
+        expectClose(shot.cameraRise, profile.cameraRise);
+        expectClose(shot.cameraPush, profile.cameraPush);
+        expectClose(shot.cameraRoll, profile.cameraRoll);
+        expectClose(shot.cameraPunch, profile.cameraPunch);
+      }
     });
 
     test('overlong line is split into at most three shots', () {
