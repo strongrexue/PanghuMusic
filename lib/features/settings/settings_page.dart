@@ -31,7 +31,7 @@ import 'settings_section.dart';
 import 'widgets/app_icon_sheet.dart';
 import 'widgets/apple_music_settings_action.dart';
 import 'widgets/appearance_theme_settings.dart';
-import 'widgets/discovery_source_order_sheet.dart';
+import 'widgets/discovery_source_order_popup.dart';
 import 'widgets/settings_action.dart';
 import 'widgets/settings_menu.dart';
 import 'widgets/storage_permission_card.dart';
@@ -150,15 +150,7 @@ class SettingsPage extends ConsumerWidget {
                                     ),
                                 ],
                               ),
-                              SettingsAction(
-                                key: const ValueKey('discovery-source-order'),
-                                icon: Icons.explore_outlined,
-                                title: '发现页平台顺序',
-                                trailing: Icons.chevron_right_rounded,
-                                onTap: () => unawaited(
-                                  _showDiscoverySourceOrderSheet(context, ref),
-                                ),
-                              ),
+                              const DiscoverySourceOrderAction(),
                             ],
                           ),
                         if (section == SettingsSection.playback)
@@ -970,28 +962,6 @@ class SettingsPage extends ConsumerWidget {
     unawaited(scanCache.ensureScan(directories: directories));
     if (!context.mounted) return;
     showAppToast(context, '已移除扫描文件夹', type: AppToastType.success);
-  }
-
-  Future<void> _showDiscoverySourceOrderSheet(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final toolbar = ref.read(shellToolbarVisibleProvider.notifier);
-    final wasToolbarVisible = ref.read(shellToolbarVisibleProvider);
-    toolbar.state = false;
-    try {
-      await showDiscoverySourceOrderSheet(
-        context,
-        order: ref.read(settingsProvider).discoverySourceOrder,
-        onChanged: (order) async {
-          await ref
-              .read(settingsProvider.notifier)
-              .setDiscoverySourceOrder(order);
-        },
-      );
-    } finally {
-      if (toolbar.mounted) toolbar.state = wasToolbarVisible;
-    }
   }
 
   Future<bool> _validateWritableDirectory(
