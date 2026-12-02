@@ -221,19 +221,20 @@ class WindowsBassBackend implements BassBackend {
     throw StateError('bass.dll not found next to ${exe.path}');
   }
 
-  /// exe 旁边的 bass_aac.dll（BASS_AAC 插件，MP4/AAC 解码）；不存在返回 null，
+  /// exe 旁边的 BASS 插件（bass_aac.dll / bassalac.dll）；不存在返回 null，
   /// 调用方按 missing 记录，不抛异常。
-  String? _resolvePluginPath() {
+  String? _resolvePluginPath(String fileName) {
     final exe = File(Platform.resolvedExecutable);
-    final local = p.join(exe.parent.path, 'bass_aac.dll');
+    final local = p.join(exe.parent.path, fileName);
     if (File(local).existsSync()) return local;
     return null;
   }
 
-  /// BASS_Init 之后加载 bass_aac 插件。加载失败不抛异常（MP3 等本体可解的
-  /// 格式还要能播），结果进返回的 plugins map，现有的 plugins=... 日志行能看到。
+  /// BASS_Init 之后加载 bass_aac 插件（MP4/AAC 解码）。加载失败不抛异常（MP3
+  /// 等本体可解的格式还要能播），结果进返回的 plugins map，现有的 plugins=...
+  /// 日志行能看到。
   Map<String, String> _loadAacPlugin() {
-    final pluginPath = _resolvePluginPath();
+    final pluginPath = _resolvePluginPath('bass_aac.dll');
     if (pluginPath == null) {
       return const {'bass_aac': 'missing'};
     }
@@ -244,6 +245,25 @@ class WindowsBassBackend implements BassBackend {
         return {'bass_aac': 'load failed: code ${_errorGetCode()}'};
       }
       return {'bass_aac': 'loaded:$handle'};
+    } finally {
+      calloc.free(pathPtr);
+    }
+  }
+
+  /// BASS_Init 之后加载 bassalac 插件（ALAC 解码，Apple Music hires/flac）。
+  /// 加载失败不抛异常（AAC/MP3 照常播），结果进 plugins map。
+  Map<String, String> _loadAlacPlugin() {
+    final pluginPath = _resolvePluginPath('bassalac.dll');
+    if (pluginPath == null) {
+      return const {'bassalac': 'missing'};
+    }
+    final pathPtr = pluginPath.toNativeUtf8();
+    try {
+      final handle = _pluginLoad(pathPtr, 0);
+      if (handle == 0) {
+        return {'bassalac': 'load failed: code ${_errorGetCode()}'};
+      }
+      return {'bassalac': 'loaded:$handle'};
     } finally {
       calloc.free(pathPtr);
     }
@@ -417,7 +437,7 @@ class WindowsBassBackend implements BassBackend {
         return <String, Object?>{
           'version': '$major.$minor.$rev.$build',
           'fxVersion': '2.4',
-          'plugins': _loadAacPlugin(),
+          'plugins': <String, String>{..._loadAacPlugin(), ..._loadAlacPlugin()},
         };
 
       case 'load':

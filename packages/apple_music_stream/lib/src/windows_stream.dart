@@ -1040,10 +1040,6 @@ AppleTrackHeader buildAppleTrackHeader(AppleInitSegment init, AppleTrackIndex in
     init.metadata.movieTimescale,
     init.metadata.timescale,
   );
-  if (init.metadata.codec.toLowerCase().contains('alac')) {
-    throw const WindowsAppleStreamException('Windows 端暂不支持 ALAC 音质，请选择 320k AAC');
-  }
-
   final root = readMp4Box(init.moov, 0);
   final trak = _child(init.moov, root, 'trak');
   final mdia = _child(init.moov, trak, 'mdia');
