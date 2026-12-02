@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:panghu_music/core/storage/settings_store.dart';
+import 'package:panghu_music/core/ui/centered_content.dart';
+import 'package:panghu_music/features/downloads/download_history_page.dart';
 import 'package:panghu_music/features/playlists/online_playlist_import_page.dart';
 import 'package:panghu_music/features/playlists/playlist_management_page.dart';
 import 'package:panghu_music/features/playlists/playlist_models.dart';
@@ -68,10 +70,7 @@ void main() {
       await tester.drag(scrollable, const Offset(0, -600));
       await tester.pumpAndSettle();
     }
-    expect(
-      find.byKey(const ValueKey('flowing-light-setting')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('flowing-light-setting')), findsOneWidget);
     expect(find.byKey(const ValueKey('car-pad-mode-setting')), findsNothing);
     expect(find.byKey(const ValueKey('car-display-setting')), findsNothing);
     expect(find.text('车机/Pad 模式'), findsNothing);
@@ -108,6 +107,90 @@ void main() {
       tester.getSize(find.byType(PlaylistLibraryTile).first).width,
       840 - 32,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  test('centered content padding caps at 1080 like the home page', () {
+    // Below ~1112px the padding is just the minimum: phones unchanged.
+    expect(CenteredContent.horizontalPadding(390), 16);
+    expect(CenteredContent.horizontalPadding(1080), 16);
+    expect(CenteredContent.horizontalPadding(1112), 16);
+    // Wide screens: (width - 1080) / 2 on each side.
+    expect(CenteredContent.horizontalPadding(1500), 210);
+    expect(CenteredContent.horizontalPadding(1500, minPadding: 12), 210);
+    expect(CenteredContent.horizontalPadding(700, minPadding: 12), 12);
+  });
+
+  testWidgets('centered content box caps at 1080 on wide screens', (
+    tester,
+  ) async {
+    await _useViewport(tester, const Size(1600, 800));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CenteredContentBox(
+            child: SizedBox(width: double.infinity, height: 100),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final box = find.byWidgetPredicate(
+      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+    );
+    expect(box, findsOneWidget);
+    expect(tester.getSize(box).width, 1080);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('centered content box fills narrow screens below the cap', (
+    tester,
+  ) async {
+    await _useViewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CenteredContentBox(
+            child: SizedBox(width: double.infinity, height: 100),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final box = find.byWidgetPredicate(
+      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+    );
+    expect(box, findsOneWidget);
+    expect(tester.getSize(box).width, 390);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('downloads content caps at 1080 on wide screens', (tester) async {
+    await _useViewport(tester, const Size(1600, 800));
+    final container = await _newContainer();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          builder: buildPrismTestEnvironment,
+          theme: _theme(),
+          home: const DownloadHistoryPage(),
+        ),
+      ),
+    );
+    // The page has a continuously animating empty state, so settle with
+    // fixed pumps instead of pumpAndSettle.
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final box = find.byWidgetPredicate(
+      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+    );
+    expect(box, findsOneWidget);
+    expect(tester.getSize(box).width, 1080);
     expect(tester.takeException(), isNull);
   });
 }

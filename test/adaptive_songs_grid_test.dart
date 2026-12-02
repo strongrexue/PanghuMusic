@@ -67,6 +67,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('songs list caps at 1080 on wide layouts', (tester) async {
+    await _useViewport(tester, const Size(1280, 800));
+    final harness = await _pumpSongs(tester);
+    addTearDown(harness.dispose);
+
+    // 列表的 1080 盒子：CustomScrollView 的祖先里那个 maxWidth 1080 的
+    // ConstrainedBox，宽屏下正好 1080。
+    final box = find.ancestor(
+      of: find.byType(CustomScrollView),
+      matching: find.byWidgetPredicate(
+        (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+      ),
+    );
+    expect(box, findsOneWidget);
+    expect(tester.getSize(box).width, 1080);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('playlists tab keeps the list on narrow layouts', (tester) async {
     await _useViewport(tester, const Size(390, 844));
     final harness = await _pumpSongs(tester);

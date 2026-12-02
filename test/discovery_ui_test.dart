@@ -180,6 +180,106 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('discovery content caps at 1080 on wide screens', (tester) async {
+    await _useViewport(tester, const Size(1600, 1200));
+    final prefs = await _freshPreferences();
+    final fake = _FakeDiscoveryApi();
+    final container = ProviderContainer(
+      overrides: [
+        discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(fake),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      _appWithContainer(container, const DiscoveryContent()),
+    );
+    await tester.pumpAndSettle();
+
+    // 榜单聚焦区和「精选歌单」标题都封顶 1080 居中，瀑布流网格也一样
+    // （网格用内嵌 inset 居中，不经过 ConstrainedBox）。
+    final boxes = find.byWidgetPredicate(
+      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+    );
+    expect(boxes, findsWidgets);
+    final count = tester.widgetList<ConstrainedBox>(boxes).length;
+    for (var i = 0; i < count; i++) {
+      expect(tester.getSize(boxes.at(i)).width, 1080);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('discovery shell tabs and filter bar cap at 1080', (
+    tester,
+  ) async {
+    await _useViewport(tester, const Size(1600, 1200));
+    final prefs = await _freshPreferences();
+    final fake = _FakeDiscoveryApi();
+    final container = ProviderContainer(
+      overrides: [
+        discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(fake),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+    await tester.pumpAndSettle();
+
+    // 悬浮的平台胶囊和筛选行跟着内容居中，不再满宽。
+    final boxes = find.byWidgetPredicate(
+      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+    );
+    expect(boxes, findsWidgets);
+    final count = tester.widgetList<ConstrainedBox>(boxes).length;
+    for (var i = 0; i < count; i++) {
+      expect(tester.getSize(boxes.at(i)).width, 1080);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('leaderboard page centers the grid at 1080 on wide screens', (
+    tester,
+  ) async {
+    await _useViewport(tester, const Size(1600, 1200));
+    final prefs = await _freshPreferences();
+    final fake = _FakeDiscoveryApi();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(fake),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      _appWithContainer(
+        container,
+        const LeaderboardsPage(source: MusicSource.kw),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 头部标题栏封顶 1080 居中。
+    final boxes = find.byWidgetPredicate(
+      (w) => w is ConstrainedBox && w.constraints.maxWidth == 1080,
+    );
+    expect(boxes, findsOneWidget);
+    expect(tester.getSize(boxes).width, 1080);
+    // 九宫格两侧留白 = (1600 - 1080) / 2，列数按居中后的宽算（4 列）。
+    final gridPadding = find.byWidgetPredicate(
+      (w) =>
+          w is SliverPadding &&
+          w.padding is EdgeInsets &&
+          (w.padding as EdgeInsets).left == 260,
+    );
+    expect(gridPadding, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('discovery masonry uses two stable columns on phones', (
     tester,
   ) async {
@@ -264,9 +364,7 @@ void main() {
       final fake = _FakeDiscoveryApi();
       final container = ProviderContainer(
         overrides: [
-          discoverySourcesProvider.overrideWithValue([
-            MusicSource.am,
-          ]),
+          discoverySourcesProvider.overrideWithValue([MusicSource.am]),
           sharedPreferencesProvider.overrideWithValue(prefs),
           musicApiProvider.overrideWithValue(fake),
           appleMusicChartsProvider.overrideWith((_) async {
@@ -318,13 +416,17 @@ void main() {
     expect(tagPill, findsOneWidget);
     expect(
       tester
-          .widget<Text>(find.descendant(of: sortPill, matching: find.byType(Text)))
+          .widget<Text>(
+            find.descendant(of: sortPill, matching: find.byType(Text)),
+          )
           .data,
       '推荐',
     );
     expect(
       tester
-          .widget<Text>(find.descendant(of: tagPill, matching: find.byType(Text)))
+          .widget<Text>(
+            find.descendant(of: tagPill, matching: find.byType(Text)),
+          )
           .data,
       '分类',
     );
@@ -335,7 +437,9 @@ void main() {
     for (final group in ['风格', '语种', '场景']) {
       expect(find.text(group), findsOneWidget);
     }
-    await tester.tap(find.byKey(const ValueKey('discovery-tag-am_tag_liuxing')));
+    await tester.tap(
+      find.byKey(const ValueKey('discovery-tag-am_tag_liuxing')),
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -345,7 +449,9 @@ void main() {
     expect(fake.featuredTags, contains('am_tag_liuxing'));
     expect(
       tester
-          .widget<Text>(find.descendant(of: tagPill, matching: find.byType(Text)))
+          .widget<Text>(
+            find.descendant(of: tagPill, matching: find.byType(Text)),
+          )
           .data,
       '流行',
     );

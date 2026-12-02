@@ -20,6 +20,7 @@ import '../../core/ui/app_breakpoints.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/app_refresh_indicator.dart';
+import '../../core/ui/centered_content.dart';
 import '../../theme/app_motion.dart';
 import '../downloads/download_history_store.dart';
 import '../downloads/download_progress.dart';
@@ -1337,338 +1338,348 @@ class _SongsPageState extends ConsumerState<SongsPage> {
       searchAutoFocus: ref.watch(songsSearchAutoFocusProvider),
     );
 
-    final libraryView = AppScrollbar(
-      controller: _scrollController,
-      child: CustomScrollView(
+    final libraryView = CenteredContentBox(
+      child: AppScrollbar(
         controller: _scrollController,
-        key: PageStorageKey(
-          '${widget.searchMode ? 'songs-search' : 'songs'}-${tab.name}-scroll',
-        ),
-        physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics(),
-        ),
-        slivers: [
-          const SliverToBoxAdapter(child: ScrollHeaderSpacer()),
-          // The tab capsule floats over the list, so the list only needs its
-          // footprint kept clear here.
-          const SliverToBoxAdapter(child: SizedBox(height: kSongsTabBarSlot)),
-          if (playlistTab) ...[
-            if (!searching && !_batchMode)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                sliver: SliverToBoxAdapter(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _LibraryQuickAction(
-                          key: const ValueKey('playlists-quick-create'),
-                          icon: Icons.create_new_folder_rounded,
-                          label: '新建歌单',
-                          onPressed: () => unawaited(_createPlaylist()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _LibraryQuickAction(
-                          key: const ValueKey('playlists-quick-online'),
-                          icon: Icons.cloud_download_outlined,
-                          label: '在线导入',
-                          onPressed: () => unawaited(_importOnlinePlaylist()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _LibraryQuickAction(
-                          key: const ValueKey('playlists-quick-lx'),
-                          icon: Icons.upload_file_rounded,
-                          label:
-                              _lxImportProgress ??
-                              (_importingLx ? '正在导入' : '洛雪导入'),
-                          onPressed: _importingLx
-                              ? null
-                              : () => unawaited(_importLxPlaylist()),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (visiblePlaylists.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
-                sliver: SliverToBoxAdapter(
-                  child: SongsListSummary(
-                    count: visiblePlaylists.length,
-                    totalCount: playlists.length,
-                    searching: searching,
-                    sortMode: _sortMode,
-                    ascending: _ascending,
-                    batchMode: _batchMode,
-                    onOpenSort: () => unawaited(_openSortSheet()),
-                    onToggleBatch: visiblePlaylists.isEmpty
-                        ? null
-                        : _toggleBatchMode,
-                    showSort: false,
-                    collectionLabel: '歌单',
-                  ),
-                ),
-              ),
-            if (visiblePlaylists.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
-                sliver: SliverLayoutBuilder(
-                  builder: (context, constraints) {
-                    // 与内容区同一测量口径：Expanded 且非搜索/批量态才给排序入口。
-                    final wide = AppBreakpoints.isExpanded(
-                      constraints.crossAxisExtent,
-                    );
-                    if (!wide || searching || _batchMode) {
-                      return const SliverToBoxAdapter(child: SizedBox.shrink());
-                    }
-                    return SliverToBoxAdapter(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          key: const ValueKey('playlists-sort-mode-toggle'),
-                          onPressed: () => setState(
-                            () => _playlistSortMode = !_playlistSortMode,
+        child: CustomScrollView(
+          controller: _scrollController,
+          key: PageStorageKey(
+            '${widget.searchMode ? 'songs-search' : 'songs'}-${tab.name}-scroll',
+          ),
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          slivers: [
+            const SliverToBoxAdapter(child: ScrollHeaderSpacer()),
+            // The tab capsule floats over the list, so the list only needs its
+            // footprint kept clear here.
+            const SliverToBoxAdapter(child: SizedBox(height: kSongsTabBarSlot)),
+            if (playlistTab) ...[
+              if (!searching && !_batchMode)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  sliver: SliverToBoxAdapter(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _LibraryQuickAction(
+                            key: const ValueKey('playlists-quick-create'),
+                            icon: Icons.create_new_folder_rounded,
+                            label: '新建歌单',
+                            onPressed: () => unawaited(_createPlaylist()),
                           ),
-                          icon: Icon(
-                            _playlistSortMode
-                                ? Icons.check_rounded
-                                : Icons.swap_vert_rounded,
-                            size: 18,
-                          ),
-                          label: Text(_playlistSortMode ? '完成排序' : '排序'),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            if (visiblePlaylists.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: EmptySongs(
-                  playlistMode: true,
-                  title: searching ? '没有匹配的歌单' : '还没有歌单',
-                  message: searching ? '换一个歌单名试试' : '从酷我、酷狗、QQ、网易云或咪咕导入公开歌单',
-                ),
-              )
-            else
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  12,
-                  0,
-                  12,
-                  _batchMode
-                      ? 12
-                      : ShellBottomArea.contentPadding(context, 104),
-                ),
-                sliver: SliverLayoutBuilder(
-                  builder: (context, constraints) {
-                    // 外层 SliverPadding 已保留左右各 12 的对称留白，这里按可用宽决定形态：
-                    // Expanded 起用封面网格，排序模式下切回可拖拽列表。
-                    final gridWidth = constraints.crossAxisExtent;
-                    if (!AppBreakpoints.isExpanded(gridWidth) ||
-                        _playlistSortMode) {
-                      return SliverReorderableList(
-                        itemCount: visiblePlaylists.length,
-                        onReorderItem: (oldIndex, newIndex) {
-                          unawaited(_reorderPlaylists(oldIndex, newIndex));
-                        },
-                        itemBuilder: (context, index) {
-                          final playlist = visiblePlaylists[index];
-                          return Padding(
-                            key: ValueKey('songs-playlist-${playlist.id}'),
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: ReorderableDelayedDragStartListener(
-                              index: index,
-                              enabled: !_batchMode && !searching,
-                              child: PlaylistLibraryTile(
-                                playlist: playlist,
-                                batchMode: _batchMode,
-                                selected: _selectedIds.contains(playlist.id),
-                                onToggleSelected: () =>
-                                    _togglePlaylistSelection(playlist.id),
-                                onOpen: () =>
-                                    unawaited(_openPlaylist(playlist)),
-                                onUpdate: playlist.isOnlineImport
-                                    ? () => unawaited(_updatePlaylist(playlist))
-                                    : null,
-                                updating: _updatingPlaylistIds.contains(
-                                  playlist.id,
-                                ),
-                                onUnfavorite: () =>
-                                    unawaited(_unfavoritePlaylist(playlist)),
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    }
-                    // 与发现页封面网格一致：目标格宽 240，窗口越宽列数越多，
-                    // 避免大窗口下顶死少量列导致封面被撑得过大。
-                    final columnCount = songsPlaylistGridColumnCount(gridWidth);
-                    const gap = 10.0;
-                    final cellWidth =
-                        (gridWidth - gap * (columnCount - 1)) / columnCount;
-                    // 卡片 = 正方形封面 + 底部元信息（padding 22 + 标题 20 + 间距 4 + meta 16）。
-                    const metaHeight = 62.0;
-                    final childAspectRatio =
-                        cellWidth / (cellWidth + metaHeight);
-                    final canReorder = !_batchMode && !searching;
-                    return SliverGrid(
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columnCount,
-                        mainAxisSpacing: gap,
-                        crossAxisSpacing: gap,
-                        childAspectRatio: childAspectRatio,
-                      ),
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final playlist = visiblePlaylists[index];
-                        return WindowsPlaylistCoverCard(
-                          playlist: playlist,
-                          index: index,
-                          total: visiblePlaylists.length,
-                          batchMode: _batchMode,
-                          selected: _selectedIds.contains(playlist.id),
-                          canMoveUp: index > 0,
-                          canMoveDown: index < visiblePlaylists.length - 1,
-                          onOpen: () => unawaited(_openPlaylist(playlist)),
-                          onUnfavorite: () =>
-                              unawaited(_unfavoritePlaylist(playlist)),
-                          onUpdate: playlist.isOnlineImport
-                              ? () => unawaited(_updatePlaylist(playlist))
-                              : null,
-                          updating: _updatingPlaylistIds.contains(playlist.id),
-                          onToggleSelected: () =>
-                              _togglePlaylistSelection(playlist.id),
-                          // 批量/搜索态不显示排序菜单（与手机端 enabled 条件一致）。
-                          onMoveUp: canReorder && index > 0
-                              ? () => unawaited(
-                                  _reorderPlaylists(index, index - 1),
-                                )
-                              : null,
-                          onMoveDown:
-                              canReorder && index < visiblePlaylists.length - 1
-                              ? () => unawaited(
-                                  _reorderPlaylists(index, index + 1),
-                                )
-                              : null,
-                        );
-                      }, childCount: visiblePlaylists.length),
-                    );
-                  },
-                ),
-              ),
-          ] else ...[
-            if (tab == SongsLibraryTab.local && !searching && !_batchMode)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                sliver: SliverToBoxAdapter(
-                  child: _LibraryQuickAction(
-                    key: const ValueKey('local-ignored-songs'),
-                    icon: Icons.visibility_off_rounded,
-                    label: '已忽略的本地音乐',
-                    onPressed: () => context.push('/songs/ignored'),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _LibraryQuickAction(
+                            key: const ValueKey('playlists-quick-online'),
+                            icon: Icons.cloud_download_outlined,
+                            label: '在线导入',
+                            onPressed: () => unawaited(_importOnlinePlaylist()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _LibraryQuickAction(
+                            key: const ValueKey('playlists-quick-lx'),
+                            icon: Icons.upload_file_rounded,
+                            label:
+                                _lxImportProgress ??
+                                (_importingLx ? '正在导入' : '洛雪导入'),
+                            onPressed: _importingLx
+                                ? null
+                                : () => unawaited(_importLxPlaylist()),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            if (localSongs.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
-                sliver: SliverToBoxAdapter(
-                  child: SongsListSummary(
-                    count: songs.length,
-                    totalCount: localSongs.length,
-                    searching: searching,
-                    sortMode: _sortMode,
-                    ascending: _ascending,
-                    batchMode: _batchMode,
-                    onOpenSort: () => unawaited(_openSortSheet()),
-                    onToggleBatch: songs.isEmpty ? null : _toggleBatchMode,
-                    collectionLabel: tab == SongsLibraryTab.liked
-                        ? '喜欢的歌曲'
-                        : '本地音乐',
-                  ),
-                ),
-              ),
-            if (localSongs.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child:
-                    scanning &&
-                        !(tab == SongsLibraryTab.liked && likedKeys.isEmpty)
-                    ? const SongsLoading()
-                    : tab == SongsLibraryTab.liked
-                    ? const EmptySongs(
-                        liked: true,
-                        title: '还没有喜欢的歌曲',
-                        message: '在歌曲列表点击右侧 ❤️ 即可收藏到这里',
-                      )
-                    : EmptySongs(error: _scanError),
-              )
-            else if (songs.isEmpty)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: EmptySongSearch(),
-              )
-            else
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  12,
-                  0,
-                  12,
-                  _batchMode
-                      ? 12
-                      : ShellBottomArea.contentPadding(context, 104),
-                ),
-                sliver: SliverList.separated(
-                  key: _songsListKey,
-                  itemCount: songs.length,
-                  separatorBuilder: (_, _) => const SongListDivider(),
-                  itemBuilder: (context, index) {
-                    final entry = songs[index];
-                    final path = entry.savedPath;
-                    final playing = matchesPlayingEntry(
-                      entry,
-                      playbackIdentity.queueEntry,
-                      playbackIdentity.localPath,
-                      playbackIdentity.trackId,
-                    );
-                    return SongRow(
-                      key: ValueKey(entry.id),
-                      entry: entry,
-                      artworkVersion: path == null
-                          ? null
-                          : artworkVersionByPath[_pathKey(path)],
-                      playing: playing,
-                      playingActive: playing && playbackIdentity.playing,
+              if (visiblePlaylists.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+                  sliver: SliverToBoxAdapter(
+                    child: SongsListSummary(
+                      count: visiblePlaylists.length,
+                      totalCount: playlists.length,
+                      searching: searching,
+                      sortMode: _sortMode,
+                      ascending: _ascending,
                       batchMode: _batchMode,
-                      selected: _selectedIds.contains(entry.id),
-                      liked: likedKeys.contains(songIdentityKey(entry)),
-                      onToggleLike: () => _toggleLike(entry),
-                      onToggleSelected: () => _toggleSelection(entry),
-                      onAddNext: () => _addNext(entry),
-                      onAddToPlaylist: () =>
-                          unawaited(_selectPlaylistForSong(entry)),
-                      onDownload: entry.musicInfo == null
+                      onOpenSort: () => unawaited(_openSortSheet()),
+                      onToggleBatch: visiblePlaylists.isEmpty
                           ? null
-                          : () => showQualityPickerSheet(
-                              context,
-                              entry.musicInfo!,
-                            ),
-                      onPlay: () => _play(entry, songs, replaceQueue: false),
-                      onDelete: () => _deleteSong(entry),
-                      onRemoveFromList: () =>
-                          unawaited(_removeSongsFromList([entry])),
-                    );
-                  },
+                          : _toggleBatchMode,
+                      showSort: false,
+                      collectionLabel: '歌单',
+                    ),
+                  ),
                 ),
-              ),
+              if (visiblePlaylists.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+                  sliver: SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      // 与内容区同一测量口径：Expanded 且非搜索/批量态才给排序入口。
+                      final wide = AppBreakpoints.isExpanded(
+                        constraints.crossAxisExtent,
+                      );
+                      if (!wide || searching || _batchMode) {
+                        return const SliverToBoxAdapter(
+                          child: SizedBox.shrink(),
+                        );
+                      }
+                      return SliverToBoxAdapter(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            key: const ValueKey('playlists-sort-mode-toggle'),
+                            onPressed: () => setState(
+                              () => _playlistSortMode = !_playlistSortMode,
+                            ),
+                            icon: Icon(
+                              _playlistSortMode
+                                  ? Icons.check_rounded
+                                  : Icons.swap_vert_rounded,
+                              size: 18,
+                            ),
+                            label: Text(_playlistSortMode ? '完成排序' : '排序'),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              if (visiblePlaylists.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: EmptySongs(
+                    playlistMode: true,
+                    title: searching ? '没有匹配的歌单' : '还没有歌单',
+                    message: searching ? '换一个歌单名试试' : '从酷我、酷狗、QQ、网易云或咪咕导入公开歌单',
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    0,
+                    12,
+                    _batchMode
+                        ? 12
+                        : ShellBottomArea.contentPadding(context, 104),
+                  ),
+                  sliver: SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      // 外层 SliverPadding 已保留左右各 12 的对称留白，这里按可用宽决定形态：
+                      // Expanded 起用封面网格，排序模式下切回可拖拽列表。
+                      final gridWidth = constraints.crossAxisExtent;
+                      if (!AppBreakpoints.isExpanded(gridWidth) ||
+                          _playlistSortMode) {
+                        return SliverReorderableList(
+                          itemCount: visiblePlaylists.length,
+                          onReorderItem: (oldIndex, newIndex) {
+                            unawaited(_reorderPlaylists(oldIndex, newIndex));
+                          },
+                          itemBuilder: (context, index) {
+                            final playlist = visiblePlaylists[index];
+                            return Padding(
+                              key: ValueKey('songs-playlist-${playlist.id}'),
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: ReorderableDelayedDragStartListener(
+                                index: index,
+                                enabled: !_batchMode && !searching,
+                                child: PlaylistLibraryTile(
+                                  playlist: playlist,
+                                  batchMode: _batchMode,
+                                  selected: _selectedIds.contains(playlist.id),
+                                  onToggleSelected: () =>
+                                      _togglePlaylistSelection(playlist.id),
+                                  onOpen: () =>
+                                      unawaited(_openPlaylist(playlist)),
+                                  onUpdate: playlist.isOnlineImport
+                                      ? () =>
+                                            unawaited(_updatePlaylist(playlist))
+                                      : null,
+                                  updating: _updatingPlaylistIds.contains(
+                                    playlist.id,
+                                  ),
+                                  onUnfavorite: () =>
+                                      unawaited(_unfavoritePlaylist(playlist)),
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      }
+                      // 与发现页封面网格一致：目标格宽 240，窗口越宽列数越多，
+                      // 避免大窗口下顶死少量列导致封面被撑得过大。
+                      final columnCount = songsPlaylistGridColumnCount(
+                        gridWidth,
+                      );
+                      const gap = 10.0;
+                      final cellWidth =
+                          (gridWidth - gap * (columnCount - 1)) / columnCount;
+                      // 卡片 = 正方形封面 + 底部元信息（padding 22 + 标题 20 + 间距 4 + meta 16）。
+                      const metaHeight = 62.0;
+                      final childAspectRatio =
+                          cellWidth / (cellWidth + metaHeight);
+                      final canReorder = !_batchMode && !searching;
+                      return SliverGrid(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columnCount,
+                          mainAxisSpacing: gap,
+                          crossAxisSpacing: gap,
+                          childAspectRatio: childAspectRatio,
+                        ),
+                        delegate: SliverChildBuilderDelegate((context, index) {
+                          final playlist = visiblePlaylists[index];
+                          return WindowsPlaylistCoverCard(
+                            playlist: playlist,
+                            index: index,
+                            total: visiblePlaylists.length,
+                            batchMode: _batchMode,
+                            selected: _selectedIds.contains(playlist.id),
+                            canMoveUp: index > 0,
+                            canMoveDown: index < visiblePlaylists.length - 1,
+                            onOpen: () => unawaited(_openPlaylist(playlist)),
+                            onUnfavorite: () =>
+                                unawaited(_unfavoritePlaylist(playlist)),
+                            onUpdate: playlist.isOnlineImport
+                                ? () => unawaited(_updatePlaylist(playlist))
+                                : null,
+                            updating: _updatingPlaylistIds.contains(
+                              playlist.id,
+                            ),
+                            onToggleSelected: () =>
+                                _togglePlaylistSelection(playlist.id),
+                            // 批量/搜索态不显示排序菜单（与手机端 enabled 条件一致）。
+                            onMoveUp: canReorder && index > 0
+                                ? () => unawaited(
+                                    _reorderPlaylists(index, index - 1),
+                                  )
+                                : null,
+                            onMoveDown:
+                                canReorder &&
+                                    index < visiblePlaylists.length - 1
+                                ? () => unawaited(
+                                    _reorderPlaylists(index, index + 1),
+                                  )
+                                : null,
+                          );
+                        }, childCount: visiblePlaylists.length),
+                      );
+                    },
+                  ),
+                ),
+            ] else ...[
+              if (tab == SongsLibraryTab.local && !searching && !_batchMode)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  sliver: SliverToBoxAdapter(
+                    child: _LibraryQuickAction(
+                      key: const ValueKey('local-ignored-songs'),
+                      icon: Icons.visibility_off_rounded,
+                      label: '已忽略的本地音乐',
+                      onPressed: () => context.push('/songs/ignored'),
+                    ),
+                  ),
+                ),
+              if (localSongs.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+                  sliver: SliverToBoxAdapter(
+                    child: SongsListSummary(
+                      count: songs.length,
+                      totalCount: localSongs.length,
+                      searching: searching,
+                      sortMode: _sortMode,
+                      ascending: _ascending,
+                      batchMode: _batchMode,
+                      onOpenSort: () => unawaited(_openSortSheet()),
+                      onToggleBatch: songs.isEmpty ? null : _toggleBatchMode,
+                      collectionLabel: tab == SongsLibraryTab.liked
+                          ? '喜欢的歌曲'
+                          : '本地音乐',
+                    ),
+                  ),
+                ),
+              if (localSongs.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child:
+                      scanning &&
+                          !(tab == SongsLibraryTab.liked && likedKeys.isEmpty)
+                      ? const SongsLoading()
+                      : tab == SongsLibraryTab.liked
+                      ? const EmptySongs(
+                          liked: true,
+                          title: '还没有喜欢的歌曲',
+                          message: '在歌曲列表点击右侧 ❤️ 即可收藏到这里',
+                        )
+                      : EmptySongs(error: _scanError),
+                )
+              else if (songs.isEmpty)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: EmptySongSearch(),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    0,
+                    12,
+                    _batchMode
+                        ? 12
+                        : ShellBottomArea.contentPadding(context, 104),
+                  ),
+                  sliver: SliverList.separated(
+                    key: _songsListKey,
+                    itemCount: songs.length,
+                    separatorBuilder: (_, _) => const SongListDivider(),
+                    itemBuilder: (context, index) {
+                      final entry = songs[index];
+                      final path = entry.savedPath;
+                      final playing = matchesPlayingEntry(
+                        entry,
+                        playbackIdentity.queueEntry,
+                        playbackIdentity.localPath,
+                        playbackIdentity.trackId,
+                      );
+                      return SongRow(
+                        key: ValueKey(entry.id),
+                        entry: entry,
+                        artworkVersion: path == null
+                            ? null
+                            : artworkVersionByPath[_pathKey(path)],
+                        playing: playing,
+                        playingActive: playing && playbackIdentity.playing,
+                        batchMode: _batchMode,
+                        selected: _selectedIds.contains(entry.id),
+                        liked: likedKeys.contains(songIdentityKey(entry)),
+                        onToggleLike: () => _toggleLike(entry),
+                        onToggleSelected: () => _toggleSelection(entry),
+                        onAddNext: () => _addNext(entry),
+                        onAddToPlaylist: () =>
+                            unawaited(_selectPlaylistForSong(entry)),
+                        onDownload: entry.musicInfo == null
+                            ? null
+                            : () => showQualityPickerSheet(
+                                context,
+                                entry.musicInfo!,
+                              ),
+                        onPlay: () => _play(entry, songs, replaceQueue: false),
+                        onDelete: () => _deleteSong(entry),
+                        onRemoveFromList: () =>
+                            unawaited(_removeSongsFromList([entry])),
+                      );
+                    },
+                  ),
+                ),
+            ],
           ],
-        ],
+        ),
       ),
     );
 
@@ -1719,25 +1730,31 @@ class _SongsPageState extends ConsumerState<SongsPage> {
             ),
           // The capsule floats over the list, exactly like the dock: rows keep
           // scrolling underneath the glass instead of pushing it along.
+          // It follows the same 1080 centering as the list below it.
           Positioned(
             top: ScrollHeaderInset.of(context),
-            left: 14,
-            right: 14,
-            child: prism.SegmentedControl<SongsLibraryTab>(
-              key: const ValueKey('songs-library-tabs'),
-              segments: const [
-                (SongsLibraryTab.liked, '喜欢'),
-                (SongsLibraryTab.local, '本地音乐'),
-                (SongsLibraryTab.playlists, '歌单'),
-              ],
-              value: tab,
-              onChanged: _selectTab,
-              iconBuilder: (option, selected) => Icon(
-                option.icon,
-                size: 17,
-                color: selected
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
+            left: 0,
+            right: 0,
+            child: CenteredContentBox(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: prism.SegmentedControl<SongsLibraryTab>(
+                  key: const ValueKey('songs-library-tabs'),
+                  segments: const [
+                    (SongsLibraryTab.liked, '喜欢'),
+                    (SongsLibraryTab.local, '本地音乐'),
+                    (SongsLibraryTab.playlists, '歌单'),
+                  ],
+                  value: tab,
+                  onChanged: _selectTab,
+                  iconBuilder: (option, selected) => Icon(
+                    option.icon,
+                    size: 17,
+                    color: selected
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ),
           ),

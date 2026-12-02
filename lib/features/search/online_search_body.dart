@@ -12,6 +12,7 @@ import '../../core/models/music_info.dart';
 import '../../core/models/search_category.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
+import '../../core/ui/centered_content.dart';
 import '../music_sources/music_source_action_guard.dart';
 import '../player/player_controller.dart';
 import '../playlists/playlist_models.dart';
@@ -217,45 +218,49 @@ class _OnlineSearchBodyState extends ConsumerState<OnlineSearchBody> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
-          child: Row(
-            children: [
-              if (platformButtonOnLeft) ...[
-                const SearchPlatformMenu(
-                  key: ValueKey('search-platform-menu-slot'),
+        CenteredContentBox(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 2, 12, 4),
+            child: Row(
+              children: [
+                if (platformButtonOnLeft) ...[
+                  const SearchPlatformMenu(
+                    key: ValueKey('search-platform-menu-slot'),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  key: const ValueKey('search-input-slot'),
+                  child: NativeSearchField(
+                    controller: _controller,
+                    onSubmitted: (v) => _runSearch(keyword: v),
+                    loading: state.loading,
+                    suggestionsBuilder: _buildSuggestionTiles,
+                    onClear: _closeSearch,
+                  ),
                 ),
-                const SizedBox(width: 10),
+                if (!platformButtonOnLeft) ...[
+                  const SizedBox(width: 10),
+                  const SearchPlatformMenu(
+                    key: ValueKey('search-platform-menu-slot'),
+                  ),
+                ],
               ],
-              Expanded(
-                key: const ValueKey('search-input-slot'),
-                child: NativeSearchField(
-                  controller: _controller,
-                  onSubmitted: (v) => _runSearch(keyword: v),
-                  loading: state.loading,
-                  suggestionsBuilder: _buildSuggestionTiles,
-                  onClear: _closeSearch,
-                ),
-              ),
-              if (!platformButtonOnLeft) ...[
-                const SizedBox(width: 10),
-                const SearchPlatformMenu(
-                  key: ValueKey('search-platform-menu-slot'),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
         if (state.isSearchActive) ...[
-          const SearchCategoryTabs(),
+          const CenteredContentBox(child: SearchCategoryTabs()),
           const SizedBox(height: 4),
           Expanded(
-            child: CatalogResults(
-              state: state,
-              scrollController: _resultsScrollController,
-              onDownload: _openPicker,
-              onPlay: _play,
-              onAddToPlaylist: _selectPlaylistForMusic,
+            child: CenteredContentBox(
+              child: CatalogResults(
+                state: state,
+                scrollController: _resultsScrollController,
+                onDownload: _openPicker,
+                onPlay: _play,
+                onAddToPlaylist: _selectPlaylistForMusic,
+              ),
             ),
           ),
         ] else
@@ -278,7 +283,9 @@ class _OnlineSearchBodyState extends ConsumerState<OnlineSearchBody> {
     ).toQueueEntry(playlistId: 'search');
     if (entry == null) return;
     // 点一首歌只把它插到当前曲后面播放，不再用整页结果替换队列。
-    await ref.read(playerControllerProvider.notifier).playSingleQueueEntry(entry);
+    await ref
+        .read(playerControllerProvider.notifier)
+        .playSingleQueueEntry(entry);
   }
 
   Future<void> _selectPlaylistForMusic(MusicInfo music) =>
@@ -332,7 +339,9 @@ class _OnlineSearchBodyState extends ConsumerState<OnlineSearchBody> {
         return;
       }
       final next = SearchToolbarState(
-        visible: state.category != SearchCategory.all && (hasResults || state.page > 1),
+        visible:
+            state.category != SearchCategory.all &&
+            (hasResults || state.page > 1),
         page: state.page,
         loading: state.loading,
         canPrev: state.page > 1,
