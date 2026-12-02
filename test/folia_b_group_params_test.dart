@@ -3,16 +3,13 @@ import 'package:panghu_music/features/folia/folia_b_group_params.dart';
 
 void main() {
   group('kBGroupParamSpecs', () {
-    test('B 组 13 样式全部有专属 schema，kinetic 为空表', () {
+    test('B 组 9 样式全部有专属 schema', () {
       final expected = <String>{
         'cadenza', 'claddagh', 'cappella', 'monet', 'hanabi', 'tempera',
-        'lumiere', 'metaphor', 'pendolo', 'diorama', 'nebbia', 'machi',
-        'kinetic',
+        'lumiere', 'pendolo', 'diorama',
       };
       expect(kBGroupParamSpecs.keys.toSet(), expected);
-      expect(kBGroupParamSpecs['kinetic'], isEmpty);
       for (final entry in kBGroupParamSpecs.entries) {
-        if (entry.key == 'kinetic') continue;
         expect(entry.value, isNotEmpty, reason: '${entry.key} 不应为空表');
       }
     });

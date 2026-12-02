@@ -328,6 +328,38 @@ void main() {
     });
   });
 
+  group('dark field', () {
+    test('light background is darkened to near-black with alpha floor 0.94',
+        () {
+      // 蓝本 lumiereDarkField.ts：浅色主题（亮度 > 0.18）颜色压暗到
+      // 6%、alpha 保底 0.94，否则光束等浅色元素画在浅底上全被洗掉
+      //（A 有光、B 无光就是这么来的：B 是浅色模式 #F5F5F4）。
+      final ({Color color, double alpha}) field =
+          lumiereDarkField(const Color(0xFFF5F5F4), 0.75);
+      expect(field.color.red, lessThanOrEqualTo(20));
+      expect(field.color.green, lessThanOrEqualTo(20));
+      expect(field.color.blue, lessThanOrEqualTo(20));
+      expect(field.alpha, closeTo(0.94, 1e-9));
+    });
+
+    test('dark background uses the darkField value', () {
+      final ({Color color, double alpha}) field =
+          lumiereDarkField(const Color(0xFF09090B), 0.75);
+      expect(field.color.red, lessThanOrEqualTo(2));
+      expect(field.color.green, lessThanOrEqualTo(2));
+      expect(field.color.blue, lessThanOrEqualTo(2));
+      expect(field.alpha, closeTo(0.75, 1e-9));
+    });
+
+    test('darkField is floored at 0.94 for bright themes, kept for dark ones',
+        () {
+      final bright = lumiereDarkField(const Color(0xFFF5F5F4), 0.5);
+      expect(bright.alpha, closeTo(0.94, 1e-9));
+      final dark = lumiereDarkField(const Color(0xFF09090B), 0.5);
+      expect(dark.alpha, closeTo(0.5, 1e-9));
+    });
+  });
+
   group('widget', () {
     testWidgets('renders without an envelope source', (WidgetTester tester) async {
       int now = 1500;

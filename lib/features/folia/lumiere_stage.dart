@@ -1825,6 +1825,39 @@ class LumiereGlyphBox {
   final Size size;
 }
 
+// 蓝本 lumiereDarkField.ts 的常量。
+// 暗场颜色 = 主题背景色 × 0.06；亮主题（亮度 > 0.18）alpha 保底 0.94。
+const double _kLumiereDarkFieldShade = 0.06;
+const double _kLumiereBrightBackgroundLuminance = 0.18;
+const double _kLumiereBrightDarkFieldFloor = 0.94;
+
+/// 蓝本默认 darkField（DEFAULT_LUMIERE_SCENE_TUNING.darkField）。
+const double _kLumiereDarkFieldDefault = 0.75;
+
+/// 蓝本 resolveLumiereDarkField 的等价物。
+/// 颜色 = 主题背景色 × 0.06；亮主题 alpha 取 max(darkField, 0.94)，
+/// 暗主题 alpha = darkField。亮度用蓝本的线性加权和
+/// （0.2126R + 0.7152G + 0.0722B），不是 Flutter 的 computeLuminance。
+({Color color, double alpha}) lumiereDarkField(
+  Color background,
+  double darkField,
+) {
+  final double r = background.r;
+  final double g = background.g;
+  final double b = background.b;
+  final double luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  final Color color = Color.fromARGB(
+    255,
+    (r * _kLumiereDarkFieldShade * 255).round(),
+    (g * _kLumiereDarkFieldShade * 255).round(),
+    (b * _kLumiereDarkFieldShade * 255).round(),
+  );
+  final double alpha = luminance > _kLumiereBrightBackgroundLuminance
+      ? math.max(darkField, _kLumiereBrightDarkFieldFloor)
+      : darkField;
+  return (color: color, alpha: alpha);
+}
+
 class LumiereStagePainter extends CustomPainter {
   LumiereStagePainter({
     required this.program,
@@ -1835,6 +1868,7 @@ class LumiereStagePainter extends CustomPainter {
     required this.backdrop,
     required this.intensity,
     required this.time,
+    this.darkField = _kLumiereDarkFieldDefault,
   });
 
   final ui.FragmentProgram? program;
@@ -1845,12 +1879,19 @@ class LumiereStagePainter extends CustomPainter {
   final Color backdrop;
   final double intensity;
   final double time;
+  final double darkField;
 
   @override
   void paint(Canvas canvas, Size size) {
     final Rect rect = Offset.zero & size;
 
-    // 1) 暗场底色（蓝本 uDark 的等价物，Folia 侧不用 shader 画）
+    // 1) 暗场底：蓝本 lumiereDarkField.ts 的 resolveLumiereDarkField。
+    // 主题背景色 × 0.06，亮主题 alpha 保底 0.94（lumisynth 的
+    // 「绘光始终在暗场里」）。之前直接用主题背景当底，浅色模式下
+    // #F5F5F4 的浅底把光束 / 取景框 / 线稿 / 粒子全洗掉，舞台
+    // 只剩灰渐变 + 大字（A 有光、B 无光就是这么来的）。
+    final ({Color color, double alpha}) field =
+        lumiereDarkField(backdrop, darkField);
     canvas.drawRect(
       rect,
       Paint()
@@ -1858,7 +1899,10 @@ class LumiereStagePainter extends CustomPainter {
           rect.topCenter,
           rect.bottomCenter,
           <Color>[
-            Color.alphaBlend(backdrop.withValues(alpha: .92), const Color(0xFF000000)),
+            Color.alphaBlend(
+              field.color.withValues(alpha: field.alpha),
+              const Color(0xFF000000),
+            ),
             const Color(0xFF05060A),
           ],
         ),
@@ -2505,6 +2549,11 @@ class _LumiereStageState extends State<LumiereStageWidget>
               backdrop: theme.background,
               intensity: state.intensity,
               time: state.local,
+              darkField: widget.stage.bGroupTunings.d(
+                'lumiere',
+                'darkField',
+                _kLumiereDarkFieldDefault,
+              ),
             ),
             size: Size(width, height),
           ),
