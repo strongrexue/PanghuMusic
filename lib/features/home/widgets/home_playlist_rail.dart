@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/models/playlist_summary.dart';
 import '../../../core/ui/cover_image_source.dart';
 import '../../playlists/widgets/playlist_artwork.dart';
+import 'source_badge.dart';
 
 const double _playlistCoverSize = 160;
 const double _playlistRailHeight = 224;
@@ -68,20 +69,30 @@ class HomePlaylistCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: PlaylistTrackArtwork(
-                localPath: null,
-                picUrl: coverUrl == null || coverUrl.isEmpty
-                    ? null
-                    : CoverImageSource.normalizeUrl(
-                        coverUrl,
-                        size: (_playlistCoverSize * 3).round(),
-                      ),
-                size: _playlistCoverSize,
-                radius: 18,
-                placeholder: placeholder,
-              ),
+            Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: PlaylistTrackArtwork(
+                    localPath: null,
+                    picUrl: coverUrl == null || coverUrl.isEmpty
+                        ? null
+                        : CoverImageSource.normalizeUrl(
+                            coverUrl,
+                            size: (_playlistCoverSize * 3).round(),
+                          ),
+                    size: _playlistCoverSize,
+                    radius: 18,
+                    placeholder: placeholder,
+                  ),
+                ),
+                // LX-style platform chip at the cover's top-left.
+                Positioned(
+                  top: 6,
+                  left: 6,
+                  child: SourceBadge(source: summary.source),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             Text(

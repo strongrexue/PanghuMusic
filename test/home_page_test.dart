@@ -11,12 +11,16 @@ import 'package:panghu_music/core/models/leaderboard_info.dart';
 import 'package:panghu_music/core/models/music_info.dart';
 import 'package:panghu_music/core/models/playlist_info.dart';
 import 'package:panghu_music/core/models/playlist_summary.dart';
+import 'package:panghu_music/core/models/search_category.dart';
 import 'package:panghu_music/core/models/search_response.dart';
 import 'package:panghu_music/core/storage/settings_store.dart';
 import 'package:panghu_music/features/downloads/download_history_entry.dart';
+import 'package:panghu_music/features/home/home_feed.dart';
 import 'package:panghu_music/features/home/home_page.dart';
 import 'package:panghu_music/features/home/recent_plays_store.dart';
 import 'package:panghu_music/features/home/widgets/home_search_capsule.dart';
+import 'package:panghu_music/features/home/widgets/home_track_rail.dart';
+import 'package:panghu_music/features/home/widgets/source_badge.dart';
 import 'package:panghu_music/features/player/player_audio_handler.dart';
 import 'package:panghu_music/features/songs/songs_toolbar_state.dart';
 import 'package:panghu_music/router.dart';
@@ -75,10 +79,16 @@ void main() {
     expect(find.text('衍生雷达'), findsOneWidget);
     expect(find.text('新歌速递'), findsOneWidget);
     expect(find.text('精选歌单'), findsOneWidget);
-    expect(find.text('精选歌单 1'), findsOneWidget);
+    expect(find.text('精选歌单 wy'), findsOneWidget);
+    expect(find.text('精选歌单 tx'), findsOneWidget);
     expect(find.text('最近播放'), findsOneWidget);
-    // The stats database is unavailable in tests, so 百听不厌 hides.
-    expect(find.text('百听不厌'), findsNothing);
+    // The stats database is unavailable in tests, so 百听不厌 has no data —
+    // but the shelf still shows its empty state instead of hiding.
+    expect(find.text('百听不厌'), findsOneWidget);
+    expect(
+      find.text('多听几首歌，播满 30 秒的歌会按播放次数出现在这里'),
+      findsOneWidget,
+    );
     expect(find.text('最近听的歌'), findsOneWidget);
     for (final key in [
       'home-quick-liked',
@@ -90,10 +100,16 @@ void main() {
     }
     // Daily picks come from the fake leaderboard; the rail renders its songs.
     expect(find.text('每日歌 1'), findsOneWidget);
-    expect(find.text('雷达歌 1'), findsOneWidget);
-    // 新歌 1 既在每日推荐的榜单池里（每日取全部榜单），也在新歌速递里，
-    // 所以出现两次。
-    expect(find.text('新歌 1'), findsNWidgets(2));
+    // 雷达现在多源：网易云和 QQ 的推荐都在同一货架里。
+    expect(find.text('雷达歌 wy-1'), findsOneWidget);
+    expect(find.text('雷达歌 tx-1'), findsOneWidget);
+    // 新歌 wy-1 既在每日推荐的榜单池里（每日取全部榜单），也在新歌速递里，
+    // 所以出现两次；新歌 tx-1 只在多音源的新歌速递里，出现一次。
+    expect(find.text('新歌 wy-1'), findsNWidgets(2));
+    expect(find.text('新歌 tx-1'), findsOneWidget);
+    // 每张封面左上角有平台角标：QQ 来自 QQ 的卡片，网易来自网易云的卡片。
+    expect(find.text('QQ'), findsWidgets);
+    expect(find.text('网易'), findsWidgets);
 
     final fresh = _entry('fresh', '另一首歌');
     final container = ProviderScope.containerOf(
@@ -104,7 +120,7 @@ void main() {
     // The recorded song shows up in 最近播放; the radar keeps its own
     // recommendations (a same-name radar track would be excluded by song key).
     expect(find.text('另一首歌'), findsOneWidget);
-    expect(find.text('雷达歌 1'), findsOneWidget);
+    expect(find.text('雷达歌 wy-1'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('home-quick-playlists')));
     await _pumpUi(tester);
@@ -143,6 +159,103 @@ void main() {
     expect(entries.map((entry) => entry.name), ['第一首', '第二首']);
     expect(prefs.getString(recentPlaysStorageKey), isNotNull);
   });
+
+  testWidgets('source badge shows the platform short label, nothing for all',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              SourceBadge(source: MusicSource.tx),
+              SourceBadge(source: MusicSource.wy),
+              SourceBadge(source: MusicSource.qs),
+              SourceBadge(source: MusicSource.all),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('QQ'), findsOneWidget);
+    expect(find.text('网易'), findsOneWidget);
+    expect(find.text('汽水'), findsOneWidget);
+    expect(find.text('全部'), findsNothing);
+  });
+
+  testWidgets('track rail appends a load-more end card', (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeTrackRail(
+            entries: [_entry('a', '第一首'), _entry('b', '第二首')],
+            onPlay: (_) {},
+            onLoadMore: () => tapped = true,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('加载更多'), findsOneWidget);
+    expect(find.text('已加载 2 首'), findsOneWidget);
+    await tester.tap(find.text('加载更多'));
+    expect(tapped, isTrue);
+  });
+
+  test('new-songs refresh draws a different order from the same pool',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(_HomeMusicApi()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final first = await container.read(newSongsProvider(12).future);
+    expect(first, hasLength(12));
+    container.read(newSongsRefreshNonceProvider.notifier).state++;
+    final second = await container.read(newSongsProvider(12).future);
+    expect(second, hasLength(12));
+    expect(
+      second.map((entry) => entry.name).toList(),
+      isNot(first.map((entry) => entry.name).toList()),
+    );
+    // Same pool, just reordered.
+    expect(
+      second.map((entry) => entry.name).toSet(),
+      first.map((entry) => entry.name).toSet(),
+    );
+  });
+
+  test('featured-playlists refresh draws a different order', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(_HomeMusicApi()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final first = await container.read(featuredPlaylistsHomeProvider(12).future);
+    expect(
+      first.map((item) => item.source.code).toList(),
+      ['wy', 'tx', 'kw', 'kg', 'qs', 'am'],
+    );
+    container.read(featuredPlaylistsRefreshNonceProvider.notifier).state++;
+    final second = await container.read(featuredPlaylistsHomeProvider(12).future);
+    expect(
+      second.map((item) => item.source.code).toList(),
+      isNot(first.map((item) => item.source.code).toList()),
+    );
+    expect(
+      second.map((item) => item.source.code).toSet(),
+      first.map((item) => item.source.code).toSet(),
+    );
+  });
 }
 
 class _HomeMusicApi extends MusicApi {
@@ -176,8 +289,8 @@ class _HomeMusicApi extends MusicApi {
         name: '新歌榜',
         source: source,
         tracks: [
-          _music('new-1', '新歌 1', '歌手戊'),
-          _music('new-2', '新歌 2', '歌手己'),
+          _music('new-${source.code}-1', '新歌 ${source.code}-1', '歌手戊', source),
+          _music('new-${source.code}-2', '新歌 ${source.code}-2', '歌手己', source),
         ],
       );
     }
@@ -186,8 +299,8 @@ class _HomeMusicApi extends MusicApi {
       name: '热歌榜',
       source: source,
       tracks: [
-        _music('daily-1', '每日歌 1', '歌手甲'),
-        _music('daily-2', '每日歌 2', '歌手乙'),
+        _music('daily-1', '每日歌 1', '歌手甲', source),
+        _music('daily-2', '每日歌 2', '歌手乙', source),
       ],
     );
   }
@@ -203,11 +316,31 @@ class _HomeMusicApi extends MusicApi {
     return [
       PlaylistSummary(
         id: 'pl-1',
-        name: '精选歌单 1',
+        name: '精选歌单 ${source.code}',
         source: source,
         creator: '网易云音乐',
       ),
     ];
+  }
+
+  @override
+  Future<SearchResponse> searchContent({
+    required String keyword,
+    required MusicSource source,
+    required SearchCategory category,
+    int page = 1,
+    int limit = 30,
+  }) async {
+    // No catalogue entries in the fake: the radar engines fall back to
+    // keyword search (searchMusic) instead of hitting the real network.
+    return SearchResponse(
+      list: const [],
+      page: page,
+      limit: limit,
+      allPage: 0,
+      total: 0,
+      source: source,
+    );
   }
 
   @override
@@ -219,8 +352,8 @@ class _HomeMusicApi extends MusicApi {
   }) async {
     return SearchResponse(
       list: [
-        _music('radar-1', '雷达歌 1', '歌手丙'),
-        _music('radar-2', '雷达歌 2', '歌手丁'),
+        _music('radar-${source.code}-1', '雷达歌 ${source.code}-1', '歌手丙', source),
+        _music('radar-${source.code}-2', '雷达歌 ${source.code}-2', '歌手丁', source),
       ],
       page: page,
       limit: limit,
@@ -231,12 +364,17 @@ class _HomeMusicApi extends MusicApi {
   }
 }
 
-MusicInfo _music(String id, String name, String singer) {
+MusicInfo _music(
+  String id,
+  String name,
+  String singer, [
+  MusicSource source = MusicSource.wy,
+]) {
   return MusicInfo.fromJson({
     'id': id,
     'name': name,
     'singer': singer,
-    'source': MusicSource.wy.code,
+    'source': source.code,
     'interval': '03:30',
     'meta': {
       'songId': id,

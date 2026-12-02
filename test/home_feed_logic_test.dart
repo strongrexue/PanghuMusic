@@ -348,4 +348,108 @@ void main() {
       );
     });
   });
+
+  group('selectDailyBatch', () {
+    List<DailyCandidate> pool(int size) => [
+      for (var rank = 0; rank < size; rank++)
+        _candidate('a', rank, '歌手$rank'),
+    ];
+
+    test('nonce 0 is the default draw', () {
+      final candidates = pool(20);
+      final batch = selectDailyBatch(
+        pool: candidates,
+        weights: const {},
+        count: 6,
+        nonce: 0,
+      );
+      final expected = selectDailyPicks(
+        pool: candidates,
+        weights: const {},
+        count: 6,
+      );
+      expect(
+        batch.map((entry) => entry.id).toList(),
+        expected.map((entry) => entry.id).toList(),
+      );
+    });
+
+    test('a refresh draws the next slice without repeating the first', () {
+      final first = selectDailyBatch(
+        pool: pool(20),
+        weights: const {},
+        count: 6,
+        nonce: 0,
+      );
+      final second = selectDailyBatch(
+        pool: pool(20),
+        weights: const {},
+        count: 6,
+        nonce: 1,
+      );
+      expect(second, hasLength(6));
+      expect(
+        second.map((entry) => entry.id).toSet(),
+        isNot(containsAll(first.map((entry) => entry.id))),
+      );
+      // No repeats inside the second batch either.
+      expect(
+        second.map((entry) => entry.id).toSet(),
+        hasLength(6),
+      );
+    });
+
+    test('a small pool tops up from the head instead of coming back empty',
+        () {
+      final batch = selectDailyBatch(
+        pool: pool(4),
+        weights: const {},
+        count: 6,
+        nonce: 1,
+      );
+      expect(batch, hasLength(4));
+    });
+  });
+
+  group('isRadarCacheFresh', () {
+    test('fresh inside the TTL, expired at and after it', () {
+      const now = 1000000000000;
+      expect(
+        isRadarCacheFresh(
+          cachedMs: now - 1000,
+          nowMs: now,
+          ttl: const Duration(hours: 6),
+        ),
+        isTrue,
+      );
+      expect(
+        isRadarCacheFresh(
+          cachedMs: now - const Duration(hours: 6).inMilliseconds,
+          nowMs: now,
+          ttl: const Duration(hours: 6),
+        ),
+        isFalse,
+      );
+      expect(
+        isRadarCacheFresh(
+          cachedMs: now - const Duration(hours: 7).inMilliseconds,
+          nowMs: now,
+          ttl: const Duration(hours: 6),
+        ),
+        isFalse,
+      );
+    });
+
+    test('a missing timestamp and a future timestamp count as expired', () {
+      const now = 1000000000000;
+      expect(
+        isRadarCacheFresh(cachedMs: null, nowMs: now),
+        isFalse,
+      );
+      expect(
+        isRadarCacheFresh(cachedMs: now + 1000, nowMs: now),
+        isFalse,
+      );
+    });
+  });
 }

@@ -4,6 +4,7 @@ import '../../../core/models/enums.dart';
 import '../../../core/ui/cover_image_source.dart';
 import '../../downloads/download_history_store.dart';
 import '../../playlists/widgets/playlist_artwork.dart';
+import 'source_badge.dart';
 
 const double _railCoverSize = 128;
 const double _railHeight = 208;
@@ -16,6 +17,8 @@ class HomeTrackRail extends StatelessWidget {
     required this.onPlay,
     this.subtitleFor,
     this.onDislike,
+    this.onLoadMore,
+    this.loadMoreLoading = false,
   });
 
   final List<DownloadHistoryEntry> entries;
@@ -28,21 +31,101 @@ class HomeTrackRail extends StatelessWidget {
   /// Tapping it calls [onDislike] instead of playing the song.
   final ValueChanged<int>? onDislike;
 
+  /// When set, a quiet "加载更多" card is appended at the end of the rail
+  /// (same width / height / corner radius as the covers). Tapping it
+  /// calls [onLoadMore]; [loadMoreLoading] shows the loading state.
+  final VoidCallback? onLoadMore;
+  final bool loadMoreLoading;
+
   @override
   Widget build(BuildContext context) {
+    final itemCount = entries.length + (onLoadMore == null ? 0 : 1);
     return SizedBox(
       height: _railHeight,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.zero,
         physics: const BouncingScrollPhysics(),
-        itemCount: entries.length,
+        itemCount: itemCount,
         separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (context, index) => HomeTrackCard(
-          entry: entries[index],
-          onTap: () => onPlay(index),
-          subtitle: subtitleFor?.call(entries[index]),
-          onDislike: onDislike == null ? null : () => onDislike!(index),
+        itemBuilder: (context, index) {
+          if (index >= entries.length) {
+            return _LoadMoreCard(
+              loadedCount: entries.length,
+              loading: loadMoreLoading,
+              onTap: onLoadMore!,
+            );
+          }
+          return HomeTrackCard(
+            entry: entries[index],
+            onTap: () => onPlay(index),
+            subtitle: subtitleFor?.call(entries[index]),
+            onDislike: onDislike == null ? null : () => onDislike!(index),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The end card of a rail: same size and corner radius as the covers,
+/// a quiet surface instead of a loud button. Shows the loaded count so
+/// the user can see how far the shelf has grown.
+class _LoadMoreCard extends StatelessWidget {
+  const _LoadMoreCard({
+    required this.loadedCount,
+    required this.loading,
+    required this.onTap,
+  });
+
+  final int loadedCount;
+  final bool loading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: _railCoverSize,
+      child: InkWell(
+        onTap: loading ? null : onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: _railCoverSize,
+          height: _railCoverSize,
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                loading
+                    ? Icons.hourglass_top_rounded
+                    : Icons.add_rounded,
+                size: 26,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                loading ? '加载中...' : '加载更多',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                '已加载 $loadedCount 首',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -77,18 +160,32 @@ class HomeTrackCard extends StatelessWidget {
         size: 30,
       ),
     );
-    final cover = ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: PlaylistTrackArtwork(
-        localPath: entry.savedPath,
-        picUrl: CoverImageSource.normalizeUrl(
-          entry.picUrl,
-          size: (_railCoverSize * 3).round(),
+    final cover = Stack(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: PlaylistTrackArtwork(
+            localPath: entry.savedPath,
+            picUrl: CoverImageSource.normalizeUrl(
+              entry.picUrl,
+              size: (_railCoverSize * 3).round(),
+            ),
+            size: _railCoverSize,
+            radius: 18,
+            placeholder: placeholder,
+          ),
         ),
-        size: _railCoverSize,
-        radius: 18,
-        placeholder: placeholder,
-      ),
+        // LX-style platform chip at the cover's top-left (opposite the
+        // radar ×, which sits top-right). Inside the InkWell, so tapping
+        // the chip still plays the song like tapping the cover.
+        Positioned(
+          top: 6,
+          left: 6,
+          child: SourceBadge(
+            source: MusicSource.fromCode(entry.sourceCode),
+          ),
+        ),
+      ],
     );
     return SizedBox(
       width: _railCoverSize,

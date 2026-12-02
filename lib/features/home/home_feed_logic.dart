@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../core/models/music_info.dart';
 import '../downloads/download_history_entry.dart';
+import '../songs/liked_songs_store.dart';
 
 /// Pure selection logic for the home shelves （每日推荐 / 衍生雷达）, split out
 /// of home_feed.dart so it can be unit-tested without providers or network.
@@ -149,6 +150,41 @@ List<DownloadHistoryEntry> selectDailyPicks({
     picks.add(candidate.entry);
   }
   return picks;
+}
+
+/// Draws one batch from a day's candidate pool. nonce 0 is the default
+/// draw; a refresh (nonce > 0) takes the next slice of a doubled
+/// selection, filling from the top when the pool runs short, so the shelf
+/// never comes back empty while the pool still has songs.
+List<DownloadHistoryEntry> selectDailyBatch({
+  required List<DailyCandidate> pool,
+  required Map<String, double> weights,
+  required int count,
+  required int nonce,
+}) {
+  if (nonce <= 0) {
+    return selectDailyPicks(pool: pool, weights: weights, count: count);
+  }
+  final ranked = selectDailyPicks(
+    pool: pool,
+    weights: weights,
+    count: count * (nonce + 1),
+  );
+  if (ranked.isEmpty) return const [];
+  final taken = <DownloadHistoryEntry>[];
+  final seenKeys = <String>{};
+  // The next slice first…
+  for (final entry in ranked.skip(count * nonce).take(count)) {
+    if (seenKeys.add(songIdentityKey(entry))) taken.add(entry);
+  }
+  // …then top up from the head when the pool runs short.
+  if (taken.length < count) {
+    for (final entry in ranked) {
+      if (taken.length >= count) break;
+      if (seenKeys.add(songIdentityKey(entry))) taken.add(entry);
+    }
+  }
+  return taken;
 }
 
 /// Splits [total] shelf slots across the top artists in proportion to their
@@ -354,4 +390,21 @@ String radarFingerprint(List<String> seedKeys, List<String> dislikedKeys) {
     hash = (hash * 0x01000193) & 0xffffffff;
   }
   return hash.toRadixString(16).padLeft(8, '0');
+}
+
+/// Radar fingerprint cache TTL: a cached draw is fresh for 6 hours; after
+/// that the next home visit recomputes it.
+const Duration radarCacheTtl = Duration(hours: 6);
+
+/// Whether a cached radar draw (stored at [cachedMs] epoch millis) is
+/// still fresh. [nowMs] is injectable for tests. A missing timestamp
+/// (pre-TTL cache) counts as expired.
+bool isRadarCacheFresh({
+  required int? cachedMs,
+  required int nowMs,
+  Duration ttl = radarCacheTtl,
+}) {
+  if (cachedMs == null) return false;
+  final age = nowMs - cachedMs;
+  return age >= 0 && age < ttl.inMilliseconds;
 }

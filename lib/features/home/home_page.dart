@@ -209,6 +209,12 @@ class _DailyPicksSection extends ConsumerWidget {
               _SectionHeader(
                 title: '每日推荐',
                 actions: [
+                  (
+                    label: '换一批',
+                    onTap: () => ref
+                        .read(dailyRefreshNonceProvider.notifier)
+                        .state++,
+                  ),
                   (label: '播放全部', onTap: () => _play(ref, entries, 0)),
                 ],
               ),
@@ -268,25 +274,8 @@ class _RadarSectionState extends ConsumerState<_RadarSection> {
                 entries: entries,
                 onPlay: (index) => _play(ref, entries, index),
                 onDislike: (index) => _dislikeRadarSong(notifier, entries[index]),
-              ),
-              const SizedBox(height: 10),
-              Center(
-                child: TextButton(
-                  onPressed: _loadingMore
-                      ? null
-                      : () => _loadMoreRadar(notifier),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    _loadingMore
-                        ? '加载中...'
-                        : '继续加载更多推荐（已加载 ${entries.length} 首）',
-                    style: const TextStyle(fontSize: 12.5),
-                  ),
-                ),
+                onLoadMore: () => _loadMoreRadar(notifier),
+                loadMoreLoading: _loadingMore,
               ),
             ],
           ),
@@ -353,7 +342,17 @@ class _NewSongsSection extends ConsumerWidget {
             key: const ValueKey('home-new-songs'),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _SectionHeader(title: '新歌速递'),
+              _SectionHeader(
+                title: '新歌速递',
+                actions: [
+                  (
+                    label: '换一批',
+                    onTap: () => ref
+                        .read(newSongsRefreshNonceProvider.notifier)
+                        .state++,
+                  ),
+                ],
+              ),
               HomeTrackRail(
                 entries: entries,
                 onPlay: (index) => _play(ref, entries, index),
@@ -385,7 +384,17 @@ class _FeaturedPlaylistsSection extends ConsumerWidget {
             key: const ValueKey('home-featured-playlists'),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _SectionHeader(title: '精选歌单'),
+              _SectionHeader(
+                title: '精选歌单',
+                actions: [
+                  (
+                    label: '换一批',
+                    onTap: () => ref
+                        .read(featuredPlaylistsRefreshNonceProvider.notifier)
+                        .state++,
+                  ),
+                ],
+              ),
               HomePlaylistRail(
                 playlists: items,
                 onTap: (index) {
@@ -416,7 +425,31 @@ class _TopPlayedSection extends ConsumerWidget {
       loading: () => const _ShelfLoading(title: '百听不厌'),
       error: (_, _) => const SizedBox.shrink(),
       data: (items) {
-        if (items.isEmpty) return const SizedBox.shrink();
+        if (items.isEmpty) {
+          // Empty is not an error: keep the shelf visible with a hint,
+          // the way 最近播放 does, so the user can tell "no data yet"
+          // apart from a broken shelf. Errors still hide the shelf.
+          final theme = Theme.of(context);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 22),
+            child: Column(
+              key: const ValueKey('home-top-played'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SectionHeader(title: '百听不厌'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '多听几首歌，播满 30 秒的歌会按播放次数出现在这里',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
         final entries = [for (final pick in items) pick.entry];
         final counts = {
           for (final pick in items) songIdentityKey(pick.entry): pick.playCount,
@@ -427,7 +460,17 @@ class _TopPlayedSection extends ConsumerWidget {
             key: const ValueKey('home-top-played'),
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _SectionHeader(title: '百听不厌'),
+              _SectionHeader(
+                title: '百听不厌',
+                actions: [
+                  (
+                    label: '换一批',
+                    onTap: () => ref
+                        .read(topPlayedRefreshNonceProvider.notifier)
+                        .state++,
+                  ),
+                ],
+              ),
               HomeTrackRail(
                 entries: entries,
                 onPlay: (index) => _play(ref, entries, index),

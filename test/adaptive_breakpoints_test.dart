@@ -43,16 +43,38 @@ void main() {
         homeDailyCacheKey(MusicSource.kw, 36),
         'home_daily_picks_kw_v2_c36',
       );
+      // Radar keys are multi-source now: the enabled source set is part
+      // of the key, so a different source set never reads a stale mix.
       expect(
-        homeRadarCacheKey(MusicSource.kw, 'fp', 12),
-        'home_radar_kw_fp_c12',
+        homeRadarCacheKey([MusicSource.kw, MusicSource.tx], 'fp', 12),
+        'home_radar_kw-tx_fp_c12',
       );
       expect(
-        homeRadarCacheKey(MusicSource.kw, 'fp', 36),
-        'home_radar_kw_fp_c36',
+        homeRadarCacheKey([MusicSource.kw, MusicSource.tx], 'fp', 36),
+        'home_radar_kw-tx_fp_c36',
       );
-      expect(homeRadarLastKey(MusicSource.kw, 12), 'home_radar_last_kw_c12');
-      expect(homeRadarLastKey(MusicSource.kw, 36), 'home_radar_last_kw_c36');
+      expect(
+        homeRadarLastKey([MusicSource.kw, MusicSource.tx], 12),
+        'home_radar_last_kw-tx_c12',
+      );
+      expect(
+        homeRadarLastKey([MusicSource.kw, MusicSource.tx], 36),
+        'home_radar_last_kw-tx_c36',
+      );
+      // The multi-source new-songs key is one key for the merged shelf,
+      // and it changes when the enabled source set changes.
+      expect(
+        homeNewSongsCacheKey([MusicSource.wy, MusicSource.tx], 12),
+        'home_new_songs_wy-tx_v2_c12',
+      );
+      expect(
+        homeNewSongsCacheKey([MusicSource.wy, MusicSource.tx], 36),
+        'home_new_songs_wy-tx_v2_c36',
+      );
+      expect(
+        homeNewSongsCacheKey([MusicSource.wy], 12),
+        isNot(homeNewSongsCacheKey([MusicSource.wy, MusicSource.tx], 12)),
+      );
     });
   });
 
