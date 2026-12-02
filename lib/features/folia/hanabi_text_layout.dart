@@ -1559,6 +1559,10 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   double heroSize = 0.1,
   double stagger = 0.035,
   double tilt = 0,
+  // Blueprint lyricText.ts:274 — the lagged hard shadow only exists when
+  // the shot's preset says so (spec.hardShadow); otherwise no shadow sprite
+  // is created at all. Default true keeps existing callers/tests unchanged.
+  bool hardShadow = true,
   ({double cx, double cy, double w, double h})? region,
 }) {
   if (words.isEmpty || size.width <= 0 || size.height <= 0) {
@@ -2150,7 +2154,9 @@ List<HanabiGlyphPlacement> layoutHanabiText({
             (1 + (currentSing.scale * currentSing.scaleX - 1) * textMotion),
         shadowScaleY: lagged.scaleY *
             (1 + (currentSing.scale * currentSing.scaleY - 1) * textMotion),
-        shadowAlpha: math.min(_clamp01(pose.alpha), _clamp01(lagged.alpha)),
+        shadowAlpha: hardShadow
+            ? math.min(_clamp01(pose.alpha), _clamp01(lagged.alpha))
+            : 0,
         layoutAngle: g.angle,
         enterStartMs: (startI * 1000).round(),
         landedMs: (landedI * 1000).round(),

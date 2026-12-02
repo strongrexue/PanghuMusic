@@ -481,6 +481,58 @@ void main() {
         greaterThan(0),
       );
     });
+
+    test('hardShadow false emits no shadow layer (blueprint lyricText.ts:274)',
+        () {
+      List<HanabiGlyphDrawOp> paint(List<HanabiGlyphPlacement> glyphs) {
+        final ops = <HanabiGlyphDrawOp>[];
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        addTearDown(() => recorder.endRecording().dispose());
+        paintHanabiGlyphs(
+          canvas,
+          glyphs: glyphs,
+          recorder: ops.add,
+          shadowColor: _palette.ink,
+          outlineColor: _palette.ink,
+        );
+        return ops;
+      }
+
+      List<HanabiGlyphPlacement> layout({required bool hardShadow}) =>
+          layoutHanabiText(
+            words: _words(),
+            layout: HanabiLayout.center,
+            nowMs: 2000,
+            size: _size,
+            seed: _seed,
+            palette: _palette,
+            enter: HanabiEnterFx.pop,
+            sing: HanabiSingFx.none,
+            exit: HanabiExitFx.ascend,
+            hardShadow: hardShadow,
+          );
+
+      // Control: with the shadow on, the lagged shadow layer is drawn.
+      final withShadow = layout(hardShadow: true);
+      expect(withShadow, isNotEmpty);
+      expect(
+        paint(withShadow).where((o) => o.layer == 'shadow'),
+        isNotEmpty,
+      );
+      // With the preset's hardShadow off, no glyph carries a shadow and
+      // the painter emits no shadow layer at all.
+      final withoutShadow = layout(hardShadow: false);
+      expect(withoutShadow, isNotEmpty);
+      expect(
+        withoutShadow.every((g) => g.shadowAlpha == 0),
+        isTrue,
+      );
+      expect(
+        paint(withoutShadow).where((o) => o.layer == 'shadow'),
+        isEmpty,
+      );
+    });
   });
   _poseTests();
 }
