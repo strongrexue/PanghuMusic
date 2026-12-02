@@ -85,46 +85,52 @@ class _LoadMoreCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: _railCoverSize,
-      child: InkWell(
-        onTap: loading ? null : onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Container(
-          width: _railCoverSize,
-          height: _railCoverSize,
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                loading
-                    ? Icons.hourglass_top_rounded
-                    : Icons.add_rounded,
-                size: 26,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                loading ? '加载中...' : '加载更多',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '已加载 $loadedCount 首',
-                style: TextStyle(
-                  fontSize: 11,
+    // The rail is 208 tall (cover + title + subtitle); the end card must
+    // stay a 128x128 block like the covers, not stretch to the full row
+    // height. Align loosens the row's cross-axis constraint and pins the
+    // block to the top, next to the covers.
+    return Align(
+      alignment: Alignment.topCenter,
+      child: SizedBox(
+        width: _railCoverSize,
+        height: _railCoverSize,
+        child: InkWell(
+          onTap: loading ? null : onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  loading
+                      ? Icons.hourglass_top_rounded
+                      : Icons.add_rounded,
+                  size: 26,
                   color: scheme.onSurfaceVariant,
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  loading ? '加载中...' : '加载更多',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '已加载 $loadedCount 首',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -36,11 +36,11 @@ void main() {
 
     test('cache keys are bucketed by count', () {
       expect(
-        homeDailyCacheKey(MusicSource.kw, 12),
+        homeDailyCacheKey([MusicSource.kw], 12),
         'home_daily_picks_kw_v2_c12',
       );
       expect(
-        homeDailyCacheKey(MusicSource.kw, 36),
+        homeDailyCacheKey([MusicSource.kw], 36),
         'home_daily_picks_kw_v2_c36',
       );
       // Radar keys are multi-source now: the enabled source set is part

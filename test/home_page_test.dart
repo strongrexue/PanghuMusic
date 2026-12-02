@@ -103,10 +103,10 @@ void main() {
     // 雷达现在多源：网易云和 QQ 的推荐都在同一货架里。
     expect(find.text('雷达歌 wy-1'), findsOneWidget);
     expect(find.text('雷达歌 tx-1'), findsOneWidget);
-    // 新歌 wy-1 既在每日推荐的榜单池里（每日取全部榜单），也在新歌速递里，
-    // 所以出现两次；新歌 tx-1 只在多音源的新歌速递里，出现一次。
+    // 新歌 wy-1 / tx-1 既在每日推荐的多源榜单池里，也在新歌速递里，
+    // 所以各出现两次。
     expect(find.text('新歌 wy-1'), findsNWidgets(2));
-    expect(find.text('新歌 tx-1'), findsOneWidget);
+    expect(find.text('新歌 tx-1'), findsNWidgets(2));
     // 每张封面左上角有平台角标：QQ 来自 QQ 的卡片，网易来自网易云的卡片。
     expect(find.text('QQ'), findsWidgets);
     expect(find.text('网易'), findsWidgets);
@@ -197,6 +197,15 @@ void main() {
     );
     expect(find.text('加载更多'), findsOneWidget);
     expect(find.text('已加载 2 首'), findsOneWidget);
+    // The end card is a 128x128 block like the covers, not stretched to
+    // the full 208-tall row (cover + title + subtitle).
+    final card = find
+        .ancestor(
+          of: find.text('加载更多'),
+          matching: find.byType(Container),
+        )
+        .first;
+    expect(tester.getSize(card), const Size(128, 128));
     await tester.tap(find.text('加载更多'));
     expect(tapped, isTrue);
   });

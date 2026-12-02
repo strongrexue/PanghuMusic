@@ -32,10 +32,16 @@ int homeShelfCountForWidth(double width) =>
 int homeDayIndex(DateTime now) =>
     DateTime(now.year, now.month, now.day).difference(DateTime(2024)).inDays;
 
-/// 缓存键按条数分桶：窗口跨断点时不会读到另一档的缓存。
-/// 换一批（nonce > 0）单独成键：每一次换出来的结果各存各的，不盖掉默认那份。
-String homeDailyCacheKey(MusicSource source, int count, [int nonce = 0]) =>
-    'home_daily_picks_${source.code}_v2_c$count${nonce > 0 ? '_n$nonce' : ''}';
+/// Daily-picks cache key: one key for the merged multi-source shelf
+/// (still per-day, still split by count). The source set is part of the
+/// key, so changing the enabled sources does not serve a stale mix.
+/// 换一批（nonce > 0）单独成键，不盖掉默认那份。
+String homeDailyCacheKey(
+  List<MusicSource> sources,
+  int count, [
+  int nonce = 0,
+]) =>
+    'home_daily_picks_${sources.map((source) => source.code).join('-')}_v2_c$count${nonce > 0 ? '_n$nonce' : ''}';
 
 String homeRadarCacheKey(
   List<MusicSource> sources,
@@ -140,21 +146,23 @@ List<DownloadHistoryEntry> _decodeEntries(Object? rows) {
   ];
 }
 
-/// 「每日推荐」：每天从当前音源的多个榜单混采，再按本地口味（喜欢+最近播放的
-/// 歌手权重）重排，剔除已经喜欢/听过的歌；结果按天缓存。榜单详情是并行取的
-/// （一次拉完 6 个榜，再按榜单顺序拼回候选池，和原来串行循环拼出的池子
-/// 一致，只是更快）。换一批（nonce > 0）从同一天的候选池里再抽一拨，和
-/// 每天自动换不冲突（默认那份仍按天缓存，换出来的各存各的键）。
+/// 「每日推荐」：每天从全部启用音源的多个榜单混采，再按本地口味（喜欢+最近播放的
+/// 歌手权重）重排，剔除已经喜欢/听过的歌；结果按天缓存。每个（音源，榜单）是一桶，
+/// 桶按轮询交错拼成候选池（和新歌速递一样的混法），再按口味排序，所以同一首歌在
+/// 多个平台出现时只留一个，徽标显示留下的那个源。榜单详情是并行取的（一次拉完
+/// 各源的榜，再按榜单顺序拼回候选池，和原来串行循环拼出的池子一致，只是更快）。
+/// 换一批（nonce > 0）从同一天的候选池里再抽一拨，和每天自动换不冲突（默认那份
+/// 仍按天缓存，换出来的各存各的键）。
 final dailyPicksProvider = FutureProvider.autoDispose
     .family<List<DownloadHistoryEntry>, int>((ref, count) async {
       final api = ref.watch(musicApiProvider);
-      final source = _homeFeedSource(ref);
+      final sources = _homeFeedSources(ref);
       final prefs = ref.watch(sharedPreferencesProvider);
       final liked = ref.watch(likedSongsProvider);
       final recent = ref.watch(recentPlaysProvider);
       final nonce = ref.watch(dailyRefreshNonceProvider);
       final day = homeDayIndex(DateTime.now());
-      final cacheKey = homeDailyCacheKey(source, count, nonce);
+      final cacheKey = homeDailyCacheKey(sources, count, nonce);
 
       final cached = prefs.getString(cacheKey);
       if (cached != null && cached.isNotEmpty) {
@@ -171,25 +179,40 @@ final dailyPicksProvider = FutureProvider.autoDispose
         }
       }
 
-      final boards = await api.getLeaderboards(source);
-      if (boards.isEmpty) return const [];
-      // Rotate the starting board by day so the mix drifts over the week,
+      // Leaderboards from every enabled source, fetched in parallel. A
+      // source that fails contributes no boards instead of failing the shelf.
+      final perSourceBoards = await Future.wait(
+        sources.map((source) async {
+          try {
+            return await api.getLeaderboards(source);
+          } catch (_) {
+            return const <LeaderboardSummary>[];
+          }
+        }),
+      );
+      // Rotate each source's boards by day so the mix drifts over the week,
       // but always draw from several boards instead of a single chart.
-      final start = day % boards.length;
-      final rotated = [
-        for (var index = 0; index < boards.length; index++)
-          boards[(start + index) % boards.length],
-      ];
-      final seen = <String>{
-        for (final entry in [...liked, ...recent]) songIdentityKey(entry),
-      };
-      final targets = rotated.take(6).toList(growable: false);
+      final targets = <({MusicSource source, LeaderboardSummary board})>[];
+      for (var s = 0; s < sources.length; s++) {
+        final boards = perSourceBoards[s];
+        if (boards.isEmpty) continue;
+        final start = day % boards.length;
+        for (var i = 0; i < boards.length && i < 3; i++) {
+          targets.add(
+            (
+              source: sources[s],
+              board: boards[(start + i) % boards.length],
+            ),
+          );
+        }
+      }
+      if (targets.isEmpty) return const [];
       final details = await Future.wait(
-        targets.map((board) async {
+        targets.map((target) async {
           try {
             return await api.getLeaderboard(
-              source: source,
-              boardId: board.boardId,
+              source: target.source,
+              boardId: target.board.boardId,
               maxTracks: 20,
             );
           } catch (_) {
@@ -198,24 +221,45 @@ final dailyPicksProvider = FutureProvider.autoDispose
           }
         }),
       );
-      final pool = <DailyCandidate>[];
-      for (var b = 0; b < targets.length; b++) {
-        final detail = details[b];
+      // One bucket per (source, board), interleaved round-robin so the pool
+      // order mixes platforms before taste ranking; `board.key` is already
+      // `source:boardId`, so the per-board cap in selectDailyPicks applies
+      // per (source, board). Two dedup keys: songIdentityKey drops exact
+      // (source, musicId) duplicates, radarSongKey (name + lead singer)
+      // collapses the same song across platforms to one — otherwise the
+      // shelf would show the same song once per source. Both sets are
+      // seeded with liked/recent, so a song already liked or played is
+      // excluded no matter which platform's copy shows up.
+      final seen = <String>{
+        for (final entry in [...liked, ...recent]) songIdentityKey(entry),
+      };
+      final seenSongKeys = <String>{
+        for (final entry in [...liked, ...recent])
+          radarSongKeyForEntry(entry),
+      };
+      final buckets = <List<DailyCandidate>>[];
+      for (var i = 0; i < targets.length; i++) {
+        final detail = details[i];
         if (detail == null) continue;
-        final board = targets[b];
+        final board = targets[i].board;
         final entries = _entriesFor(detail.tracks, 'home-daily');
-        for (var index = 0; index < entries.length; index++) {
-          final entry = entries[index];
-          if (!seen.add(songIdentityKey(entry))) continue;
-          pool.add(
+        final bucket = <DailyCandidate>[
+          for (var index = 0; index < entries.length; index++)
             DailyCandidate(
-              entry: entry,
+              entry: entries[index],
               boardKey: board.key,
               rank: index,
               boardSize: entries.length,
             ),
-          );
-        }
+        ];
+        if (bucket.isNotEmpty) buckets.add(bucket);
+      }
+      if (buckets.isEmpty) return const [];
+      final pool = <DailyCandidate>[];
+      for (final candidate in interleaveBuckets(buckets)) {
+        if (!seen.add(songIdentityKey(candidate.entry))) continue;
+        if (!seenSongKeys.add(radarSongKeyForEntry(candidate.entry))) continue;
+        pool.add(candidate);
       }
       if (pool.isEmpty) return const [];
       final weights = buildArtistWeights(recent: recent, liked: liked);

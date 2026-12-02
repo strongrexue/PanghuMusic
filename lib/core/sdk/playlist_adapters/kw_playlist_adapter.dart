@@ -128,15 +128,21 @@ class KwPlaylistAdapter {
     // pl.svc returns `musicPic: ""` (empty string, not null), so a `??` chain
     // would stop there and never reach the populated `albumpic` field. Walk
     // the candidates and take the first non-empty URL instead.
+    //
+    // Album-cover fields come before the artist photo: bang_info carries
+    // both `pic` (album cover) and `artistPic` (headshot), and a track card
+    // must show the album cover. The headshot is only a last-resort
+    // fallback — besides being the wrong image, its CDN path breaks under
+    // the rail's size rewrite (starheads has no 384px variant, 404s).
     for (final key in const [
       'musicPic',
       'MUSICPIC',
       'albumpic',
       'ALBUMPIC',
-      'artistPic',
-      'ARTISTPIC',
       'pic300',
       'pic',
+      'artistPic',
+      'ARTISTPIC',
     ]) {
       final url = _image(item[key]);
       if (url != null) return _upscaleImage(url);
