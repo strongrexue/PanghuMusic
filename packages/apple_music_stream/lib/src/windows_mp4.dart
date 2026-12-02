@@ -212,24 +212,61 @@ Uint8List _descriptor(int tag, List<int> payload) {
   return Uint8List.fromList(bytes);
 }
 
-/// 合成一份 AAC-LC 的 esds，供缺少解码配置的样本描述使用。
-Uint8List _aacEsds({required int sampleRate, required int channels}) {
-  var rateIndex = _aacSampleRates.indexOf(sampleRate);
-  if (rateIndex < 0) {
-    var best = 0;
-    var distance = 1 << 30;
-    for (var i = 0; i < _aacSampleRates.length; i++) {
-      final diff = (_aacSampleRates[i] - sampleRate).abs();
-      if (diff < distance) {
-        distance = diff;
-        best = i;
-      }
+/// 从 Apple 的 esds 里取出 AudioSpecificConfig（描述符 tag 5）。
+///
+/// Apple 的 esds 描述符长度字段不可靠：DecoderSpecificInfo 常声明 8 字节，
+/// 实际只写了 2 字节 ASC 就把 SLConfig 接了上去，直接透传会让播放器判格式错误。
+/// 这里只取 ASC 本身，esds 由 [_aacEsds] 重新拼装。
+int? _readAudioSpecificConfig(Uint8List data, Mp4Box esds) {
+  return _findAudioSpecificConfig(data, esds.body + 4, esds.end);
+}
+
+int? _findAudioSpecificConfig(Uint8List data, int start, int end) {
+  var at = start;
+  while (at + 2 <= end) {
+    final tag = data[at];
+    var cursor = at + 1;
+    var length = 0;
+    while (cursor < end && (data[cursor] & 0x80) != 0) {
+      length = (length << 7) | (data[cursor] & 0x7f);
+      cursor++;
     }
-    rateIndex = best;
+    if (cursor >= end) return null;
+    length = (length << 7) | data[cursor];
+    cursor++;
+    final declaredEnd = cursor + length;
+    final bodyEnd = declaredEnd > end ? end : declaredEnd;
+    if (tag == 5 && bodyEnd - cursor >= 2) {
+      return (data[cursor] << 8) | data[cursor + 1];
+    }
+    final nestedStart = switch (tag) {
+      3 => cursor + 3,
+      4 => cursor + 13,
+      _ => -1,
+    };
+    if (nestedStart > 0 && nestedStart < bodyEnd) {
+      final nested = _findAudioSpecificConfig(data, nestedStart, bodyEnd);
+      if (nested != null) return nested;
+    }
+    if (declaredEnd <= cursor) return null;
+    at = declaredEnd > end ? end : declaredEnd;
   }
-  final channelConfig = channels >= 1 && channels <= 7 ? channels : 2;
-  final audioSpecificConfig = (2 << 11) | (rateIndex << 7) | (channelConfig << 3);
-  final decoderSpecific = _descriptor(5, <int>[(audioSpecificConfig >> 8) & 0xff, audioSpecificConfig & 0xff]);
+  return null;
+}
+
+/// 合成一份 AAC-LC 的 esds，供样本描述使用。
+///
+/// 优先沿用 [audioSpecificConfig]，取不到再按采样率与声道推导。
+Uint8List _aacEsds({
+  required int sampleRate,
+  required int channels,
+  int? audioSpecificConfig,
+}) {
+  final audioSpecificConfigValue = audioSpecificConfig ?? _deriveAudioSpecificConfig(sampleRate, channels);
+  final decoderSpecific = _descriptor(5, <int>[
+    (audioSpecificConfigValue >> 8) & 0xff,
+    audioSpecificConfigValue & 0xff,
+  ]);
   final decoderConfig = _descriptor(4, <int>[
     0x40,
     0x15,
@@ -246,13 +283,31 @@ Uint8List _aacEsds({required int sampleRate, required int channels}) {
     0,
     ...decoderSpecific,
   ]);
-  final esDescriptor = _descriptor(3, <int>[0, 1, 0, ...decoderConfig]);
+  final esDescriptor = _descriptor(3, <int>[0, 0, 0, ...decoderConfig]);
   final slConfig = _descriptor(6, <int>[0x02]);
   return makeMp4Box('esds', <Uint8List>[
     Uint8List.fromList(<int>[0, 0, 0, 0]),
     esDescriptor,
     slConfig,
   ]);
+}
+
+int _deriveAudioSpecificConfig(int sampleRate, int channels) {
+  var rateIndex = _aacSampleRates.indexOf(sampleRate);
+  if (rateIndex < 0) {
+    var best = 0;
+    var distance = 1 << 30;
+    for (var i = 0; i < _aacSampleRates.length; i++) {
+      final diff = (_aacSampleRates[i] - sampleRate).abs();
+      if (diff < distance) {
+        distance = diff;
+        best = i;
+      }
+    }
+    rateIndex = best;
+  }
+  final channelConfig = channels >= 1 && channels <= 7 ? channels : 2;
+  return (2 << 11) | (rateIndex << 7) | (channelConfig << 3);
 }
 
 Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
@@ -269,7 +324,7 @@ Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
       throw const WindowsAppleStreamException('样本描述不完整');
     }
     var format = 'mp4a';
-    var hasEsds = false;
+    int? audioSpecificConfig;
     final children = <Uint8List>[boxBytes(data, Mp4Box('raw', box.body, box.body + 28, box.body, 0))];
     for (final child in mp4Children(data, box, box.body + 28)) {
       if (child.type == 'sinf') {
@@ -277,19 +332,29 @@ Uint8List _transformAppleInit(Uint8List data, Mp4Box box) {
         if (frma != null && frma.end - frma.body >= 4) {
           format = readAscii(data, frma.body, 4);
         }
-      } else {
-        if (child.type == 'esds' || (child.type == 'wave' && findMp4Box(data, child, 'esds') != null)) {
-          hasEsds = true;
-        }
-        children.add(_transformAppleInit(data, child));
+        continue;
       }
+      if (child.type == 'esds') {
+        audioSpecificConfig ??= _readAudioSpecificConfig(data, child);
+        continue;
+      }
+      if (child.type == 'wave') {
+        final nested = findMp4Box(data, child, 'esds');
+        if (nested != null) {
+          audioSpecificConfig ??= _readAudioSpecificConfig(data, nested);
+          continue;
+        }
+      }
+      children.add(_transformAppleInit(data, child));
     }
-    // Apple 的加密初始化段常把解码配置留在 sinf 里，转成明文样本描述后会缺 esds，
-    // 播放器会直接判文件格式错误，这里按样本描述头里的采样率与声道补一份。
-    if (format == 'mp4a' && !hasEsds) {
+    // Apple 的 esds 描述符长度字段不可靠（DecoderSpecificInfo 声明 8 字节却只写 2 字节
+    // ASC，把 SLConfig 接在后面，还重复一份），播放器会直接判文件格式错误。
+    // 这里丢弃原始 esds，只沿用其中的 ASC，重新拼一份干净的。
+    if (format == 'mp4a') {
       children.add(_aacEsds(
         sampleRate: readU32(data, box.body + 24) >> 16,
         channels: readU16(data, box.body + 16),
+        audioSpecificConfig: audioSpecificConfig,
       ));
     }
     return makeMp4Box(format, children);

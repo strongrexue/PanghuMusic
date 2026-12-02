@@ -84,6 +84,11 @@ Uint8List _initSegment({
     if (withEsds) _esds(sampleRateIndex: 4, channels: channels),
   ];
   final entry = makeMp4Box(entryType, entryChildren);
+  return _wrapInit(entry);
+}
+
+/// Wraps a single sample entry into a playable-shaped init segment.
+Uint8List _wrapInit(Uint8List entry) {
   final stsd = _fullBox('stsd', 0, 0, <int>[0, 0, 0, 1]);
   final stsdBox = makeMp4Box('stsd', <Uint8List>[
     Uint8List.sublistView(stsd, 8),
@@ -162,7 +167,7 @@ void main() {
     expect(asc, (2 << 11) | (_sampleRateIndex(48000) << 7) | (1 << 3));
   });
 
-  test('existing esds is preserved instead of duplicated', () {
+  test('existing esds is rebuilt instead of duplicated', () {
     final init = parseAppleInitSegment(_initSegment(
       entryType: 'enca',
       sampleRate: 44100,
@@ -173,6 +178,33 @@ void main() {
     final esds = findMp4Box(init.moov, _entryChildren(entry), 'esds')!;
     final children = mp4Children(init.moov, entry, entry.body + 28);
     expect(children.where((child) => child.type == 'esds').length, 1);
+    final config = init.moov.sublist(esds.body + 35, esds.body + 37);
+    expect((config[0] << 8) | config[1], 0x1210);
+  });
+
+  test('malformed Apple esds is replaced by a clean one', () {
+    // 真实 Apple init 的 esds：DecoderSpecificInfo 声明 8 字节，实际只写 2 字节 ASC
+    // 就把 SLConfig 接了进去，后面还重复一份 SL 描述符。原样透传会让 BASS 报 code 41。
+    final malformed = makeMp4Box('esds', <Uint8List>[
+      Uint8List.fromList(<int>[
+        0, 0, 0, 0, //
+        0x03, 0x80, 0x80, 0x80, 0x28, 0, 1, 0, //
+        0x04, 0x80, 0x80, 0x80, 0x1a, 0x40, 0x15, //
+        0, 0, 0, 0, 0, 0x04, 0x7c, 0x70, 0, 0x03, 0xe6, 0xf9, //
+        0x05, 0x80, 0x80, 0x80, 0x08, 0x12, 0x10, //
+        0x06, 0x80, 0x80, 0x80, 0x01, 0x02, //
+        0x06, 0x80, 0x80, 0x80, 0x01, 0x02,
+      ]),
+    ]);
+    final entry = makeMp4Box('enca', <Uint8List>[
+      _sampleEntryHeader(channels: 2, sampleRate: 44100),
+      _sinf(),
+      malformed,
+    ]);
+    final init = parseAppleInitSegment(_wrapInit(entry));
+    final parsed = _firstEntry(init.moov);
+    final esds = findMp4Box(init.moov, _entryChildren(parsed), 'esds')!;
+    expect(esds.end - esds.start, 51);
     final config = init.moov.sublist(esds.body + 35, esds.body + 37);
     expect((config[0] << 8) | config[1], 0x1210);
   });
