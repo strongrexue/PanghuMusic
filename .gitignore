@@ -77,3 +77,6 @@ tools/__pycache__/
 # Cloned analysis repos (not part of this app)
 /repos/
 /*.ipa
+
+# Local research scratch (probe scripts, screenshots, blueprint snapshots)
+/_analysis/
