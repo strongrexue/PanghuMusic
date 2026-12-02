@@ -294,6 +294,64 @@ void main() {
     },
   );
 
+  testWidgets('Apple Music shows sort and tag pills and filters by tag', (
+    tester,
+  ) async {
+    await _useViewport(tester, const Size(390, 844));
+    final prefs = await _freshPreferences();
+    final fake = _FakeDiscoveryApi();
+    final container = ProviderContainer(
+      overrides: [
+        discoverySourcesProvider.overrideWithValue([MusicSource.am]),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(fake),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+    await tester.pumpAndSettle();
+
+    final sortPill = find.byKey(const ValueKey('discovery-sort-pill'));
+    final tagPill = find.byKey(const ValueKey('discovery-tag-pill'));
+    expect(sortPill, findsOneWidget);
+    expect(tagPill, findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(find.descendant(of: sortPill, matching: find.byType(Text)))
+          .data,
+      '推荐',
+    );
+    expect(
+      tester
+          .widget<Text>(find.descendant(of: tagPill, matching: find.byType(Text)))
+          .data,
+      '分类',
+    );
+
+    await tester.tap(tagPill);
+    await tester.pumpAndSettle();
+    expect(find.text('选择分类'), findsOneWidget);
+    for (final group in ['风格', '语种', '场景']) {
+      expect(find.text(group), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const ValueKey('discovery-tag-am_tag_liuxing')));
+    await tester.pumpAndSettle();
+
+    expect(
+      container.read(selectedDiscoveryTagProvider(MusicSource.am)),
+      'am_tag_liuxing',
+    );
+    expect(fake.featuredTags, contains('am_tag_liuxing'));
+    expect(
+      tester
+          .widget<Text>(find.descendant(of: tagPill, matching: find.byType(Text)))
+          .data,
+      '流行',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'opening an online playlist uses a spring cover and a light page fade',
     (tester) async {

@@ -8,6 +8,7 @@ import '../models/lyric_info.dart';
 import '../models/music_info.dart';
 import '../models/playlist_info.dart';
 import '../models/playlist_summary.dart';
+import '../models/playlist_tag.dart';
 import '../models/search_response.dart';
 import '../models/catalog_result.dart';
 import '../models/search_category.dart';
@@ -358,6 +359,14 @@ class MusicApi {
     String? tagId,
   }) async {
     if (source == MusicSource.am) {
+      final tag = playlistTagFor(source, tagId);
+      if (tag != null && tag.isKeyword) {
+        return _appleCatalog.searchPlaylists(
+          tag.keyword!,
+          page: page,
+          limit: limit,
+        );
+      }
       return _appleCatalog.featuredPlaylists(page: page, limit: limit);
     }
     return PlaylistCatalogSdk.featured(

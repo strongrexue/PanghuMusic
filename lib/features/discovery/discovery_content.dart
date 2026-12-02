@@ -96,6 +96,8 @@ class _DiscoverySourcePage extends ConsumerWidget {
 }
 
 /// Apple Music 发现页：官方榜单横滑卡片 + 复用现有瀑布流的精选歌单。
+/// 精选歌单带滚动加载更多（与其他平台一致）：第 1 页走 provider，后续页
+/// 直接调 API，四个店面的合并榜单约 330 条都能翻到。
 class _AppleMusicDiscovery extends ConsumerWidget {
   const _AppleMusicDiscovery({required this.topPadding});
 
@@ -103,27 +105,271 @@ class _AppleMusicDiscovery extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return AppRefreshIndicator(
+    final categoryId =
+        ref.watch(selectedDiscoveryCategoryProvider(MusicSource.am));
+    final tagId = ref.watch(selectedDiscoveryTagProvider(MusicSource.am));
+    return _AppleMusicDiscoveryBody(
+      topPadding: topPadding,
+      featured: ref.watch(featuredPlaylistsProvider(MusicSource.am)),
       onRefresh: () async {
         ref.invalidate(featuredPlaylistsProvider(MusicSource.am));
         ref.invalidate(appleMusicChartsProvider);
+        ref.invalidate(leaderboardBoardsProvider(MusicSource.am));
         await Future.wait([
           ref.read(appleMusicChartsProvider.future),
           ref.read(featuredPlaylistsProvider(MusicSource.am).future),
+          ref.read(leaderboardBoardsProvider(MusicSource.am).future),
         ]);
       },
+      onRetry: () => ref.invalidate(featuredPlaylistsProvider(MusicSource.am)),
+      onLoadMore: (page) => ref
+          .read(musicApiProvider)
+          .featuredPlaylists(
+            source: MusicSource.am,
+            page: page,
+            limit: discoveryPlaylistPageSize,
+            categoryId: categoryId,
+            tagId: tagId,
+          ),
+    );
+  }
+}
+
+class _AppleMusicDiscoveryBody extends StatefulWidget {
+  const _AppleMusicDiscoveryBody({
+    required this.topPadding,
+    required this.featured,
+    required this.onRefresh,
+    required this.onRetry,
+    required this.onLoadMore,
+  });
+
+  final double topPadding;
+  final AsyncValue<List<PlaylistSummary>> featured;
+  final Future<void> Function() onRefresh;
+  final VoidCallback onRetry;
+  final Future<List<PlaylistSummary>> Function(int page) onLoadMore;
+
+  @override
+  State<_AppleMusicDiscoveryBody> createState() =>
+      _AppleMusicDiscoveryBodyState();
+}
+
+class _AppleMusicDiscoveryBodyState extends State<_AppleMusicDiscoveryBody> {
+  late final ScrollController _scrollController;
+  late List<PlaylistSummary> _items;
+  int _requestGeneration = 0;
+  bool _scrollResetPending = false;
+  var _nextPage = 2;
+  var _loadingMore = false;
+  var _hasMore = true;
+  Object? _loadMoreError;
+
+  /// 只认已到达的数据；刷新期间 provider 处于 loading，此时不分页。
+  List<PlaylistSummary>? get _loadedItems =>
+      widget.featured.isLoading ? null : widget.featured.asData?.value;
+
+  @override
+  void initState() {
+    super.initState();
+    _reset(_loadedItems);
+    _scrollController = ScrollController()..addListener(_onScroll);
+    _scheduleFillViewport();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AppleMusicDiscoveryBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldItems = oldWidget.featured.isLoading
+        ? null
+        : oldWidget.featured.asData?.value;
+    if (!identical(oldItems, _loadedItems)) {
+      _reset(_loadedItems);
+      _scrollResetPending = true;
+      final generation = _requestGeneration;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || generation != _requestGeneration) return;
+        _scrollResetPending = false;
+        if (_scrollController.hasClients) _scrollController.jumpTo(0);
+        _maybeLoadMore();
+      });
+      _scheduleFillViewport();
+    }
+  }
+
+  @override
+  void dispose() {
+    _requestGeneration++;
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _reset(List<PlaylistSummary>? items) {
+    _requestGeneration++;
+    _items = List<PlaylistSummary>.from(items ?? const <PlaylistSummary>[]);
+    _nextPage = 2;
+    _loadingMore = false;
+    _hasMore = items != null && items.isNotEmpty;
+    _loadMoreError = null;
+  }
+
+  void _scheduleFillViewport() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore());
+  }
+
+  void _onScroll() => _maybeLoadMore();
+
+  void _maybeLoadMore() {
+    if (!mounted ||
+        _scrollResetPending ||
+        !TickerMode.valuesOf(context).enabled ||
+        !_scrollController.hasClients ||
+        _scrollController.position.extentAfter > 600) {
+      return;
+    }
+    _loadMore();
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore || _loadedItems == null) return;
+    final generation = _requestGeneration;
+    setState(() {
+      _loadingMore = true;
+      _loadMoreError = null;
+    });
+    try {
+      final page = await widget.onLoadMore(_nextPage);
+      if (!mounted || generation != _requestGeneration) return;
+      final seen = _items.map((item) => item.key).toSet();
+      final additions = [
+        for (final item in page)
+          if (seen.add(item.key)) item,
+      ];
+      setState(() {
+        _items = [..._items, ...additions];
+        _nextPage++;
+        _hasMore = page.isNotEmpty && additions.isNotEmpty;
+      });
+      if (_hasMore) _scheduleFillViewport();
+    } catch (error) {
+      if (!mounted || generation != _requestGeneration) return;
+      setState(() => _loadMoreError = error);
+    } finally {
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  /// 「精选歌单」区块：加载 / 错误 / 空 / 网格 + 底部加载更多。
+  List<Widget> _buildFeaturedSlivers() {
+    final loaded = _loadedItems;
+    Widget status;
+    Key key;
+    if (loaded == null) {
+      key = ValueKey(
+        widget.featured.hasError ? 'featured-error' : 'featured-loading',
+      );
+      status = widget.featured.hasError && !widget.featured.isLoading
+          ? DiscoverySectionError(
+              message: discoveryFriendlyError(widget.featured.error!),
+              onRetry: widget.onRetry,
+            )
+          : const DiscoverySectionLoading();
+    } else if (_items.isEmpty) {
+      key = const ValueKey('featured-empty');
+      status = const DiscoverySectionEmpty();
+    } else {
+      key = const ValueKey('featured-grid-am');
+      status = const SizedBox.shrink();
+    }
+    return [
+      SliverToBoxAdapter(
+        key: const ValueKey('featured-status'),
+        child: AnimatedSwitcher(
+          duration: AppMotion.medium,
+          switchInCurve: AppMotion.emphasizedDecelerate,
+          switchOutCurve: AppMotion.emphasizedAccelerate,
+          // 只按当前内容占位：淡出的旧状态叠在网格上，不把卡片往下推。
+          layoutBuilder: (current, previous) => Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (final child in previous)
+                Positioned(top: 0, left: 0, right: 0, child: child),
+              ?current,
+            ],
+          ),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: animation.drive(
+                Tween<Offset>(begin: const Offset(0, 0.025), end: Offset.zero),
+              ),
+              child: child,
+            ),
+          ),
+          child: KeyedSubtree(key: key, child: status),
+        ),
+      ),
+      if (loaded != null && _items.isNotEmpty) ...[
+        SliverMasonryPlaylistGrid(
+          key: const ValueKey('featured-grid-am'),
+          items: _items,
+          animateInitialItems: false,
+        ),
+        if (_loadingMore)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.only(top: 18),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          )
+        else if (_loadMoreError != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Center(
+                child: IconButton.filledTonal(
+                  tooltip: '重新加载',
+                  onPressed: _loadMore,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppRefreshIndicator(
+      onRefresh: widget.onRefresh,
       child: CustomScrollView(
         key: const PageStorageKey('discovery-am-scroll'),
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         slivers: [
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
               12,
-              topPadding,
+              widget.topPadding,
               12,
               ShellBottomArea.contentPadding(context, 156),
             ),
             sliver: SliverMainAxisGroup(
               slivers: [
+                // Country Hot Songs (China/US/Korea/Japan), same 官方排行榜
+                // section the other platforms show; the amp-api chart shelf
+                // below it stays as the CN-only top charts.
+                const SliverToBoxAdapter(
+                  child: LeaderboardSpotlight(source: MusicSource.am),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 20)),
                 const SliverToBoxAdapter(child: AppleMusicChartShelf()),
                 const SliverToBoxAdapter(child: SizedBox(height: 20)),
                 SliverToBoxAdapter(
@@ -139,45 +385,12 @@ class _AppleMusicDiscovery extends ConsumerWidget {
                     ),
                   ),
                 ),
-                _AppleMusicFeaturedGrid(
-                  featured: ref.watch(featuredPlaylistsProvider(MusicSource.am)),
-                  onRetry: () =>
-                      ref.invalidate(featuredPlaylistsProvider(MusicSource.am)),
-                ),
+                ..._buildFeaturedSlivers(),
               ],
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-/// AM 精选歌单区块：榜单歌单即首页精选，直接复用瀑布流卡片与三态。
-class _AppleMusicFeaturedGrid extends ConsumerWidget {
-  const _AppleMusicFeaturedGrid({required this.featured, required this.onRetry});
-
-  final AsyncValue<List<PlaylistSummary>> featured;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final loaded = featured.asData?.value;
-    if (loaded == null) {
-      final status = featured.hasError && !featured.isLoading
-          ? DiscoverySectionError(
-              message: discoveryFriendlyError(featured.error!),
-              onRetry: onRetry,
-            )
-          : const DiscoverySectionLoading();
-      return SliverToBoxAdapter(child: status);
-    }
-    if (loaded.isEmpty) {
-      return const SliverToBoxAdapter(child: DiscoverySectionEmpty());
-    }
-    return SliverMasonryPlaylistGrid(
-      items: loaded,
-      animateInitialItems: false,
     );
   }
 }

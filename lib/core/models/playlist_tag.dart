@@ -31,6 +31,57 @@ class PlaylistTagGroup {
   final List<PlaylistTag> tags;
 }
 
+// ---------------------------------------------------------------- Apple Music
+// 没有服务端分类端点：charts 的 genre 参数只对歌曲/专辑榜有效，歌单榜
+// 直接 404（实测）。标签退化为歌单关键词搜索（与汽水同款做法），走
+// amp-api catalog search?types=playlists（cn 店面）；26 个候选词实测
+// 全部返回歌单，分页 offset 也通（第 1/2 页无重叠）。
+const _amTagGroups = <PlaylistTagGroup>[
+  PlaylistTagGroup(
+    id: 'style',
+    label: '风格',
+    tags: [
+      PlaylistTag(id: 'am_tag_liuxing', label: '流行', keyword: '流行'),
+      PlaylistTag(id: 'am_tag_yaogun', label: '摇滚', keyword: '摇滚'),
+      PlaylistTag(id: 'am_tag_xiha', label: '嘻哈', keyword: '嘻哈'),
+      PlaylistTag(id: 'am_tag_dianzi', label: '电子', keyword: '电子'),
+      PlaylistTag(id: 'am_tag_jueshi', label: '爵士', keyword: '爵士'),
+      PlaylistTag(id: 'am_tag_gudian', label: '古典', keyword: '古典'),
+      PlaylistTag(id: 'am_tag_minyao', label: '民谣', keyword: '民谣'),
+      PlaylistTag(id: 'am_tag_rnb', label: 'R&B', keyword: 'R&B'),
+      PlaylistTag(id: 'am_tag_xiangcun', label: '乡村', keyword: '乡村'),
+      PlaylistTag(id: 'am_tag_lading', label: '拉丁', keyword: '拉丁'),
+      PlaylistTag(id: 'am_tag_jinshu', label: '金属', keyword: '金属'),
+      PlaylistTag(id: 'am_tag_wuqu', label: '舞曲', keyword: '舞曲'),
+    ],
+  ),
+  PlaylistTagGroup(
+    id: 'language',
+    label: '语种',
+    tags: [
+      PlaylistTag(id: 'am_tag_guoyu', label: '国语', keyword: '国语'),
+      PlaylistTag(id: 'am_tag_yueyu', label: '粤语', keyword: '粤语'),
+      PlaylistTag(id: 'am_tag_kpop', label: 'K-Pop', keyword: 'K-Pop'),
+    ],
+  ),
+  PlaylistTagGroup(
+    id: 'scene',
+    label: '场景',
+    tags: [
+      PlaylistTag(id: 'am_tag_yingshi', label: '影视', keyword: '影视'),
+      PlaylistTag(id: 'am_tag_qingyinle', label: '轻音乐', keyword: '轻音乐'),
+      PlaylistTag(id: 'am_tag_chunyinyue', label: '纯音乐', keyword: '纯音乐'),
+      PlaylistTag(id: 'am_tag_ertong', label: '儿童', keyword: '儿童'),
+      PlaylistTag(id: 'am_tag_zhiyu', label: '治愈', keyword: '治愈'),
+      PlaylistTag(id: 'am_tag_yundong', label: '运动', keyword: '运动'),
+      PlaylistTag(id: 'am_tag_xuexi', label: '学习', keyword: '学习'),
+      PlaylistTag(id: 'am_tag_paidui', label: '派对', keyword: '派对'),
+      PlaylistTag(id: 'am_tag_langman', label: '浪漫', keyword: '浪漫'),
+      PlaylistTag(id: 'am_tag_huaijiu', label: '怀旧', keyword: '怀旧'),
+    ],
+  ),
+];
+
 /// 「全部」不参与任何参数传递，由调用方用 `null` 表示。
 List<PlaylistTagGroup> playlistTagGroupsFor(MusicSource source) =>
     switch (source) {
@@ -40,7 +91,8 @@ List<PlaylistTagGroup> playlistTagGroupsFor(MusicSource source) =>
       MusicSource.tx => _txTagGroups,
       MusicSource.mg => _mgTagGroups,
       MusicSource.qs => _qsTagGroups,
-      MusicSource.am || MusicSource.all => const <PlaylistTagGroup>[],
+      MusicSource.am => _amTagGroups,
+      MusicSource.all => const <PlaylistTagGroup>[],
     };
 
 PlaylistTag? playlistTagFor(MusicSource source, String? tagId) {

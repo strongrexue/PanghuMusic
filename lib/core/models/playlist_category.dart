@@ -38,6 +38,12 @@ const _qsPlaylistCategories = <PlaylistCatalogCategory>[
   PlaylistCatalogCategory(id: 'mix', label: '推荐'),
 ];
 
+/// Apple Music 的精选歌单就是官方 most-played 榜单，没有服务端排序参数；
+/// 只有一项「推荐」，让排序胶囊显示真名字而不是「默认」。
+const _amPlaylistCategories = <PlaylistCatalogCategory>[
+  PlaylistCatalogCategory(id: 'recommend', label: '推荐'),
+];
+
 List<PlaylistCatalogCategory> playlistCatalogCategoriesFor(
   MusicSource source,
 ) => switch (source) {
@@ -47,7 +53,8 @@ List<PlaylistCatalogCategory> playlistCatalogCategoriesFor(
   MusicSource.wy => _neteasePlaylistCategories,
   MusicSource.mg => _miguPlaylistCategories,
   MusicSource.qs => _qsPlaylistCategories,
-  MusicSource.am || MusicSource.all => const <PlaylistCatalogCategory>[],
+  MusicSource.am => _amPlaylistCategories,
+  MusicSource.all => const <PlaylistCatalogCategory>[],
 };
 
 PlaylistCatalogCategory defaultPlaylistCatalogCategoryFor(MusicSource source) {
