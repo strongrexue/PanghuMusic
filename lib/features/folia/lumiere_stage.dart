@@ -17,6 +17,7 @@ import 'folia_envelope_approximations.dart';
 import 'folia_syllable_timing.dart';
 import 'folia_stage_registry.dart';
 import 'folia_theme.dart';
+import 'lumiere_line_art.dart';
 import 'sonnet_tuning.dart';
 
 // ---------------------------------------------------------------------------
@@ -1701,7 +1702,6 @@ class LumiereSceneFrame {
     required this.caustic,
     required this.wave,
     required this.textRegion,
-    required this.shield,
     required this.lightColor,
     required this.glareColor,
     required this.beams,
@@ -1718,7 +1718,6 @@ class LumiereSceneFrame {
   final LumiereCausticSpec? caustic;
   final LumiereWaveSpec? wave;
   final LumiereRegion textRegion;
-  final double shield;
   final List<double> lightColor;
   final List<double> glareColor;
   final List<LumiereResolvedBeam> beams;
@@ -1727,6 +1726,10 @@ class LumiereSceneFrame {
 /// Fills the 210 floats of `shaders/lumiere_light_field.frag` in declaration
 /// order (flat offsets, tight packing).
 void lumiereApplyUniforms(ui.FragmentShader shader, LumiereSceneFrame f) {
+  // Blueprint lightFieldShader.ts update(): horizontal positions are in
+  // width units (x * aspect), fog density and wave/caustic strengths are
+  // scaled by the frame's fogScale / glareScale.
+  final double aspect = f.width / f.height;
   void v4(int at, double a, double b, double c, double d) {
     shader.setFloat(at, a);
     shader.setFloat(at + 1, b);
@@ -1741,11 +1744,11 @@ void lumiereApplyUniforms(ui.FragmentShader shader, LumiereSceneFrame f) {
   // uScene
   v4(6, f.alpha, 0, 0, 0);
   // uFogA / uFogB / uFogColor
-  v4(10, f.fog.density, f.fog.tyndallBase, f.fog.scale, f.fog.warp);
+  v4(10, f.fog.density * f.fogScale, f.fog.tyndallBase, f.fog.scale, f.fog.warp);
   v4(14, f.fog.driftX, f.fog.driftY, f.fog.ambient * f.fogScale, f.fog.octaves.toDouble());
   v4(18, f.lightColor[0], f.lightColor[1], f.lightColor[2], 1);
   // uGlare / uGlareB / uGlareColor
-  v4(22, f.glare.x, f.glare.y, f.glare.radius, f.glare.intensity * f.glareScale);
+  v4(22, f.glare.x * aspect, f.glare.y, f.glare.radius, f.glare.intensity * f.glareScale);
   v4(26, f.glare.streak, 0, 0, 0);
   v4(30, f.glareColor[0], f.glareColor[1], f.glareColor[2], 1);
   // uDark: Folia 恒为 0（蓝本在暗场里给底色，这里由画布自己铺）
@@ -1760,8 +1763,9 @@ void lumiereApplyUniforms(ui.FragmentShader shader, LumiereSceneFrame f) {
     caustic == null ? 0 : 1,
   );
   final LumiereCausticFloor? floor = caustic?.floor;
-  v4(42, floor?.cx ?? 0, floor?.cy ?? 0, floor?.rx ?? 0, floor?.ry ?? 0);
-  v4(46, floor?.strength ?? 0, 0, 0, 0);
+  v4(42, (floor?.cx ?? 0) * aspect, floor?.cy ?? 0, (floor?.rx ?? 0) * aspect,
+      floor?.ry ?? 0);
+  v4(46, (floor?.strength ?? 0) * f.glareScale, 0, 0, 0);
 
   final LumiereWaveSpec? wave = f.wave;
   v4(
@@ -1769,11 +1773,11 @@ void lumiereApplyUniforms(ui.FragmentShader shader, LumiereSceneFrame f) {
     wave == null ? 0 : (kLumiereWaveIds[wave.mode] ?? 0).toDouble(),
     wave?.frequency ?? 0,
     wave?.speed ?? 0,
-    wave?.strength ?? 0,
+    (wave?.strength ?? 0) * f.glareScale,
   );
   v4(
     54,
-    wave?.cx ?? .5,
+    (wave?.cx ?? .5) * aspect,
     wave?.cy ?? .5,
     wave?.radius ?? 0,
     wave?.separation ?? 0,
@@ -1781,12 +1785,13 @@ void lumiereApplyUniforms(ui.FragmentShader shader, LumiereSceneFrame f) {
   // uShield: 文字区中心 + 半宽半高（shader 里归一化后 smoothstep）
   v4(
     58,
-    f.textRegion.cx,
+    f.textRegion.cx * aspect,
     f.textRegion.cy,
-    f.textRegion.w * .5,
+    f.textRegion.w * aspect * .5,
     f.textRegion.h * .5,
   );
-  v4(62, f.shield, 0, 0, 0);
+  // uShieldB: 蓝本用 wave.shield ?? 0.45（无 wave 时为 0），不是固定值。
+  v4(62, wave == null ? 0 : (wave.shield ?? 0.45), 0, 0, 0);
 
   for (int i = 0; i < kLumiereMaxBeams; i++) {
     final int base = _kLumiereBeamBase + i * _kLumiereBeamStride;
@@ -1858,6 +1863,289 @@ const double _kLumiereDarkFieldDefault = 0.75;
   return (color: color, alpha: alpha);
 }
 
+/// 蓝本 heroPx = lead.heroSize * height（scene.ts:303）。之前多乘了 1.9
+/// 再 clamp 到 108，字比蓝本大约 1.5 倍。
+double lumiereHeroPx(double height, double heroSize) =>
+    (height * heroSize).clamp(16.0, 108.0);
+
+// ---------------------------------------------------------------------------
+// CPU 光场（light/rig.ts）：与 GLSL 同一条公式。线稿、浮尘、星落的字与粒子
+// 亮度按它算，光场按着色器画，两边一致，光柱扫到哪里，哪里的字就亮。
+// ---------------------------------------------------------------------------
+
+double _lumiereFract(double v) => v - v.floor();
+
+/// Dave Hoskins hash11（rig.ts）。
+double lumiereHash11(double input) {
+  var p = _lumiereFract(input * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return _lumiereFract(p);
+}
+
+double lumiereValueNoise1(double x) {
+  final double i = x.floorToDouble();
+  final double f = x - i;
+  final double u = f * f * (3 - 2 * f);
+  return lumiereHash11(i) * (1 - u) + lumiereHash11(i + 1) * u;
+}
+
+double lumiereHash12(double x, double y) {
+  var a = _lumiereFract(x * 0.1031);
+  var b = _lumiereFract(y * 0.1031);
+  var c = _lumiereFract(x * 0.1031);
+  final double d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+  a += d;
+  b += d;
+  c += d;
+  return _lumiereFract((a + b) * c);
+}
+
+double lumiereValueNoise2(double x, double y) {
+  final double ix = x.floorToDouble();
+  final double iy = y.floorToDouble();
+  final double fx = x - ix;
+  final double fy = y - iy;
+  final double ux = fx * fx * (3 - 2 * fx);
+  final double uy = fy * fy * (3 - 2 * fy);
+  final double a = lumiereHash12(ix, iy);
+  final double b = lumiereHash12(ix + 1, iy);
+  final double c = lumiereHash12(ix, iy + 1);
+  final double d = lumiereHash12(ix + 1, iy + 1);
+  return (a * (1 - ux) + b * ux) * (1 - uy) + (c * (1 - ux) + d * ux) * uy;
+}
+
+double _lumiereSmoothstep(double e0, double e1, double x) {
+  final double t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+  return t * t * (3 - 2 * t);
+}
+
+/// 透光条：fract(x) 落在 [0, duty) 里为 1，边缘柔化（rig.ts band）。
+double _lumiereBand(double x, double duty) {
+  final double f = _lumiereFract(x);
+  return 1 -
+      _lumiereSmoothstep(duty - 0.06, duty + 0.06, f) +
+      _lumiereSmoothstep(1 - 0.06, 1, f);
+}
+
+/// 窗影图样在截面坐标 (u, v) 上的透光率（rig.ts goboMask）。
+double _lumiereGoboMask(
+    int pattern, double frequency, double duty, double phase, double u, double v) {
+  if (pattern <= 0) return 1;
+  const double leak = 0.12;
+  double p;
+  if (pattern == 1) {
+    p = math.min(1, _lumiereBand(u * frequency * 0.5 + phase, duty));
+  } else if (pattern == 2) {
+    p = _lumiereSmoothstep(duty * 0.5, duty * 0.5 + 0.08, u.abs());
+  } else if (pattern == 3) {
+    p = math.min(
+            1, _lumiereBand(u * frequency * 0.5 + v * frequency * 0.8 + phase, duty)) *
+        math.min(
+            1, _lumiereBand(u * frequency * 0.5 - v * frequency * 0.8 - phase, duty));
+  } else if (pattern == 4) {
+    p = _lumiereSmoothstep(duty - 0.12, duty + 0.12,
+        lumiereValueNoise2(u * frequency, v * frequency * 0.6 + phase));
+  } else {
+    p = 1;
+  }
+  return leak + (1 - leak) * p;
+}
+
+/// 一束光在点 (x, y)（高度单位）处的强度（rig.ts beamMask，与 GLSL 相同）。
+double lumiereBeamMask(LumiereResolvedBeam beam, double x, double y) {
+  final double px = x - beam.ox;
+  final double py = y - beam.oy;
+  final double along = px * beam.dx + py * beam.dy;
+  if (along <= 0) return 0;
+  final double perp = (px * -beam.dy + py * beam.dx).abs();
+  final double half = (beam.halfWidth + along * beam.tanSpread).abs() + 1e-4;
+  final double s = perp / half;
+  final double edge = _lumiereSmoothstep(
+      1, 1 - math.max(beam.softness, 0.02), s);
+  if (edge <= 0) return 0;
+  final double signed = s * (px * -beam.dy + py * beam.dx).sign;
+  final double streak = 1 -
+      beam.streaks +
+      beam.streaks *
+          lumiereValueNoise1(signed * beam.streakFreq + beam.streakPhase);
+  final double core = 1 - beam.core + beam.core * (1 - s * s);
+  final double falloff = math.exp(-along / math.max(beam.length, 0.001));
+  final double gobo = beam.goboPattern > 0
+      ? _lumiereGoboMask(beam.goboPattern, beam.goboFrequency, beam.goboDuty,
+          beam.goboPhase, signed, along)
+      : 1;
+  final double reach = beam.reach > 0
+      ? 1 -
+          _lumiereSmoothstep(
+              beam.reach - math.max(0.04, half * 2.5), beam.reach, along)
+      : 1;
+  final double start =
+      _lumiereSmoothstep(0, beam.halfWidth.abs() * 2 + 0.01, along);
+  return edge * streak * core * falloff * gobo * reach * start * beam.intensity;
+}
+
+/// 所有光束在 (x, y) 处的总强度（rig.ts lightAt）。
+double lumiereLightAt(List<LumiereResolvedBeam> beams, double x, double y) {
+  var sum = 0.0;
+  for (final LumiereResolvedBeam beam in beams) {
+    sum += lumiereBeamMask(beam, x, y);
+  }
+  return sum;
+}
+
+/// 与着色器相同的柔和压缩（rig.ts compressLight）。
+double lumiereCompressLight(double value) => 1 - math.exp(-value);
+
+// ---------------------------------------------------------------------------
+// 运镜（lumiereUnitLayout.ts createLumiereCamera）：缓慢推近 + 平移（两端
+// 缓入缓出）再叠持续的手持感浮动。只由 time 决定。坐标为高度单位
+// （x 在 0..aspect，y 在 0..1），画时乘以画布高度。
+// ---------------------------------------------------------------------------
+
+class LumiereCameraTransform {
+  const LumiereCameraTransform({
+    required this.x,
+    required this.y,
+    required this.pivotX,
+    required this.pivotY,
+    required this.scale,
+    required this.rotation,
+  });
+
+  final double x;
+  final double y;
+  final double pivotX;
+  final double pivotY;
+  final double scale;
+  final double rotation;
+}
+
+LumiereCameraTransform lumiereCameraTransform({
+  required LumiereCamera camera,
+  required double time,
+  required double startTime,
+  required double endTime,
+  required double aspect,
+  double motion = 1,
+}) {
+  // resolveLumiereCameraProgress：无 section 时整单元一段余弦缓动。
+  final double linear =
+      ((time - startTime) / math.max(endTime - startTime, 0.001))
+          .clamp(0.0, 1.0);
+  final double progress = (1 - math.cos(linear * math.pi)) / 2;
+  final double floatX =
+      (math.sin(time * 0.21 + 0.4) * 0.6 + math.sin(time * 0.53 + 1.9) * 0.4) *
+          0.006 *
+          motion;
+  final double floatY =
+      (math.cos(time * 0.17 + 1.1) * 0.6 + math.sin(time * 0.47 + 0.3) * 0.4) *
+          0.006 *
+          motion;
+  return LumiereCameraTransform(
+    x: 0.5 * aspect + (camera.driftX * progress + floatX) * aspect,
+    y: 0.5 + camera.driftY * progress + floatY,
+    pivotX: 0.5 * aspect,
+    pivotY: 0.5,
+    scale: (1 + camera.push * progress) *
+        (1 + 0.008 * motion * math.sin(time * 0.31 + 0.7)),
+    rotation: 0.004 * motion * math.sin(time * 0.13 + 2.1),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 线稿选型（scene.ts：每个镜头用自己 profile 的 lineArt，种子为
+// `${seed}:${shotIndex}:${kind}:art`）。蓝本是按 kind 逐个定义；这里按
+// family 用同一批图示拼出各族的视觉语言（逐 kind 精确版是后续项）。
+// ---------------------------------------------------------------------------
+
+int _lumiereStringHash(String s) {
+  var h = 5381;
+  for (var i = 0; i < s.length; i++) {
+    h = ((h * 33) ^ s.codeUnitAt(i)) & 0x7fffffff;
+  }
+  return h;
+}
+
+int lumiereLineArtSeed(String kind, int shotIndex) =>
+    (_lumiereStringHash(kind) * 31 + shotIndex) & 0x7fffffff;
+
+LumiereLineArtSpec lumiereLineArtSpecFor({
+  required LumiereProfile profile,
+  required double aspect,
+  required int seed,
+  required List<LumiereResolvedBeam> beams,
+}) {
+  final LumiereLineRng rng = LumiereLineRng(seed);
+  final double Function() random = rng.next;
+  switch (profile.lineArt) {
+    case LumiereLineArt.lamps:
+      return lumiereLampsArt(
+        aspect: aspect,
+        random: random,
+        lamps: <(double, double, double)>[
+          for (final LumiereResolvedBeam b in beams)
+            (b.ox, b.oy, math.atan2(b.dy, b.dx)),
+        ],
+      );
+    case LumiereLineArt.standard:
+      return lumiereStandardArt(aspect: aspect, random: random);
+    case LumiereLineArt.none:
+      return const LumiereLineArtSpec();
+    case LumiereLineArt.custom:
+      switch (profile.family) {
+        case LumiereFamily.lattice:
+          return lumiereLatticeCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.prism:
+          return lumierePrismCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.caustic:
+          return lumiereCausticCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.optics:
+          return lumiereOpticsCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.wave:
+          return lumiereWaveCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.botany:
+          return lumiereBotanyCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.astral:
+          return lumiereAstralCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.stage:
+          return lumiereStageCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.motes:
+          return lumiereMotesCustomArt(aspect: aspect, random: random);
+        case LumiereFamily.zenith:
+          return lumiereZenithCustomArt(aspect: aspect, random: random);
+      }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 歌词回响（text/lyricEcho.ts 简化版）：唱过的词在 7 秒内以巨大空心字形
+// 沿主光束方向下沉、淡出。蓝本按字形拆散、逐字旋转/斜切；这里按词整体
+// 旋转 + 横向拉伸（同一视觉语言，省掉逐字光栅化）。
+// ---------------------------------------------------------------------------
+
+/// 回响时长（秒，lyricEcho.ts LIFE）。
+const double kLumiereEchoLife = 7;
+
+class LumiereEchoFragment {
+  const LumiereEchoFragment({
+    required this.painter,
+    required this.center,
+    required this.alpha,
+    required this.rotation,
+    required this.scaleX,
+  });
+
+  /// 空心字形（描边 TextPainter，字号 = echoSize * 画布高）。
+  final TextPainter painter;
+
+  /// 中心（高度单位，x 在 0..aspect，y 在 0..1）。
+  final Offset center;
+  final double alpha;
+  final double rotation;
+  final double scaleX;
+}
+
 class LumiereStagePainter extends CustomPainter {
   LumiereStagePainter({
     required this.program,
@@ -1868,6 +2156,12 @@ class LumiereStagePainter extends CustomPainter {
     required this.backdrop,
     required this.intensity,
     required this.time,
+    required this.absoluteTime,
+    required this.camera,
+    required this.lineArt,
+    required this.lineArtDraw,
+    required this.lineArtFade,
+    required this.echo,
     this.darkField = _kLumiereDarkFieldDefault,
   });
 
@@ -1878,8 +2172,28 @@ class LumiereStagePainter extends CustomPainter {
   final List<LumiereGlyphBox> glyphs;
   final Color backdrop;
   final double intensity;
+
+  /// 镜头内时间（state.local）：光束解析、星落开场进度用它。
   final double time;
+
+  /// 歌曲绝对时间：闪烁/摇摆/星落雨循环用它（跨镜头不跳相位）。
+  final double absoluteTime;
+
+  /// 运镜（高度单位，画时乘画布高）。
+  final LumiereCameraTransform camera;
+
+  /// 当前镜头的线稿 + 蓝本 scene.ts 的描画包络。
+  final LumiereLineArtSpec lineArt;
+  final double lineArtDraw;
+  final double lineArtFade;
+
+  /// 歌词回响碎片（唱过的词的巨大空心字形）。
+  final List<LumiereEchoFragment> echo;
   final double darkField;
+
+  /// CPU 光场亮度（rig.ts lightAt），供线稿/浮尘/星落用。
+  double _lightAt(double x, double y) =>
+      lumiereLightAt(frame.beams, x, y);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1908,6 +2222,17 @@ class LumiereStagePainter extends CustomPainter {
         ),
     );
 
+    // 运镜（lumiereUnitLayout.ts createLumiereCamera）：暗场底不动，底之上的
+    // 全部图层一起漂移 + 呼吸缩放 + 微旋转。
+    final double h = size.height;
+    final double pivotX = camera.pivotX * h;
+    final double pivotY = camera.pivotY * h;
+    canvas.save();
+    canvas.translate(camera.x * h, camera.y * h);
+    canvas.rotate(camera.rotation);
+    canvas.scale(camera.scale);
+    canvas.translate(-pivotX, -pivotY);
+
     // 2) 光场：单 pass fragment shader（不可用时退回程序化光束）
     final ui.FragmentProgram? shaderProgram = program;
     if (shaderProgram != null) {
@@ -1923,16 +2248,37 @@ class LumiereStagePainter extends CustomPainter {
       _paintBeamFallback(canvas, size);
     }
 
-    // 3) 光尘 / 前景粒子（dot / bokeh / streak 的近似）
-    _paintParticles(canvas, size, profile.motes, .55);
+    // 3) 光尘 / 前景粒子（蓝本 motes.ts：进光束才亮，出光束就熄）
+    _paintParticles(canvas, size, profile.motes);
     final LumiereParticles? front = profile.front;
-    if (front != null) _paintParticles(canvas, size, front, .8);
+    if (front != null) _paintParticles(canvas, size, front);
 
-    // 4) 取景框与量角器光环（路径绘制）
-    _paintFrame(canvas, size);
+    // 4) 星落（蓝本 starfall.ts）：开场星雨 + 开场后的光雨
+    _paintStarfall(canvas, size);
 
-    // 5) 歌词逐字
+    // 5) 线稿（蓝本 lineart/lineArt.ts）：路径按进度描出，节点闪烁，
+    // 亮度随光束扫过变化。旧的 _paintFrame（简易矩形 + 弧线）已删，
+    // 线稿里自带取景框与量角器光环。
+    if (lineArtFade > 0.003) {
+      paintLumiereLineArt(
+        canvas,
+        size,
+        lineArt,
+        absoluteTime,
+        lineArtDraw,
+        lineArtFade,
+        _lightAt,
+        _lumiereColor(palette.light, alpha: 1),
+      );
+    }
+
+    // 6) 歌词回响：唱过的词的巨大空心字形，沿主光束下沉淡出
+    _paintEcho(canvas, size);
+
+    // 7) 歌词逐字
     _paintGlyphs(canvas, size);
+
+    canvas.restore();
   }
 
   void _paintBeamFallback(Canvas canvas, Size size) {
@@ -1945,76 +2291,211 @@ class LumiereStagePainter extends CustomPainter {
       final Offset tip = origin + Offset(beam.dx, beam.dy) * len;
       final double halfWidth = math.max(beam.halfWidth * h + beam.tanSpread * len, 1.5);
       final Offset normal = Offset(-beam.dy, beam.dx);
+      // 之前固定 alpha .55：弱光束和强光束一样暗，Windows 上 shader
+      // 没加载时整屏只剩细楔形。现在按 beam.intensity 缩放，并给光源处
+      // 补一个径向辉光，光束亮了摆动/脉动才看得见。
+      final double beamAlpha =
+          (0.25 + 0.75 * beam.intensity.clamp(0.0, 1.0)) * intensity;
+      if (beamAlpha <= 0.003) continue;
       final Path path = Path()
         ..moveTo(origin.dx + normal.dx * halfWidth, origin.dy + normal.dy * halfWidth)
         ..lineTo(tip.dx + normal.dx * halfWidth * 1.8, tip.dy + normal.dy * halfWidth * 1.8)
         ..lineTo(tip.dx - normal.dx * halfWidth * 1.8, tip.dy - normal.dy * halfWidth * 1.8)
         ..lineTo(origin.dx - normal.dx * halfWidth, origin.dy - normal.dy * halfWidth)
         ..close();
-      final Color color = _lumiereColor(beam.color, alpha: .55);
+      final Color color = _lumiereColor(beam.color, alpha: beamAlpha);
       paint.shader = ui.Gradient.linear(
         origin,
         tip,
         <Color>[color, color.withValues(alpha: 0)],
       );
       canvas.drawPath(path, paint);
+      final double glowR = math.max(halfWidth * 4, 8);
+      canvas.drawCircle(
+        origin,
+        glowR,
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..shader = ui.Gradient.radial(origin, glowR, <Color>[
+            _lumiereColor(beam.color, alpha: 0.35 * beamAlpha),
+            _lumiereColor(beam.color, alpha: 0),
+          ]),
+      );
     }
   }
 
-  void _paintParticles(Canvas canvas, Size size, LumiereParticles spec, double baseAlpha) {
+  void _paintParticles(Canvas canvas, Size size, LumiereParticles spec) {
     if (spec.count <= 0) return;
-    final int count = math.min(spec.count, 96);
+    // 蓝本 MOTES 默认 260 颗；之前 cap 96 且半径多乘了 .0018（亚像素），
+    // 粒子基本看不见。现在按 motes.ts：尺寸 = 高度单位 × 画布高
+    // （直径），位置闭式漂移 + 两正弦涡动，亮度按 CPU 光场算
+    // （进光束才亮，出光束就熄）。
+    final int count = math.min(spec.count, 320);
+    final double aspect = size.width / size.height;
+    const double margin = 0.08;
+    final double omega = math.pi * 2 / math.max(spec.swirlPeriod, .1);
     final Paint paint = Paint();
     for (int i = 0; i < count; i++) {
-      final double seedX = _lumiereHash(i * 2.17 + .5);
-      final double seedY = _lumiereHash(i * 5.31 + 1.7);
-      final double twinkle = .35 + .65 * _lumiereHash(i * 9.73 + time * spec.twinkle);
-      double x = (seedX + spec.driftX * time) % 1.0;
-      double y = (seedY + spec.driftY * time) % 1.0;
-      if (x < 0) x += 1;
-      if (y < 0) y += 1;
-      if (spec.swirl > 0) {
-        final double angle = time / math.max(spec.swirlPeriod, .001) * math.pi * 2 + seedX * 6.28;
-        x += math.cos(angle) * spec.swirl;
-        y += math.sin(angle) * spec.swirl;
-      }
-      final double radius = (spec.sizeMin + (spec.sizeMax - spec.sizeMin) * _lumiereHash(i * 3.77)) *
-          size.height * .0018;
-      final double alpha = (spec.ambient + baseAlpha * .25) * twinkle * spec.gain;
-      paint.color = _lumiereColor(palette.light, alpha: alpha.clamp(0.0, 1.0) * intensity);
-      canvas.drawCircle(Offset(x * size.width, y * size.height), math.max(radius, .4), paint);
+      final double depth = _lumiereHash(i * 3.77);
+      final double bx = _lumiereHash(i * 2.17 + .5) * (aspect + margin * 2) - margin;
+      final double by = _lumiereHash(i * 5.31 + 1.7) * (1 + margin * 2) - margin;
+      final double phaseA = _lumiereHash(i * 7.13) * math.pi * 2;
+      final double phaseB = _lumiereHash(i * 11.29) * math.pi * 2;
+      final double freqA = 0.6 + _lumiereHash(i * 13.7) * 0.8;
+      final double freqB = 0.5 + _lumiereHash(i * 17.3) * 0.9;
+      final double twinklePhase = _lumiereHash(i * 19.1) * math.pi * 2;
+      final double twinkleFreq = 0.8 + _lumiereHash(i * 23.7) * 2.2;
+      final double speed = 0.45 + depth * 0.9;
+      final double swirl = spec.swirl * (0.5 + depth);
+      double x = bx +
+          spec.driftX * speed * absoluteTime +
+          swirl * math.sin(absoluteTime * omega * freqA + phaseA);
+      double y = by +
+          spec.driftY * speed * absoluteTime +
+          swirl * math.cos(absoluteTime * omega * freqB + phaseB);
+      // 在 [-margin, aspect+margin] × [-margin, 1+margin] 内回绕。
+      final double spanX = aspect + margin * 2;
+      x = -margin + (((x + margin) % spanX) + spanX) % spanX;
+      final double spanY = 1 + margin * 2;
+      y = -margin + (((y + margin) % spanY) + spanY) % spanY;
+      final double lit =
+          lumiereCompressLight(_lightAt(x, y)) * spec.gain;
+      final double twinkle = 1 -
+          spec.twinkle +
+          spec.twinkle *
+              (0.5 +
+                  0.5 *
+                      math.sin(absoluteTime * twinkleFreq * math.pi * 2 +
+                          twinklePhase));
+      final double alpha =
+          math.min(1, (lit + spec.ambient) * twinkle * intensity);
+      if (alpha <= 0.004) continue;
+      final double sizeH = spec.sizeMin +
+          (spec.sizeMax - spec.sizeMin) * depth * depth;
+      final double radius = sizeH * size.height / 2;
+      paint.color =
+          _lumiereColor(palette.light, alpha: alpha.clamp(0.0, 1.0));
+      canvas.drawCircle(
+          Offset(x * size.height, y * size.height), math.max(radius, .4), paint);
     }
   }
 
-  void _paintFrame(Canvas canvas, Size size) {
-    final Rect rect = Offset.zero & size;
-    final Paint line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = _lumiereColor(palette.light, alpha: .10 * intensity);
-    final double inset = size.shortestSide * .06;
-    canvas.drawRect(rect.deflate(inset), line);
-
-    // 量角器光环：只在光学/衍射族出现（蓝本 protractorHalo）。
-    final bool halo = profile.family == LumiereFamily.optics ||
-        profile.family == LumiereFamily.wave ||
-        profile.family == LumiereFamily.astral;
-    if (!halo) return;
-    final Offset center = Offset(size.width * profile.region.cx, size.height * profile.region.cy);
-    final double radius = size.shortestSide * .26;
-    final Paint arc = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = _lumiereColor(palette.light, alpha: .18 * intensity);
-    canvas.drawArc(Rect.fromCircle(center: center, radius: radius), -.2, math.pi * 1.4, false, arc);
-    for (int i = 0; i <= 24; i++) {
-      final double a = -.2 + math.pi * 1.4 * i / 24;
-      final double len = i % 6 == 0 ? 7 : 3.5;
+  void _paintStarfall(Canvas canvas, Size size) {
+    final LumiereStarfall? spec = profile.starfall;
+    if (spec == null || intensity <= 0) return;
+    final double aspect = size.width / size.height;
+    final double h = size.height;
+    final double opening = spec.opening;
+    final double fade = intensity;
+    final Paint paint = Paint()..blendMode = BlendMode.plus;
+    // 星：开场从上方倾泻落下，落地闪一下，之后闪烁（starfall.ts）。
+    for (int i = 0; i < spec.stars; i++) {
+      final bool bright = _lumiereHash(i * 1.13) < 0.08;
+      final double x = _lumiereHash(i * 2.71) * aspect;
+      final double targetY =
+          0.02 + math.pow(_lumiereHash(i * 3.17), 1.7) * 0.9;
+      final double fromY = -0.05 - _lumiereHash(i * 4.29) * 0.25;
+      final double delay =
+          opening * (0.02 + 0.7 * math.pow(_lumiereHash(i * 5.83), 1.4));
+      final double fall = 0.45 + _lumiereHash(i * 6.47) * 0.7;
+      final double sizeH = bright
+          ? 0.018 + _lumiereHash(i * 7.91) * 0.02
+          : 0.003 + _lumiereHash(i * 8.53) * 0.006;
+      final double twinklePhase = _lumiereHash(i * 9.67) * math.pi * 2;
+      final double twinkleFreq = 0.4 + _lumiereHash(i * 10.31) * 1.8;
+      final double progress = (time - delay) / fall;
+      if (progress <= 0) continue;
+      final double p = progress.clamp(0.0, 1.0);
+      final double eased = 1 - math.pow(1 - p, 3).toDouble();
+      final double y = fromY + (targetY - fromY) * eased;
+      final double speed = progress < 1
+          ? (targetY - fromY) * 3 * math.pow(1 - progress, 2) / fall
+          : 0;
+      final double landedAt = delay + fall;
+      final double flash =
+          time >= landedAt ? math.exp(-(time - landedAt) / 0.25) : 0;
+      final double twinkle = 0.55 +
+          0.45 *
+              math.sin(absoluteTime * twinkleFreq * math.pi * 2 + twinklePhase);
+      final double lit = lumiereCompressLight(_lightAt(x, y));
+      final double base =
+          progress < 1 ? 0.9 : (bright ? 0.7 : 0.45) * twinkle;
+      final double alpha =
+          ((base + lit * 0.8 + flash) * spec.brightness * fade).clamp(0.0, 1.0);
+      if (alpha <= 0.004) continue;
+      final double r = sizeH * (1 + flash * 1.5) * h / 2;
+      final Offset center = Offset(x * h, y * h);
+      if (speed > 0.05) {
+        final double trailLen = math.min(0.25, speed * 0.09) * h;
+        paint.color = _lumiereColor(palette.light, alpha: alpha * 0.6);
+        paint.strokeWidth = math.max(1, r * 0.7);
+        canvas.drawLine(
+            Offset(center.dx, center.dy - trailLen), center, paint);
+      }
+      paint.color = _lumiereColor(palette.light, alpha: alpha);
+      canvas.drawCircle(center, math.max(r, .5), paint);
+    }
+    // 光雨：开场之后才开始，渐强；横向集中在画面中线（光柱）附近。
+    final double rainIn = ((time - opening * 0.6) / 1.5).clamp(0.0, 1.0);
+    if (rainIn <= 0) return;
+    for (int i = 0; i < spec.rain; i++) {
+      final double spread =
+          (_lumiereHash(i * 1.31) + _lumiereHash(i * 2.17) + _lumiereHash(i * 3.71) - 1.5) / 1.5;
+      final double x0 = aspect * (0.5 + spread * spec.rainSpread * 0.5);
+      final double period = (1.25 / math.max(spec.rainSpeed, 0.01)) *
+          (0.7 + _lumiereHash(i * 4.97) * 0.6);
+      final double phase = _lumiereHash(i * 5.53);
+      final double sizeH = 0.003 + _lumiereHash(i * 6.19) * 0.005;
+      final double sway = (_lumiereHash(i * 7.23) - 0.5) * 0.02;
+      final double cycle = (absoluteTime / period + phase) % 1;
+      final double y = -0.1 + cycle * 1.25;
+      final double x =
+          x0 + math.sin(absoluteTime * 0.7 + phase * 6) * sway;
+      final double lit = lumiereCompressLight(_lightAt(x, y));
+      final double edge = (cycle / 0.08).clamp(0.0, 1.0) *
+          ((1 - cycle) / 0.15).clamp(0.0, 1.0);
+      final double alpha = ((0.18 + lit * 1.1) *
+              edge *
+              rainIn *
+              fade *
+              spec.brightness)
+          .clamp(0.0, 1.0);
+      if (alpha <= 0.004) continue;
+      final double speed = 1.25 / period;
+      final double trailLen = math.min(0.25, speed * 0.09) * h;
+      final Offset center = Offset(x * h, y * h);
+      paint.color = _lumiereColor(palette.light, alpha: alpha * 0.6);
+      paint.strokeWidth = math.max(1, sizeH * h * 0.7);
       canvas.drawLine(
-        center + Offset(math.cos(a), math.sin(a)) * radius,
-        center + Offset(math.cos(a), math.sin(a)) * (radius + len),
-        arc,
+          Offset(center.dx, center.dy - trailLen), center, paint);
+      paint.color = _lumiereColor(palette.light, alpha: alpha);
+      canvas.drawCircle(center, math.max(sizeH * h / 2, .5), paint);
+    }
+  }
+
+  void _paintEcho(Canvas canvas, Size size) {
+    if (echo.isEmpty || intensity <= 0) return;
+    final double h = size.height;
+    for (final LumiereEchoFragment fragment in echo) {
+      final double alpha = (fragment.alpha * intensity).clamp(0.0, 1.0);
+      if (alpha <= 0.004) continue;
+      final Offset center =
+          Offset(fragment.center.dx * h, fragment.center.dy * h);
+      final Size s = fragment.painter.size;
+      final Rect bounds = Rect.fromCenter(
+          center: center, width: s.width * fragment.scaleX + 8, height: s.height + 8);
+      canvas.saveLayer(
+        bounds,
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..color = Color.fromARGB((alpha * 255).round().clamp(0, 255), 255, 255, 255),
       );
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(fragment.rotation);
+      canvas.scale(fragment.scaleX, 1);
+      canvas.translate(-s.width / 2, -s.height / 2);
+      fragment.painter.paint(canvas, Offset.zero);
+      canvas.restore();
     }
   }
 
@@ -2043,17 +2524,49 @@ class LumiereStagePainter extends CustomPainter {
     for (final LumiereGlyphBox glyph in glyphs) {
       glyph.unlit.paint(canvas, glyph.offset);
       if (glyph.progress <= 0) continue;
-      if (glyph.progress >= 1) {
-        glyph.lit.paint(canvas, glyph.offset);
-        continue;
+      // flash（reveal.ts）：字刚被唱到时闪一下再衰减。之前 _buildGlyphs
+      // 算出了 flash 却没人读，这里接上：亮字周围一圈加性辉光 + 轻微
+      // 放大（1 + 0.08 * flash），闪光时机按蓝本是字开始唱时
+      // （age = time - start），不是唱完时。
+      final double flash = glyph.flash;
+      if (flash > 0.02 && intensity > 0) {
+        final Offset center = glyph.offset +
+            Offset(glyph.size.width / 2, glyph.size.height / 2);
+        final double glowR = math.max(glyph.size.height * 0.9, 4);
+        canvas.drawCircle(
+          center,
+          glowR,
+          Paint()
+            ..blendMode = BlendMode.plus
+            ..shader = ui.Gradient.radial(center, glowR, <Color>[
+              _lumiereColor(palette.light, alpha: 0.45 * flash * intensity),
+              _lumiereColor(palette.light, alpha: 0),
+            ]),
+        );
+        final double s = 1 + 0.08 * flash;
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.scale(s);
+        canvas.translate(-center.dx, -center.dy);
+        _paintLitGlyph(canvas, glyph);
+        canvas.restore();
+      } else {
+        _paintLitGlyph(canvas, glyph);
       }
-      canvas.save();
-      canvas.clipRect(
-        Rect.fromLTWH(glyph.offset.dx, glyph.offset.dy, glyph.size.width * glyph.progress, glyph.size.height),
-      );
-      glyph.lit.paint(canvas, glyph.offset);
-      canvas.restore();
     }
+  }
+
+  void _paintLitGlyph(Canvas canvas, LumiereGlyphBox glyph) {
+    if (glyph.progress >= 1) {
+      glyph.lit.paint(canvas, glyph.offset);
+      return;
+    }
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(glyph.offset.dx, glyph.offset.dy, glyph.size.width * glyph.progress, glyph.size.height),
+    );
+    glyph.lit.paint(canvas, glyph.offset);
+    canvas.restore();
   }
 
   @override
@@ -2125,6 +2638,13 @@ class _LumiereStageState extends State<LumiereStageWidget>
   final Map<String, _LumiereLineLayout> _layoutCache =
       <String, _LumiereLineLayout>{};
 
+  // 线稿按镜头缓存（key：镜头 index | profile kind | aspect×100），
+  // 回响字形按词缓存（key：词 | 结束毫秒 | 字号）。
+  final Map<String, LumiereLineArtSpec> _lineArtCache =
+      <String, LumiereLineArtSpec>{};
+  final Map<String, TextPainter> _echoPainterCache =
+      <String, TextPainter>{};
+
   @override
   void initState() {
     super.initState();
@@ -2150,6 +2670,11 @@ class _LumiereStageState extends State<LumiereStageWidget>
         p.dispose();
       }
     }
+    for (final TextPainter p in _echoPainterCache.values) {
+      p.dispose();
+    }
+    _echoPainterCache.clear();
+    _lineArtCache.clear();
     _layoutCache.clear();
     super.dispose();
   }
@@ -2231,6 +2756,11 @@ class _LumiereStageState extends State<LumiereStageWidget>
       }
     }
     _layoutCache.clear();
+    _lineArtCache.clear();
+    for (final TextPainter p in _echoPainterCache.values) {
+      p.dispose();
+    }
+    _echoPainterCache.clear();
 
     final List<LumiereLine> lines = lumiereLinesFrom(lyrics);
     final List<LumiereParagraph> paragraphs = lumiereParagraphs(lines);
@@ -2421,13 +2951,24 @@ class _LumiereStageState extends State<LumiereStageWidget>
         final double progress = timing == null
             ? (time >= lines[li].start ? 1 : 0)
             : lumiereGlyphProgress(time, timing);
+        // 蓝本 reveal.ts：age = time - timing.start（字刚被唱到时闪），
+        // 之前写成 time - timing.end（唱完才闪）还加了 progress >= 1 的
+        // 门，闪光基本出不来。
         final double flash = timing == null
             ? 0
-            : lumiereFlashEnvelope(time - timing.end) * (progress >= 1 ? 1 : 0);
+            : lumiereFlashEnvelope(time - timing.start);
+        // 逐字摇摆（lyricWindow.ts）：wobble =
+        // sin(i * 0.9 + phase + time * 6) * heroPx * 0.02，持续微动。
+        final double wobblePhase = _lumiereHash(gi * 1.37 + li * 7.3);
+        final double wobble = math.sin(
+                gi * 0.9 + wobblePhase * math.pi * 2 + time * 6) *
+            fontSize *
+            0.02;
         out.add(LumiereGlyphBox(
           unlit: layout.unlit[gi],
           lit: layout.lit[gi],
-          offset: Offset(left + layout.offsets[gi].dx, top + layout.offsets[gi].dy),
+          offset: Offset(left + layout.offsets[gi].dx + wobble,
+              top + layout.offsets[gi].dy - wobble * 0.6),
           progress: progress,
           flash: flash,
           size: layout.sizes[gi],
@@ -2516,14 +3057,13 @@ class _LumiereStageState extends State<LumiereStageWidget>
           caustic: profile.light.caustic,
           wave: profile.light.wave,
           textRegion: profile.region,
-          shield: .35,
           lightColor: palette.light,
           glareColor: palette.glare,
           beams: beams,
         );
 
-        final double fontSize =
-            (height * profile.heroSize * 1.9).clamp(16.0, 108.0);
+        // 蓝本 heroPx = lead.heroSize * height（scene.ts:303）。
+        final double fontSize = lumiereHeroPx(height, profile.heroSize);
         final Offset center = Offset(
           width * profile.region.cx,
           height * profile.region.cy,
@@ -2538,6 +3078,65 @@ class _LumiereStageState extends State<LumiereStageWidget>
           transitionFrame?.blur ?? 0,
         );
 
+        // 运镜（lumiereUnitLayout.ts createLumiereCamera）：用领头镜头
+        // （第一个有歌词的镜头，resolveLumiereLeadShot）的运镜参数，
+        // 整单元一段余弦缓动 + 手持浮动。
+        final LumiereShot leadShot = _shots.firstWhere(
+          (LumiereShot s) => s.lines.isNotEmpty,
+          orElse: () => _shots.first,
+        );
+        final LumiereProfile leadProfile = leadShot.profile ?? profile;
+        final LumiereCameraTransform camera = lumiereCameraTransform(
+          camera: leadProfile.camera,
+          time: time,
+          startTime: _shots.first.start,
+          endTime: _shots.last.end,
+          aspect: aspect,
+        );
+
+        // 线稿（scene.ts）：当前镜头的 spec（按镜头缓存）+ 描画包络。
+        // begin：首镜头在开场星落点 - 0.6s，其余镜头在镜头开始 - 0.6s；
+        // 最后一个镜头不淡出，其余在镜头结束 0.8s 内淡出。
+        final int shotIndex = _shots.indexOf(shot);
+        final String lineArtKey =
+            '$shotIndex|${profile.kind}|${(aspect * 100).round()}';
+        final LumiereLineArtSpec lineArt = _lineArtCache.putIfAbsent(
+          lineArtKey,
+          () => lumiereLineArtSpecFor(
+            profile: profile,
+            aspect: aspect,
+            seed: lumiereLineArtSeed(profile.kind, shotIndex),
+            beams: beams,
+          ),
+        );
+        final double ignition =
+            (leadProfile.starfall?.opening ?? 3.2) * 0.45;
+        final double lineArtBegin = shotIndex == 0
+            ? _shots.first.start + ignition - 0.6
+            : shot.start - 0.6;
+        final double lineArtOut = shotIndex == _shots.length - 1
+            ? 1
+            : 1 - lumiereSmooth((time - shot.end) / 0.8);
+        final double lineArtBase =
+            lumiereSmooth((time - lineArtBegin) / 1.2) * lineArtOut;
+        final double lineArtDraw = (time - lineArtBegin) / 3.6;
+        final double lineArtFade = lineArtBase * profile.artGain;
+
+        // 歌词回响：当前镜头 + 上一个镜头的词，唱完 7 秒内下沉淡出。
+        final List<LumiereLine> echoLines = <LumiereLine>[
+          if (shotIndex > 0) ..._shots[shotIndex - 1].lines,
+          ...shot.lines,
+        ];
+        final List<LumiereEchoFragment> echo = _buildEcho(
+          echoLines,
+          time,
+          aspect,
+          height,
+          beams,
+          palette,
+          profile.echoSize ?? 0.34,
+        );
+
         return RepaintBoundary(
           child: CustomPaint(
             painter: LumiereStagePainter(
@@ -2549,6 +3148,12 @@ class _LumiereStageState extends State<LumiereStageWidget>
               backdrop: theme.background,
               intensity: state.intensity,
               time: state.local,
+              absoluteTime: time,
+              camera: camera,
+              lineArt: lineArt,
+              lineArtDraw: lineArtDraw,
+              lineArtFade: lineArtFade,
+              echo: echo,
               darkField: widget.stage.bGroupTunings.d(
                 'lumiere',
                 'darkField',
@@ -2560,6 +3165,88 @@ class _LumiereStageState extends State<LumiereStageWidget>
         );
       },
     );
+  }
+
+  /// 歌词回响碎片（text/lyricEcho.ts 简化版）：词唱完后 birth = 词尾，
+  /// 从主光束源头附近出发，沿光束方向以 0.075 高度单位/秒下沉，
+  /// 7 秒内淡出；位置/旋转/拉伸由词 + birth 的确定性哈希定。
+  List<LumiereEchoFragment> _buildEcho(
+    List<LumiereLine> lines,
+    double time,
+    double aspect,
+    double height,
+    List<LumiereResolvedBeam> beams,
+    LumierePalette palette,
+    double echoSize,
+  ) {
+    if (lines.isEmpty) return const <LumiereEchoFragment>[];
+    final LumiereResolvedBeam? beam = beams.isEmpty ? null : beams.first;
+    final double ox = beam?.ox ?? aspect * 0.5;
+    final double oy = beam?.oy ?? 0;
+    final double dx = beam?.dx ?? 0;
+    final double dy = beam?.dy ?? 1;
+    final double nx = -dy;
+    final double ny = dx;
+    final double halfWidth = beam?.halfWidth ?? 0.05;
+    final List<LumiereEchoFragment> out = <LumiereEchoFragment>[];
+    for (final LumiereLine line in lines) {
+      for (final KaraokeWordTiming word in line.words) {
+        if (word.text.trim().isEmpty) continue;
+        final double birth = word.endMs / 1000.0;
+        final double age = time - birth;
+        if (age < 0 || age > kLumiereEchoLife) continue;
+        final double h1 = _lumiereHash(birth * 1.31 + word.text.length * 7.7);
+        final double h2 = _lumiereHash(birth * 2.17 + word.text.length * 3.3);
+        final double h3 = _lumiereHash(birth * 3.71 + word.text.length * 5.1);
+        final double across = (h1 - 0.5) * halfWidth * 2;
+        final double along = 0.22 + 0.075 * age;
+        final double lat = across * 0.6 + (h2 - 0.5) * 0.1 * age;
+        final Offset center = Offset(
+          ox + dx * along + nx * lat,
+          oy + dy * along + ny * lat,
+        );
+        final double alpha = (1 - age / kLumiereEchoLife) * 0.5;
+        final double rotation = (h2 - 0.5) * 0.6;
+        final double scaleX = 0.8 + h3 * 0.5;
+        final double fontSize = echoSize * height;
+        final String key =
+            '${word.text}|${word.endMs}|${fontSize.toStringAsFixed(1)}';
+        final TextPainter painter = _echoPainterCache.putIfAbsent(key, () {
+          final TextPainter p = TextPainter(
+            text: TextSpan(
+              text: word.text,
+              style: TextStyle(
+                fontSize: fontSize,
+                fontFamily: _lumiereFontFamilies(
+                  widget.stage.lyricsFont.fontStyle,
+                  widget.stage.lyricsFont.customFontFamily,
+                  widget.stage.lyricsFont.fallbackFamilies,
+                ).first,
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = math.max(1, fontSize * 0.006)
+                  ..color = _lumiereColor(palette.light, alpha: 1),
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          );
+          p.layout();
+          return p;
+        });
+        out.add(LumiereEchoFragment(
+          painter: painter,
+          center: center,
+          alpha: alpha,
+          rotation: rotation,
+          scaleX: scaleX,
+        ));
+      }
+    }
+    // 最多留最近的 8 个碎片（按 birth 倒序）。
+    if (out.length > 8) {
+      return out.sublist(out.length - 8);
+    }
+    return out;
   }
 }
 
@@ -2604,9 +3291,18 @@ FoliaStageStyle lumiereStageStyle() => FoliaStageStyle(
 // ---------------------------------------------------------------------------
 // 1. 多级 GPU bloom：蓝本用 4 级降采样 + 阈值模糊；这里用一次
 //    ImageFilter.blur 叠加近似（见 _paintGlyphs 的 bloom 段）。
-// 2. Pixi 精灵批处理：粒子用 Canvas 逐点 radialGradient 近似，数量上限 96。
-// 3. 贝塞尔飞行 / 崩解 / 片尾卡：未实现。
-// 4. lineArt 图形（standard / lamps / scatteredSparks 等）：数据层保留 id，
-//    渲染层只画取景框与量角器光环。
-// 5. 歌曲结构分段：蓝本按 section 分段，这里用行间静默（lumiereParagraphs）
-//    近似。
+// 2. 贝塞尔飞行 / 崩解 / 片尾卡：未实现。歌词只有逐字摇摆（lyricWindow.ts
+//    的 wobble）+ 唱到闪光，没有行切换时的整行飞行（window 系统）。
+// 3. 线稿按 kind 的精确版：蓝本 100 个光位各自有 lineArt 函数（rigs/*.ts
+//    约 77 个 override）；这里按 family + lineArt 枚举用同一批图示拼
+//    （lumiere_line_art.dart 的 family custom），视觉语言一致，逐 kind
+//    的参数/构图不完全相同。
+// 4. 主题图标（themeIcons.ts）：蓝本的装饰大字母/符号层没有移植；巨大空心
+//    字形由歌词回响（lyricEcho 简化版）承担。
+// 5. 歌词回响简化：蓝本按字形拆散、逐字旋转/斜切/沿光束漂移；这里按词整体
+//    旋转 + 横向拉伸。
+// 6. 歌曲结构分段：蓝本按 section 分段，这里用行间静默（lumiereParagraphs）
+//    近似；运镜 progress 也按整单元一段余弦缓动，不按 section 交替。
+// 7. 星落/浮尘用 Canvas 逐点画，不是 Pixi 精灵批处理；粒子上限 320。
+// 8. shader 加载失败时退回程序化光束（_paintBeamFallback）：亮度已按
+//    beam.intensity 缩放 + 光源辉光，但没有焦散/干涉条纹/窗影细节。

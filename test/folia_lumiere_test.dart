@@ -8,6 +8,7 @@ import 'package:panghu_music/features/folia/audio_analysis.dart';
 import 'package:panghu_music/features/folia/folia_envelope_approximations.dart';
 import 'package:panghu_music/features/folia/folia_stage_registry.dart';
 import 'package:panghu_music/features/folia/folia_theme.dart';
+import 'package:panghu_music/features/folia/lumiere_line_art.dart';
 import 'package:panghu_music/features/folia/lumiere_stage.dart';
 import 'package:panghu_music/features/folia/sonnet_tuning.dart';
 import 'package:panghu_music/features/player/lyric_parser.dart';
@@ -357,6 +358,182 @@ void main() {
       expect(bright.alpha, closeTo(0.94, 1e-9));
       final dark = lumiereDarkField(const Color(0xFF09090B), 0.5);
       expect(dark.alpha, closeTo(0.5, 1e-9));
+    });
+  });
+
+  group('hero size, camera, cpu light, line art', () {
+    test('heroPx is heroSize * height (scene.ts:303)', () {
+      // 之前多乘了 1.9 再 clamp 到 108：862px 屏上 0.085 的光位算出 139
+      // 再压到 108，比蓝本的 73 大约 1.5 倍。
+      expect(lumiereHeroPx(862, 0.085), closeTo(73.27, 0.01));
+      expect(lumiereHeroPx(800, 0.085), closeTo(68, 1e-9));
+      expect(lumiereHeroPx(2000, 0.085), 108);
+      expect(lumiereHeroPx(100, 0.085), 16);
+    });
+
+    test('camera transform matches createLumiereCamera at span start', () {
+      final LumiereCameraTransform t = lumiereCameraTransform(
+        camera: const LumiereCamera(0.035, 0, -0.006),
+        time: 0,
+        startTime: 0,
+        endTime: 100,
+        aspect: 1.5,
+      );
+      expect(t.pivotX, closeTo(0.75, 1e-9));
+      expect(t.pivotY, closeTo(0.5, 1e-9));
+      expect(t.x, closeTo(0.7555, 1e-3));
+      expect(t.y, closeTo(0.5023, 1e-3));
+      expect(t.scale, closeTo(1.00515, 1e-4));
+      expect(t.rotation, closeTo(0.00345, 1e-4));
+    });
+
+    test('camera pushes in over the span', () {
+      const LumiereCamera camera = LumiereCamera(0.035, 0, -0.006);
+      final LumiereCameraTransform start = lumiereCameraTransform(
+        camera: camera, time: 0, startTime: 0, endTime: 100, aspect: 1.5);
+      final LumiereCameraTransform end = lumiereCameraTransform(
+        camera: camera, time: 100, startTime: 0, endTime: 100, aspect: 1.5);
+      expect(end.scale, greaterThan(start.scale));
+      expect(end.scale, closeTo(1.0373, 1e-3));
+      expect(end.rotation.abs(), lessThanOrEqualTo(0.004));
+    });
+
+    test('beamMask is bright on axis, zero behind and off axis', () {
+      LumiereResolvedBeam beam() => LumiereResolvedBeam(
+            ox: 0.75,
+            oy: 0,
+            dx: 0,
+            dy: 1,
+            halfWidth: 0.025,
+            tanSpread: math.tan(0.09),
+            softness: 0.6,
+            length: 0.8,
+            intensity: 0.95,
+            streaks: 0.6,
+            streakFreq: 7,
+            streakPhase: 0,
+            color: const <double>[1, 1, 1],
+            core: 0.75,
+            goboPattern: 0,
+            goboFrequency: 0,
+            goboDuty: 1,
+            goboPhase: 0,
+            spectrum: 0,
+            reach: 0,
+          );
+      final LumiereResolvedBeam b = beam();
+      expect(lumiereBeamMask(b, 0.75, 0.4), greaterThan(0.2));
+      expect(lumiereBeamMask(b, 0.75, 0.4), lessThan(0.3));
+      expect(lumiereBeamMask(b, 0.75, -0.1), 0);
+      expect(lumiereBeamMask(b, 0.2, 0.4), 0);
+      expect(lumiereLightAt(<LumiereResolvedBeam>[b, b], 0.75, 0.4),
+          closeTo(2 * lumiereBeamMask(b, 0.75, 0.4), 1e-9));
+      expect(lumiereCompressLight(0), 0);
+      expect(lumiereCompressLight(1), closeTo(1 - math.exp(-1), 1e-9));
+      expect(lumiereCompressLight(10), greaterThan(0.9999));
+    });
+
+    test('standard art has paths, nodes and a dashed halo arc', () {
+      final LumiereLineRng rng = LumiereLineRng(42);
+      final LumiereLineArtSpec spec =
+          lumiereStandardArt(aspect: 1.5, random: rng.next);
+      expect(spec.paths, isNotEmpty);
+      expect(spec.nodes, isNotEmpty);
+      expect(spec.paths.any((LumiereLinePath p) => p.dash != null), isTrue);
+      expect(spec.paths.every((LumiereLinePath p) => p.span > 0), isTrue);
+      expect(spec.paths.every((LumiereLinePath p) => p.total > 0), isTrue);
+    });
+
+    test('line art spec selection follows family and lineArt enum', () {
+      final LumiereProfile lattice = kLumiereProfiles.firstWhere(
+          (LumiereProfile p) =>
+              p.family == LumiereFamily.lattice &&
+              p.lineArt == LumiereLineArt.custom);
+      final LumiereLineArtSpec latticeSpec = lumiereLineArtSpecFor(
+        profile: lattice,
+        aspect: 1.5,
+        seed: lumiereLineArtSeed(lattice.kind, 0),
+        beams: const <LumiereResolvedBeam>[],
+      );
+      expect(latticeSpec.paths, isNotEmpty);
+
+      final LumiereProfile standard = kLumiereProfiles.firstWhere(
+          (LumiereProfile p) => p.lineArt == LumiereLineArt.standard);
+      expect(
+          lumiereLineArtSpecFor(
+            profile: standard,
+            aspect: 1.5,
+            seed: lumiereLineArtSeed(standard.kind, 0),
+            beams: const <LumiereResolvedBeam>[],
+          ).paths,
+          isNotEmpty);
+
+      final LumiereProfile lamps = kLumiereProfiles.firstWhere(
+          (LumiereProfile p) => p.lineArt == LumiereLineArt.lamps);
+      final LumiereResolvedBeam beam = LumiereResolvedBeam(
+        ox: 0.75,
+        oy: 0,
+        dx: 0,
+        dy: 1,
+        halfWidth: 0.025,
+        tanSpread: 0.1,
+        softness: 0.6,
+        length: 0.8,
+        intensity: 0.9,
+        streaks: 0.5,
+        streakFreq: 7,
+        streakPhase: 0,
+        color: const <double>[1, 1, 1],
+        core: 0.5,
+        goboPattern: 0,
+        goboFrequency: 0,
+        goboDuty: 1,
+        goboPhase: 0,
+        spectrum: 0,
+        reach: 0,
+      );
+      final LumiereLineArtSpec lampsSpec = lumiereLineArtSpecFor(
+        profile: lamps,
+        aspect: 1.5,
+        seed: lumiereLineArtSeed(lamps.kind, 0),
+        beams: <LumiereResolvedBeam>[beam],
+      );
+      expect(lampsSpec.paths, isNotEmpty);
+      expect(lampsSpec.nodes, isNotEmpty);
+    });
+
+    test('line art seed is deterministic per kind and shot', () {
+      expect(lumiereLineArtSeed('zenith-shaft', 0),
+          lumiereLineArtSeed('zenith-shaft', 0));
+      expect(lumiereLineArtSeed('zenith-shaft', 0),
+          isNot(lumiereLineArtSeed('zenith-shaft', 1)));
+      expect(lumiereLineArtSeed('zenith-shaft', 0),
+          isNot(lumiereLineArtSeed('zenith-fan', 0)));
+    });
+
+    testWidgets('a sung glyph flashes from its start, not its end',
+        (WidgetTester tester) async {
+      // 1.25s 时第二音节（1.0–2.0s）正唱到一半：按蓝本 age = time -
+      // start，flash 应 > 0；旧代码用 time - end（还是负数）会得 0。
+      final KaraokeLyrics lyrics = KaraokeLyrics(<KaraokeLyricLine>[
+        _line(0, 4000, '绘光测试'),
+      ]);
+      await tester.pumpWidget(_wrap(_stage(lyrics, () => 1250)));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final CustomPaint painted =
+          tester.widget<CustomPaint>(find.byType(CustomPaint).last);
+      final LumiereStagePainter painter =
+          painted.painter as LumiereStagePainter;
+      final List<LumiereGlyphBox> mid = painter.glyphs
+          .where((LumiereGlyphBox g) => g.progress > 0 && g.progress < 1)
+          .toList(growable: false);
+      expect(mid, isNotEmpty);
+      expect(mid.every((LumiereGlyphBox g) => g.flash > 0), isTrue);
+      // 线稿与运镜也已接上：当前镜头的线稿非空且包络 > 0。
+      expect(painter.lineArt.paths, isNotEmpty);
+      expect(painter.lineArtFade, greaterThan(0));
+      expect(painter.camera.scale, greaterThanOrEqualTo(1));
     });
   });
 
