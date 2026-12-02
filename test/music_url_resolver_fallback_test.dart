@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:panghu_music/core/models/enums.dart';
 import 'package:panghu_music/core/models/music_info.dart';
 import 'package:panghu_music/core/models/music_url.dart';
+import 'package:panghu_music/core/music_sources/cross_platform_matcher.dart';
 import 'package:panghu_music/core/music_sources/music_source_controller.dart';
 import 'package:panghu_music/core/music_sources/music_source_models.dart';
 import 'package:panghu_music/core/music_sources/music_source_runtime.dart';
@@ -131,7 +132,7 @@ void main() {
           .useFirstAvailable<String>(
             music: _music(),
             quality: Quality.k128,
-            use: (source, url) async {
+            use: (source, url, _) async {
               loaded.add(source.id);
               if (source.id == first.id) throw StateError('audio load failed');
               return url.url;
@@ -180,7 +181,7 @@ void main() {
         .useFirstAvailable<Quality>(
           music: _music(),
           quality: Quality.master,
-          use: (source, url) async {
+          use: (source, url, _) async {
             consumed.add('${source.id}:${url.type?.code}');
             if (url.type == Quality.master) {
               throw StateError('audio transfer failed');
@@ -216,7 +217,7 @@ void main() {
             .useFirstAvailable<void>(
               music: _music(),
               quality: Quality.k128,
-              use: (_, _) async => throw StateError('audio load failed'),
+              use: (_, _, _) async => throw StateError('audio load failed'),
             );
       } catch (error) {
         thrown = error;
@@ -253,7 +254,7 @@ void main() {
             quality: Quality.k128,
             shouldFallbackOnConsumerError: (error) =>
                 error is! FileSystemException,
-            use: (_, _) async =>
+            use: (_, _, _) async =>
                 throw const FileSystemException('disk write failed'),
           ),
       throwsA(isA<FileSystemException>()),
@@ -329,11 +330,285 @@ void main() {
     ]);
     await runtime.disposeRuntime();
   });
+  test(
+    'cross-platform switch plays another platform copy after this one fails',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.master, Quality.hires],
+      );
+      final runtime = _FakeRuntime({
+        'qq-plugin:master': StateError('qq master failed'),
+        'wy-plugin:master': const MusicUrl(
+          url: 'https://audio.test/wy-master.flac',
+          type: Quality.master,
+        ),
+      });
+      final searched = <String>[];
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (keyword) async {
+          searched.add(keyword);
+          return [_wyMusic()];
+        },
+      );
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, resolvedMusic) async =>
+                '${resolvedMusic.source.code}:${url.url}',
+          );
+
+      expect(
+        result.value,
+        'wy:https://audio.test/wy-master.flac',
+      );
+      expect(result.music?.source, MusicSource.wy);
+      expect(searched, ['Test Song Test Singer']);
+      expect(runtime.calls, ['qq-plugin:master', 'wy-plugin:master']);
+    },
+  );
+
+  test(
+    'cross-platform switch degrades quality on the new platform',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.hires],
+      );
+      final runtime = _FakeRuntime({
+        'qq-plugin:master': StateError('qq master failed'),
+        'wy-plugin:hires': const MusicUrl(
+          url: 'https://audio.test/wy-hires.flac',
+          type: Quality.hires,
+        ),
+      });
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (_) async => [_wyMusic()],
+      );
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+
+      // Same behaviour as lx: QQ master fails, NetEase has no master for
+      // this song, so it lands on NetEase Hi-Res.
+      expect(result.value, 'https://audio.test/wy-hires.flac');
+      expect(result.music?.source, MusicSource.wy);
+      expect(runtime.calls, ['qq-plugin:master', 'wy-plugin:hires']);
+    },
+  );
+
+  test(
+    'cross-platform switch happens before same-source quality degrade',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master, Quality.flac],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.hires],
+      );
+      final runtime = _FakeRuntime({
+        'qq-plugin:master': StateError('qq master failed'),
+        // QQ flac would play fine: platform-first must never reach it.
+        'qq-plugin:flac': const MusicUrl(
+          url: 'https://audio.test/qq-flac.flac',
+          type: Quality.flac,
+        ),
+        'wy-plugin:hires': const MusicUrl(
+          url: 'https://audio.test/wy-hires.flac',
+          type: Quality.hires,
+        ),
+      });
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (_) async => [_wyMusic()],
+      );
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+
+      expect(result.value, 'https://audio.test/wy-hires.flac');
+      expect(runtime.calls, ['qq-plugin:master', 'wy-plugin:hires']);
+    },
+  );
+
+  test(
+    'falls back to same-source degrade when no cross-platform match',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master, Quality.flac],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.master],
+      );
+      final runtime = _FakeRuntime({
+        'qq-plugin:master': StateError('qq master failed'),
+        'qq-plugin:flac': const MusicUrl(
+          url: 'https://audio.test/qq-flac.flac',
+          type: Quality.flac,
+        ),
+      });
+      var searches = 0;
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (_) async {
+          searches++;
+          return const <MusicInfo>[];
+        },
+      );
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+
+      expect(result.value, 'https://audio.test/qq-flac.flac');
+      expect(searches, 1);
+      expect(runtime.calls, ['qq-plugin:master', 'qq-plugin:flac']);
+    },
+  );
+
+  test('no cross-platform switch without the flag', () async {
+    final qq = _record(
+      'qq-plugin',
+      source: MusicSource.tx,
+      qualities: const [Quality.master],
+    );
+    final wy = _record(
+      'wy-plugin',
+      source: MusicSource.wy,
+      qualities: const [Quality.master],
+    );
+    final runtime = _FakeRuntime({
+      'qq-plugin:master': StateError('qq master failed'),
+      'wy-plugin:master': const MusicUrl(
+        url: 'https://audio.test/wy-master.flac',
+        type: Quality.master,
+      ),
+    });
+    var searches = 0;
+    final container = await _container(
+      records: [qq, wy],
+      runtime: runtime,
+      crossPlatformSearch: (_) async {
+        searches++;
+        return [_wyMusic()];
+      },
+    );
+    addTearDown(container.dispose);
+
+    await expectLater(
+      container.read(musicUrlResolverProvider).useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            use: (source, url, _) async => url.url,
+          ),
+      throwsA(isA<MusicSourceFallbackException>()),
+    );
+    expect(searches, 0);
+    expect(runtime.calls, ['qq-plugin:master']);
+  });
+
+  test('no switch when nothing matches, and the match is tried once', () async {
+    final qq = _record(
+      'qq-plugin',
+      source: MusicSource.tx,
+      qualities: const [Quality.master],
+    );
+    final wy = _record(
+      'wy-plugin',
+      source: MusicSource.wy,
+      qualities: const [Quality.master],
+    );
+    final runtime = _FakeRuntime({
+      'qq-plugin:master': StateError('qq master failed'),
+      'wy-plugin:master': StateError('wy master failed'),
+    });
+    var searches = 0;
+    final container = await _container(
+      records: [qq, wy],
+      runtime: runtime,
+      crossPlatformSearch: (_) async {
+        searches++;
+        return [_wyMusic()];
+      },
+    );
+    addTearDown(container.dispose);
+
+    Object? thrown;
+    try {
+      await container.read(musicUrlResolverProvider).useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown, isA<MusicSourceFallbackException>());
+    final failure = thrown! as MusicSourceFallbackException;
+    // Both platforms' attempts are reported, and the search ran once.
+    expect(failure.failures.length, 2);
+    expect(searches, 1);
+    expect(runtime.calls, ['qq-plugin:master', 'wy-plugin:master']);
+  });
 }
 
 Future<ProviderContainer> _container({
   required List<MusicSourceRecord> records,
   required MusicSourceRuntime runtime,
+  CrossPlatformSearch? crossPlatformSearch,
 }) async {
   final preferences = await SharedPreferences.getInstance();
   final state = MusicSourceState(
@@ -349,6 +624,11 @@ Future<ProviderContainer> _container({
         _MemorySourceStore(preferences),
       ),
       musicSourceRuntimeProvider.overrideWithValue(runtime),
+      if (crossPlatformSearch != null)
+        musicUrlResolverProvider.overrideWith(
+          (ref) =>
+              LocalMusicUrlResolver(ref, null, crossPlatformSearch),
+        ),
     ],
   );
 }
@@ -410,6 +690,48 @@ MusicSourceRecord _record(
     importedAt: DateTime.utc(2026, 7, 31),
     updatedAt: DateTime.utc(2026, 7, 31),
     capabilities: {source: qualities},
+  );
+}
+
+MusicInfo _txMusic() {
+  const qualities = [
+    QualityOption(type: Quality.master),
+    QualityOption(type: Quality.k128),
+  ];
+  return MusicInfo(
+    id: 'song-tx',
+    name: 'Test Song',
+    singer: 'Test Singer',
+    source: MusicSource.tx,
+    interval: '03:00',
+    meta: const MusicMeta(
+      songId: 'song-tx',
+      albumName: 'Test Album',
+      qualitys: qualities,
+      raw: {},
+    ),
+    raw: const {},
+  );
+}
+
+MusicInfo _wyMusic() {
+  const qualities = [
+    QualityOption(type: Quality.master),
+    QualityOption(type: Quality.hires),
+  ];
+  return MusicInfo(
+    id: 'song-wy',
+    name: 'Test Song',
+    singer: 'Test Singer',
+    source: MusicSource.wy,
+    interval: '03:00',
+    meta: const MusicMeta(
+      songId: 'song-wy',
+      albumName: 'Test Album',
+      qualitys: qualities,
+      raw: {},
+    ),
+    raw: const {},
   );
 }
 

@@ -404,9 +404,10 @@ class _StorageResolver implements MusicUrlResolver {
     Set<String> excludedSourceIds = const <String>{},
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
+    bool allowCrossPlatform = false,
   }) async => MusicSourceFallbackResult(
     source: _source,
-    value: await use(_source, await resolve(music: music, quality: quality)),
+    value: await use(_source, await resolve(music: music, quality: quality), music),
     attemptedSourceIds: [_source.id],
   );
 }

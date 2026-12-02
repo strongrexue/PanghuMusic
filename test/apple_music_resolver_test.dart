@@ -399,7 +399,7 @@ void main() {
       final result = await resolver.useFirstAvailable(
         music: _song,
         quality: Quality.flac,
-        use: (source, url) async {
+        use: (source, url, _) async {
           await url.release!();
           return source.id;
         },
@@ -436,7 +436,7 @@ void main() {
             .useFirstAvailable(
               music: _song,
               quality: Quality.hires,
-              use: (_, _) async =>
+              use: (_, _, _) async =>
                   fail('a failed lookup cannot reach the player'),
             ),
         throwsA(isA<MusicSourceFallbackException>()),
@@ -473,7 +473,7 @@ void main() {
           ref.read(musicUrlResolverProvider).useFirstAvailable(
                 music: _song,
                 quality: Quality.hires,
-                use: (_, _) async => fail('a failed prepare cannot reach the player'),
+                use: (_, _, _) async => fail('a failed prepare cannot reach the player'),
               ),
           throwsA(isA<MusicSourceFallbackException>()),
         );
@@ -485,7 +485,7 @@ void main() {
           .useFirstAvailable(
             music: _song,
             quality: Quality.hires,
-            use: (_, url) async {
+            use: (_, url, _) async {
               expect(url.type, Quality.flac);
               expect(url.url, endsWith('.m4a'));
               await url.release!();
@@ -519,7 +519,7 @@ void main() {
         final result = await resolver.useFirstAvailable(
           music: _song,
           quality: Quality.flac,
-          use: (_, url) async {
+          use: (_, url, _) async {
             expect(url.type, Quality.flac);
             await url.release!();
           },
@@ -549,7 +549,7 @@ void main() {
         final result = await resolver.useFirstAvailable(
           music: _song,
           quality: Quality.flac,
-          use: (_, url) async {
+          use: (_, url, _) async {
             switch (url.type) {
               case Quality.flac:
                 if (flacLoads++ == 0) {
@@ -603,7 +603,7 @@ void main() {
           resolver.useFirstAvailable(
             music: _song,
             quality: Quality.hires,
-            use: (_, _) async => fail('a failed prepare cannot reach the player'),
+            use: (_, _, _) async => fail('a failed prepare cannot reach the player'),
           ),
           throwsA(isA<MusicSourceFallbackException>()),
         );
@@ -614,7 +614,7 @@ void main() {
         final result = await resolver.useFirstAvailable(
           music: _song,
           quality: Quality.hires,
-          use: (_, url) async {
+          use: (_, url, _) async {
             expect(url.type, Quality.flac);
             await url.release!();
           },
@@ -649,7 +649,7 @@ void main() {
           .useFirstAvailable(
             music: _song,
             quality: Quality.flac,
-            use: (_, _) async {},
+            use: (_, _, _) async {},
           );
       expect(result.value, isNull);
       expect(requested, ['flac']);
@@ -680,7 +680,7 @@ void main() {
             music: _song,
             quality: Quality.flac,
             isCancelled: () => cancelled,
-            use: (_, _) async =>
+            use: (_, _, _) async =>
                 fail('a cancelled song cannot reach the player'),
           );
       final expectation = expectLater(

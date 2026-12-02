@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/music_api.dart';
 import '../models/apple_music_service.dart';
 import '../models/enums.dart';
 import '../models/music_info.dart';
@@ -7,13 +8,14 @@ import '../models/music_url.dart';
 import '../services/app_logger.dart';
 import '../storage/apple_music_card_store.dart';
 import 'apple_music_resolver.dart';
+import 'cross_platform_matcher.dart';
 import 'music_source_controller.dart';
 import 'music_source_models.dart';
 import 'music_source_runtime.dart';
 import 'music_source_store.dart';
 
 typedef MusicSourceUrlConsumer<T> =
-    Future<T> Function(MusicSourceRecord source, MusicUrl url);
+    Future<T> Function(MusicSourceRecord source, MusicUrl url, MusicInfo music);
 
 abstract interface class MusicUrlResolver {
   Future<MusicUrl> resolve({
@@ -30,14 +32,20 @@ abstract interface class MusicUrlResolver {
     Set<String> excludedSourceIds = const <String>{},
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
+    bool allowCrossPlatform = false,
   });
 }
 
 class LocalMusicUrlResolver implements MusicUrlResolver {
-  const LocalMusicUrlResolver(this._ref, [this._appleMusicSelection]);
+  const LocalMusicUrlResolver(
+    this._ref, [
+    this._appleMusicSelection,
+    this._crossPlatformSearch,
+  ]);
 
   final Ref _ref;
   final Future<AppleMusicService>? _appleMusicSelection;
+  final CrossPlatformSearch? _crossPlatformSearch;
 
   @override
   Future<MusicUrl> resolve({
@@ -47,7 +55,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     final result = await useFirstAvailable<MusicUrl>(
       music: music,
       quality: quality,
-      use: (_, url) async => url,
+      use: (_, url, _) async => url,
     );
     return result.value;
   }
@@ -86,6 +94,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     Set<String> excludedSourceIds = const <String>{},
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
+    bool allowCrossPlatform = false,
   }) async {
     if (music.source == MusicSource.am) {
       return useAppleMusic(
@@ -117,7 +126,14 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
       ),
     );
     final scripts = <String, String>{};
-    for (final resolvedQuality in qualityCandidates) {
+    // Every plugin record tried at any quality, so a later cross-platform
+    // attempt (and a later late-playback retry) never re-tries one of them.
+    final attemptedSourceIdsAcrossQualities = <String>{};
+    var crossPlatformAttempted = false;
+    for (var qualityIndex = 0;
+        qualityIndex < qualityCandidates.length;
+        qualityIndex++) {
+      final resolvedQuality = qualityCandidates[qualityIndex];
       final attemptedSourceIds = <String>[];
       for (final source in sources) {
         // A late playback failure excludes this source only at the quality
@@ -136,6 +152,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
           throw const MusicSourceFallbackCancelledException();
         }
         attemptedSourceIds.add(source.id);
+        attemptedSourceIdsAcrossQualities.add(source.id);
         var consumerStarted = false;
         try {
           var script = scripts[source.id];
@@ -157,7 +174,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
             throw const MusicSourceFallbackCancelledException();
           }
           consumerStarted = true;
-          final value = await use(source, url);
+          final value = await use(source, url, music);
           if (isCancelled?.call() ?? false) {
             throw const MusicSourceFallbackCancelledException();
           }
@@ -165,6 +182,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
             source: source,
             value: value,
             attemptedSourceIds: List.unmodifiable(attemptedSourceIds),
+            music: music,
           );
         } on MusicSourceFallbackCancelledException {
           rethrow;
@@ -192,8 +210,100 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
           }
         }
       }
+      // Platform-first (lx default): the requested quality just failed on
+      // this platform, so try the same song on another enabled platform
+      // before degrading the quality here. Only once.
+      if (!crossPlatformAttempted &&
+          qualityIndex == 0 &&
+          allowCrossPlatform) {
+        crossPlatformAttempted = true;
+        final switched = await _tryCrossPlatform<T>(
+          music: music,
+          quality: quality,
+          use: use,
+          sourceState: sourceState,
+          failures: failures,
+          attemptedSourceIds: attemptedSourceIdsAcrossQualities,
+          isCancelled: isCancelled,
+          shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
+        );
+        if (switched != null) return switched;
+      }
     }
     throw MusicSourceFallbackException(failures);
+  }
+
+  /// Searches the other enabled platforms for the same song (in parallel)
+  /// and resolves the best match, starting at the requested quality so the
+  /// new platform's own quality ladder degrades from there. Returns null
+  /// when there is no match or the match cannot be resolved; the caller's
+  /// failures then include both platforms' attempts.
+  Future<MusicSourceFallbackResult<T>?> _tryCrossPlatform<T>({
+    required MusicInfo music,
+    required Quality quality,
+    required MusicSourceUrlConsumer<T> use,
+    required MusicSourceState sourceState,
+    required List<MusicSourceAttemptFailure> failures,
+    required Set<String> attemptedSourceIds,
+    bool Function()? isCancelled,
+    bool Function(Object error)? shouldFallbackOnConsumerError,
+  }) async {
+    final candidates = [
+      for (final source in kCrossPlatformSourceOrder)
+        if (source != music.source &&
+            sourceState.enabledFor(source).isNotEmpty)
+          source,
+    ];
+    if (candidates.isEmpty) return null;
+    final search =
+        _crossPlatformSearch ??
+        (String keyword) async {
+          final response = await _ref.read(musicApiProvider).searchMusic(
+                keyword: keyword,
+                source: MusicSource.all,
+                page: 1,
+                limit: 8,
+              );
+          return response.list;
+        };
+    final matched = await findCrossPlatformMatch(
+      search: search,
+      music: music,
+      candidateSources: candidates,
+    );
+    if (matched == null) return null;
+    if (isCancelled?.call() ?? false) {
+      throw const MusicSourceFallbackCancelledException();
+    }
+    await AppLogger.write(
+      'music-source',
+      'cross-platform match ${music.source.code}:${music.id} '
+      '-> ${matched.source.code}:${matched.id} ${matched.name}',
+    );
+    try {
+      final inner = await useFirstAvailable<T>(
+        music: matched,
+        quality: quality,
+        use: use,
+        excludedSourceIds: const <String>{},
+        isCancelled: isCancelled,
+        shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
+      );
+      return MusicSourceFallbackResult<T>(
+        source: inner.source,
+        value: inner.value,
+        attemptedSourceIds: [
+          ...attemptedSourceIds,
+          ...inner.attemptedSourceIds,
+        ],
+        music: matched,
+      );
+    } on MusicSourceFallbackCancelledException {
+      rethrow;
+    } on MusicSourceFallbackException catch (error) {
+      failures.addAll(error.failures);
+      return null;
+    }
   }
 }
 
@@ -202,11 +312,17 @@ class MusicSourceFallbackResult<T> {
     required this.source,
     required this.value,
     this.attemptedSourceIds = const [],
+    this.music,
   });
 
   final MusicSourceRecord source;
   final T value;
   final List<String> attemptedSourceIds;
+
+  /// The track that was actually resolved. Null when it is the requested
+  /// track; set when a cross-platform switch played another platform's
+  /// copy of the same song.
+  final MusicInfo? music;
 }
 
 class MusicSourceAttemptFailure {

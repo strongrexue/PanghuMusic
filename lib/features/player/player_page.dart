@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/storage/settings_store.dart';
+import '../../core/ui/app_toast.dart';
 import '../../theme/app_motion.dart';
 import '../folia/folia_chrome.dart';
 import '../folia/folia_stage_page.dart';
@@ -157,6 +158,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(error), duration: const Duration(seconds: 3)),
         );
+      }
+      final notice = next.sourceSwitchNotice;
+      if (notice != null && notice != prev?.sourceSwitchNotice) {
+        showAppToast(context, notice, type: AppToastType.info);
       }
     });
 

@@ -356,7 +356,7 @@ class DownloadService {
           quality: requestedQuality,
           isCancelled: () => token.isCancelled,
           shouldFallbackOnConsumerError: _shouldFallbackAfterDownloadError,
-          use: (source, musicUrl) async {
+          use: (source, musicUrl, _) async {
             ensureActive();
             if (musicUrl.url.trim().isEmpty) {
               throw Exception('音源未返回音频地址');

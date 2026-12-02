@@ -263,7 +263,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
       _cachedPreparations.remove(preparationKey);
       final cachedDowngraded = downgraded && candidate != kAppleMusicQualities.first;
       try {
-        final value = await use(source, resolved);
+        final value = await use(source, resolved, music);
         if (!cachedDowngraded) _failedQualities.remove(songKey);
         return MusicSourceFallbackResult(
           source: source,
@@ -362,7 +362,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
       );
       stage = 'consumer';
       elapsed.reset();
-      final value = await use(source, resolved);
+      final value = await use(source, resolved, music);
       if (isCancelled?.call() ?? false) {
         throw const MusicSourceFallbackCancelledException();
       }

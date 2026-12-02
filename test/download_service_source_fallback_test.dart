@@ -154,6 +154,7 @@ class _FallbackResolver implements MusicUrlResolver {
     Set<String> excludedSourceIds = const <String>{},
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
+    bool allowCrossPlatform = false,
   }) async {
     final failures = <MusicSourceAttemptFailure>[];
     final attempted = <String>[];
@@ -163,7 +164,7 @@ class _FallbackResolver implements MusicUrlResolver {
       attempted.add(source.id);
       attemptedIds.add(source.id);
       try {
-        final value = await use(source, candidate.url);
+        final value = await use(source, candidate.url, music);
         return MusicSourceFallbackResult(
           source: source,
           value: value,
