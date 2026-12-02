@@ -12,6 +12,7 @@ import '../../core/storage/settings_store.dart';
 import '../player/widgets/player_popup_card.dart';
 import '../../core/ui/app_toast.dart';
 import 'folia_b_group_params.dart';
+import 'folia_random_style.dart';
 import 'folia_smart_settings.dart';
 import 'folia_stage_registry.dart';
 import 'sonnet_mg.dart';
@@ -102,7 +103,19 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
     final foliaBackgroundId = ref.watch(
       settingsProvider.select((s) => s.foliaBackgroundId),
     );
-    final styleLabel = foliaStageRegistry.byId(foliaStyleId)?.label ?? '商籁';
+    // 随机模式下参数面板跟随当前实际生效的样式（标题、动画 tab、
+    // 重置按钮都以它为准）；样式网格仍以 foliaStyleId 选中“随机”。
+    final randomStyleId = ref.watch(foliaRandomStyleProvider);
+    final effectiveStyleId = foliaStyleId == kFoliaRandomStyleId
+        ? (randomStyleId ??
+              foliaStageRegistry.styles.firstOrNull?.id ??
+              foliaStyleId)
+        : foliaStyleId;
+    final effectiveLabel =
+        foliaStageRegistry.byId(effectiveStyleId)?.label ?? '商籁';
+    final styleLabel = foliaStyleId == kFoliaRandomStyleId
+        ? '随机 · $effectiveLabel'
+        : effectiveLabel;
     // 与定时弹窗同款卡片外壳：圆角玻璃底板、无 X、无拖拽把手。
     // maxWidth 保持 PlayerPopupCard 默认值（与定时弹窗一致：304dp），
     // 高度交给锚点弹窗路由约束；内容自己滚动，避免双层滚动。
@@ -152,7 +165,7 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                   await ref.read(tiltTuningProvider.notifier).resetToDefaults();
                   await ref
                       .read(foliaBGroupTuningsProvider.notifier)
-                      .resetStyle(foliaStyleId);
+                      .resetStyle(effectiveStyleId);
                 },
               ),
             ),
@@ -161,10 +174,13 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // 顶部样式网格：全部注册样式，点选切 foliaStyleId。
+                  // 首位是“随机”：选中后进入随机模式（切歌自动换样式），
+                  // 再点具体样式即退出随机模式。
                   // 网格内部限高并可滚动，避免样式多时吃掉 TabBarView 的视口。
                   _TileGrid(
                     label: '样式',
                     tiles: [
+                      (kFoliaRandomStyleId, kFoliaRandomStyleLabel),
                       for (final style in foliaStageRegistry.styles)
                         (style.id, style.label),
                     ],
@@ -192,9 +208,10 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                       controller: _tabController,
                       children: [
                         // ── 歌词动画 tab ──────────────────────────
+                        // 随机模式下按当前实际生效的样式出参数。
                         ListView(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          children: switch (foliaStyleId) {
+                          children: switch (effectiveStyleId) {
                             'fume' => _fumeParams(context, ref, fume),
                             'classic' => _classicParams(context, ref, classic),
                             'partita' => _partitaParams(context, ref, partita),
@@ -205,11 +222,11 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                             // B 组样式按统一 schema 渲染各自专属参数；
                             // 商籁/sonnet 仍走下面商籁那一套。
                             _ =>
-                              kBGroupParamSpecs.containsKey(foliaStyleId)
+                              kBGroupParamSpecs.containsKey(effectiveStyleId)
                                   ? _bGroupParamWidgets(
                                       context,
                                       ref,
-                                      foliaStyleId,
+                                      effectiveStyleId,
                                       bGroupTunings,
                                     )
                                   : [
@@ -647,11 +664,11 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                                 ),
                                 const _Note(
                                   '拿起手机左右晃晃，镜头跟着轻轻偏一点；放下不'
-                                  '动就是固定机位。只驱动商籁镜头。蓝本的四个分'
-                                  '开关（场景 / 封面粒子 / 音域回响 / 町景）没有'
-                                  '对应物：场景与町景是未移植的样式，音域回响背'
-                                  '景未移植，封面粒子未实现，均未接入。Windows '
-                                  '上没有陀螺仪读数，开关不起作用。',
+                                  '动就是固定机位。只驱动商籁镜头。蓝本的分开关'
+                                  '（场景 / 封面粒子 / 音域回响）没有对应物：场'
+                                  '景是未移植的样式，音域回响背景未移植，封面粒'
+                                  '子未实现，均未接入。Windows 上没有陀螺仪读数，'
+                                  '开关不起作用。',
                                 ),
                               ],
                             ),

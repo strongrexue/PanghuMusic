@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:panghu_music/features/folia/folia_stage_registry.dart';
@@ -46,6 +48,58 @@ void main() {
       registry.unregister('director');
       expect(registry.styles, isEmpty);
       expect(registry.byId('director'), isNull);
+    });
+  });
+
+  group('FoliaStageRegistry.pickRandomStyleId', () {
+    test('returns a registered id', () {
+      final registry = FoliaStageRegistry();
+      registry.register(_style('a', 'A'));
+      registry.register(_style('b', 'B'));
+      registry.register(_style('c', 'C'));
+      final picked = registry.pickRandomStyleId(random: Random(0));
+      expect(['a', 'b', 'c'], contains(picked));
+    });
+
+    test('never returns the excluded id while alternatives exist', () {
+      final registry = FoliaStageRegistry();
+      registry.register(_style('a', 'A'));
+      registry.register(_style('b', 'B'));
+      registry.register(_style('c', 'C'));
+      for (var seed = 0; seed < 50; seed++) {
+        expect(
+          registry.pickRandomStyleId(excludeId: 'b', random: Random(seed)),
+          isNot('b'),
+        );
+      }
+    });
+
+    test('single style is returned even when excluded', () {
+      final registry = FoliaStageRegistry();
+      registry.register(_style('only', '唯一'));
+      expect(
+        registry.pickRandomStyleId(excludeId: 'only', random: Random(0)),
+        'only',
+      );
+    });
+
+    test('empty registry returns null', () {
+      expect(FoliaStageRegistry().pickRandomStyleId(), isNull);
+    });
+
+    test('same seed gives the same pick (deterministic)', () {
+      final first = FoliaStageRegistry()
+        ..register(_style('a', 'A'))
+        ..register(_style('b', 'B'))
+        ..register(_style('c', 'C'));
+      final second = FoliaStageRegistry()
+        ..register(_style('a', 'A'))
+        ..register(_style('b', 'B'))
+        ..register(_style('c', 'C'));
+      expect(
+        first.pickRandomStyleId(random: Random(7)),
+        second.pickRandomStyleId(random: Random(7)),
+      );
     });
   });
 

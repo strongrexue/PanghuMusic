@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../player/lyric_parser.dart';
@@ -166,6 +168,15 @@ class FoliaStageBackground {
   builder;
 }
 
+/// 随机模式的伪样式 id：不是注册样式，没有 builder。它存在
+/// settings 的 foliaStyleId 里，表示“切歌时随机换样式”；
+/// 当前实际生效的样式由 foliaRandomStyleProvider 另记（会话内）。
+/// 舞台页和抽屉见到这个 id 时都先换算成实际生效的样式再用。
+const String kFoliaRandomStyleId = 'random';
+
+/// 随机瓦片在样式网格里显示的名字。
+const String kFoliaRandomStyleLabel = '随机';
+
 /// Style registry for the folia mode: styles register themselves and
 /// the stage page hosts the selected one. The foundation registers
 /// none — styles arrive with the style phase.
@@ -185,6 +196,19 @@ class FoliaStageRegistry {
   }
 
   void unregister(String id) => _styles.remove(id);
+
+  /// 随机模式抽一个样式 id：从已注册样式里均匀随机抽，
+  /// 与 [excludeId] 不同（避免切歌后样式不变）。只剩一个
+  /// 样式时只能抽到它自己；没有注册样式时返回 null。
+  /// [random] 供测试注入确定性随机源，默认用 Random()。
+  String? pickRandomStyleId({String? excludeId, Random? random}) {
+    if (_styles.isEmpty) return null;
+    final pool = excludeId == null
+        ? _styles.values.toList()
+        : _styles.values.where((s) => s.id != excludeId).toList();
+    final candidates = pool.isEmpty ? _styles.values.toList() : pool;
+    return candidates[(random ?? Random()).nextInt(candidates.length)].id;
+  }
 
   /// Background slot. The stage page renders the registered
   /// 'common' background as its opaque bottom layer.

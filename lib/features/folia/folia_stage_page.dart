@@ -12,6 +12,7 @@ import 'audio_analysis.dart';
 import 'folia_b_group_params.dart';
 import 'folia_chrome.dart';
 import 'folia_envelope_approximations.dart';
+import 'folia_random_style.dart';
 import 'folia_semantic_colors.dart';
 import 'folia_stage_registry.dart';
 import 'folia_subtitle_overlay.dart';
@@ -79,6 +80,17 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     _chrome = ref.read(foliaChromeProvider.notifier);
     _chrome.syncPlaying(playing);
     if (playing) _chrome.hide();
+    // 随机模式下进舞台就要有实际样式：首次进入（无抽取）或上次
+    // 抽取对应的不是当前这首（舞台关闭时切了歌）时补抽一次。
+    // 同一首歌重复进舞台不重抽，样式保持不变。
+    if (ref.read(settingsProvider).foliaStyleId == kFoliaRandomStyleId) {
+      final random = ref.read(foliaRandomStyleProvider.notifier);
+      final trackId = ref.read(playerControllerProvider).track?.id;
+      if (random.currentStyleId == null ||
+          random.pickedForTrackId != trackId) {
+        random.pick(trackId: trackId);
+      }
+    }
   }
 
   @override
@@ -96,6 +108,37 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
       playerControllerProvider.select((s) => s.playing),
       (_, playing) =>
           ref.read(foliaChromeProvider.notifier).syncPlaying(playing),
+    );
+    // 随机模式：切歌时换一个随机样式（与当前的不同），播放不中断，
+    // 只换舞台（AnimatedSwitcher 300ms 交叉淡入淡出）。
+    // pickedForTrackId 的判断挡掉“进舞台时首个曲目加载”那次
+    // 触发——initState 已为这首抽过，不用再抽一次。
+    ref.listen<String?>(
+      playerControllerProvider.select((s) => s.track?.id),
+      (_, nextTrackId) {
+        if (nextTrackId == null) return;
+        if (ref.read(settingsProvider).foliaStyleId !=
+            kFoliaRandomStyleId) {
+          return;
+        }
+        final random = ref.read(foliaRandomStyleProvider.notifier);
+        if (random.pickedForTrackId == nextTrackId) return;
+        random.pick(trackId: nextTrackId);
+      },
+    );
+    // 随机模式刚被选中时立即抽一个（与当前样式不同），不用等
+    // 到下一首才换。
+    ref.listen<String>(
+      settingsProvider.select((s) => s.foliaStyleId),
+      (prev, next) {
+        if (next != kFoliaRandomStyleId || prev == kFoliaRandomStyleId) {
+          return;
+        }
+        final trackId = ref.read(playerControllerProvider).track?.id;
+        ref
+            .read(foliaRandomStyleProvider.notifier)
+            .pick(trackId: trackId);
+      },
     );
 
     final vm = ref.watch(
@@ -135,8 +178,15 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     final foliaBackgroundId = ref.watch(
       settingsProvider.select((s) => s.foliaBackgroundId),
     );
+    // 随机模式下实际渲染的样式是抽到的那一个（会话内状态），
+    // 而非伪 id 'random'；尚未抽取时先回落到首个注册样式。
+    final effectiveStyleId = foliaStyleId == kFoliaRandomStyleId
+        ? (ref.watch(foliaRandomStyleProvider) ??
+              foliaStageRegistry.styles.firstOrNull?.id ??
+              foliaStyleId)
+        : foliaStyleId;
     final style =
-        foliaStageRegistry.byId(foliaStyleId) ??
+        foliaStageRegistry.byId(effectiveStyleId) ??
         foliaStageRegistry.styles.firstOrNull;
     final stageContext = FoliaStageContext(
       lyrics: vm.lyrics,

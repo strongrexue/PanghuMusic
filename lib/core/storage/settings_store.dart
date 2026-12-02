@@ -713,7 +713,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
   }
 
   /// 切换 Folia 模式内的舞台样式（按 id，未注册的 id 由舞台页
-  /// 回落到首个已注册样式）。
+  /// 回落到首个已注册样式）。伪 id `'random'` 表示随机模式：
+  /// 切歌时由舞台页从已注册样式里随机抽一个（与当前的不同），
+  /// 选具体样式即退出随机模式。
   Future<void> setFoliaStyleId(String id) async {
     await _prefs.setString(_kFoliaStyleIdKey, id);
     state = state.copyWith(foliaStyleId: id);
