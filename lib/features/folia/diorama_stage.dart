@@ -35,14 +35,16 @@ class DioramaTuning {
     this.cameraSpeed = 1.0, // 0.55–1.85
     this.motionAmount = 1.0, // 0.4–1.6
     this.audioReactivity = 0.8, // 0–1.5
-    this.particleDensity = 576, // 96–1536 步 24；Flutter 默认裁剪
+    this.particleDensity = 900, // 96–1536 步 24；Flutter 总量上限见 safeDensity
     this.particleScale = 1.0, // 0.65–1.6
     this.fogNear = 12.0, // dioramaSceneConstants.ts:50-61
     this.fogFar = 30.0,
     this.fontPx = 0.62, // 字号（相对单位，乘屏幕尺寸）
     this.glowEnabled = true,
     this.glowIntensity = 1.0,
-    this.soulEnabled = false, // 灵魂出窍默认关（entry.tsx quick control）
+    // 蓝本 DEFAULT_DIORAMA_TUNING soulEnabled=true（灵魂出窍默认开，
+    // 唱完脱离上浮；soulActiveEnabled 默认 false，只做唱后脱离）。
+    this.soulEnabled = true,
     this.soulIntensity = 1.0,
     this.gradientEnabled = true,
     this.gradientIntensity = 1.0,
@@ -67,8 +69,10 @@ class DioramaTuning {
 
   static const DioramaTuning defaults = DioramaTuning();
 
-  /// Flutter 上限：默认 ≤600 点以防卡顿（报告 §7）。
-  int get safeDensity => math.min(particleDensity, 600);
+  /// Flutter 上限：默认 ≤1200 点以防卡顿（报告 §7）。
+  /// 蓝本密度是每簇点数（默认 576、单簇上限 1024），总量无上限；
+  /// Flutter CPU 绘制扛不住总量，默认 900 点、用户可调到 1200。
+  int get safeDensity => math.min(particleDensity, 1200);
 
   double get intensityClamped => math.max(
         0.1,
@@ -739,20 +743,27 @@ List<DioramaParticle> dioramaBuildParticleField({
 }
 
 /// 走廊点阵场（蓝本 dioramaGeometry.ts：box/sphere/cone 簇沿走廊排布，
-/// 行距 DIORAMA_STEP_DISTANCE=8）。把粒子分成沿走廊的形状簇（圆柱/方块/
-/// 球/圆环/环带 —— 蓝本的 box/sphere/cone 在本移植里对应 box/blobs/
-/// cylinder），其余为环境点云尘。单用 pointCloud 只能得到弥散球形尘，
-/// 形不成蓝本视频里那种点阵圆柱/结构。
+/// 行距 DIORAMA_STEP_DISTANCE=8）。粒子分三层：沿走廊的形状簇
+/// （圆柱/方块/球/四面体 —— 蓝本的 box/sphere/cone 在本移植里对应
+/// box/blobs/cylinder，cone 对应 tetra）、半径 7.4 的隧道环层
+/// （蓝本 dioramaParticleCorridor.ts 的固定圆柱隧道），其余为环境
+/// 点云尘。单用 pointCloud 只能得到弥散球形尘，形不成蓝本视频里
+/// 那种点阵圆柱/结构。
 List<DioramaParticle> dioramaBuildCorridorField({
   required int count,
   required int seed,
 }) {
+  // 蓝本 buildFormation 按运镜配单族造型：box/sphere/cone 为主
+  // （sphere 在本移植里是 cylinder 圆柱面，cone 是 tetra 四面体面），
+  // torus 只在 orbit/arc/hold 三种运镜出现。旧版五簇里 torus/rings
+  // 占两席，画面上读成扁平圆环；现改为 cylinder/box/blobs/tetra，
+  // cylinder 占两席（点阵圆柱是镜台的标志造型）。
   const clusterFamilies = <DioramaFamily>[
     DioramaFamily.cylinder,
     DioramaFamily.box,
     DioramaFamily.blobs,
-    DioramaFamily.torus,
-    DioramaFamily.rings,
+    DioramaFamily.tetra,
+    DioramaFamily.cylinder,
   ];
   // 簇沿走廊的 z 槽（相对场中心；场中心在相机前方 8 单位，
   // 深度 ≈ 8 + z，落在可见/雾化带 2–30 内）。
@@ -761,8 +772,8 @@ List<DioramaParticle> dioramaBuildCorridorField({
   const clusterScale = 2.2;
   final n = count.clamp(0, 65536);
   final particles = <DioramaParticle>[];
-  // 约 60% 粒子组成形状簇，其余为环境尘。
-  final clusterBudget = (n * 0.6).round();
+  // 预算：形状簇 55% + 隧道环 20% + 环境尘 25%。
+  final clusterBudget = (n * 0.55).round();
   final perCluster = clusterBudget ~/ clusterZ.length;
   for (var k = 0; k < clusterZ.length; k++) {
     final family = clusterFamilies[(seed + k) % clusterFamilies.length];
@@ -789,6 +800,13 @@ List<DioramaParticle> dioramaBuildCorridorField({
       );
     }
   }
+  // 隧道环层：半径 7.4 的圆柱隧道环，沿路径排布，读出走廊体量。
+  particles.addAll(
+    dioramaBuildTunnelRings(
+      count: (n * 0.2).round(),
+      seed: seed + 555,
+    ),
+  );
   particles.addAll(
     dioramaBuildParticleField(
       count: n - particles.length,
@@ -883,6 +901,127 @@ double dioramaGlyphScale(double projectedScale, double fontPx, double fitScale) 
   return (0.62 * projectedScale * fitScale / fontPx).clamp(0.2, 4.0);
 }
 
+/// smoothstep 0→1（蓝本 stepEnvelope / smoothstep01）。
+double dioramaSmoothstep01(double t) {
+  final x = t.clamp(0.0, 1.0);
+  return x * x * (3 - 2 * x);
+}
+
+/// 邻行透明度（蓝本 resolveNeighborLineOpacity，dioramaSceneUnits.ts）：
+/// 唱过行 -1 0.3、-2 0.1；未来行 +1 0.34、+2 0.16、+3 0.06。
+/// 本移植相机朝向 +Z，未来行在相机后方不可见，只挂 -1/-2 两行。
+double dioramaNeighborLineOpacity(int behind) {
+  switch (behind) {
+    case 1:
+      return 0.3;
+    case 2:
+      return 0.1;
+    default:
+      return 0;
+  }
+}
+
+/// 行摆放（蓝本 frameQuaternion，dioramaSceneUnits.ts：TEXT_OFFSET_R=1.8、
+/// TEXT_OFFSET_U=1.2、TEXT_ROLL=0.2、TEXT_YAW=0.16）。
+/// 每行一个确定性随机摆放：roll 让字面斜向透视、offset 让行偏离中线。
+/// 本移植相机不做 look 补偿（全量 offset 会把字推出框），offset 按 0.35
+/// 缩放；yaw 是 3D 偏航，2D 画布上只做 roll。
+({double roll, double offsetR, double offsetU}) dioramaTextPlacement(
+  int lineIndex,
+  int seed,
+) {
+  final rand = math.Random(seed ^ (lineIndex * 0x9E3779B9));
+  return (
+    roll: (rand.nextDouble() - 0.5) * 2 * 0.2,
+    offsetR: (rand.nextDouble() - 0.5) * 2 * 1.8 * 0.35,
+    offsetU: (rand.nextDouble() - 0.5) * 2 * 1.2 * 0.35,
+  );
+}
+
+/// z 包裹：把 z 包进 [min, max) 区间，供隧道流光循环用。
+double dioramaWrapZ(double z, double min, double max) {
+  final span = max - min;
+  if (span <= 0) return z;
+  var v = (z - min) % span;
+  if (v < 0) v += span;
+  return v + min;
+}
+
+/// 灵魂出窍状态（蓝本 dioramaSceneFrame.ts updateDioramaActiveUnits +
+/// dioramaSceneConstants.ts SOUL_*）：
+/// 唱完后 0.5s 内 flightMix 0→1（SOUL_HANDOFF_SECONDS），随后脱离：
+/// 上浮 SOUL_DETACH_LIFT_EM=0.5em、膨胀 SOUL_DETACH_SWELL=0.3、
+/// 透明度 ≤SOUL_MAX_OPACITY=0.6，并在约 1.5s 内淡出。
+/// soulActiveEnabled 默认 false，唱时不贴字，只做唱后脱离。
+({double liftEm, double swell, double alpha}) dioramaSoulState(
+  double sinceSungSec,
+) {
+  final flightMix = dioramaSmoothstep01(sinceSungSec / 0.5);
+  final fade = 1.0 -
+      dioramaSmoothstep01((sinceSungSec - 0.5) / 1.5);
+  return (
+    liftEm: 0.5 * flightMix,
+    swell: 1.0 + 0.3 * flightMix,
+    alpha: 0.6 * flightMix * fade,
+  );
+}
+
+/// 隧道环层（蓝本 dioramaParticleCorridor.ts：半径 7.4 的固定圆柱隧道，
+/// 环沿路径排布）。每环在同一 z 槽上绕轴一圈布点，读出隧道体量。
+/// 返回的点 family 均为 corridor，供流光（flow）按环处理。
+List<DioramaParticle> dioramaBuildTunnelRings({
+  required int count,
+  required int seed,
+  double radius = 7.4,
+  int ringCount = 5,
+}) {
+  const ringZ = [-4.0, 2.0, 8.0, 14.0, 20.0];
+  final n = count.clamp(0, 65536);
+  final perRing = n ~/ ringCount;
+  final particles = <DioramaParticle>[];
+  for (var k = 0; k < ringCount; k++) {
+    for (var i = 0; i < perRing; i++) {
+      final a = (i / perRing) * math.pi * 2 +
+          dioramaRand(seed, k * 17 + i) * 0.1;
+      particles.add(
+        DioramaParticle(
+          base: DioramaVec3(
+            radius * math.cos(a),
+            radius * math.sin(a),
+            ringZ[k % ringZ.length],
+          ),
+          normal: DioramaVec3(math.cos(a), math.sin(a), 0),
+          phase: i / perRing,
+          radius: 0.05,
+          family: DioramaFamily.corridor,
+        ),
+      );
+    }
+  }
+  return particles;
+}
+
+/// 挂在主行后方的邻行（蓝本 LINES_BEHIND=2）：只存绘制所需数据，
+/// 由 widget 每帧按 activeIndex 组装。
+class DioramaNeighborLine {
+  const DioramaNeighborLine({
+    required this.glyphs,
+    required this.depthOffset,
+    required this.alpha,
+    required this.lineIndex,
+  });
+
+  final List<DioramaGlyph> glyphs;
+
+  /// 相对主行的深度偏移（世界单位，行距 8）。
+  final double depthOffset;
+
+  /// 邻行透明度（蓝本 resolveNeighborLineOpacity）。
+  final double alpha;
+
+  final int lineIndex;
+}
+
 // ---------------------------------------------------------------------------
 // 缓存的字形 painter（TextPainter 代替 CanvasTexture）
 // ---------------------------------------------------------------------------
@@ -952,6 +1091,10 @@ class _DioramaStageWidgetState extends State<DioramaStageWidget>
   double _rippleAge = 0;
   int _lastOnsetMs = -1;
   double _lastFrameWallMs = 0;
+
+  // 隧道流光累积（世界单位）：隧道环与环境尘沿 -Z 流向相机，
+  // 速度取蓝本 flowSpeed = 0.3 + sustained*1.25；32 单位一循环。
+  double _flowAccum = 0;
 
   @override
   void initState() {
@@ -1045,6 +1188,9 @@ class _DioramaStageWidgetState extends State<DioramaStageWidget>
     } else {
       _rippleAge += delta;
     }
+    // 隧道流光：蓝本 dioramaParticleModel.ts flowSpeed = 0.3 + sustained*1.25。
+    final flowSpeed = 0.3 + _bassBand.sustained * 1.25;
+    _flowAccum = (_flowAccum + flowSpeed * delta) % 32.0;
   }
 
   @override
@@ -1061,17 +1207,32 @@ class _DioramaStageWidgetState extends State<DioramaStageWidget>
       cameraSpeed: t.d('diorama', 'cameraSpeed', 1.0),
       motionAmount: t.d('diorama', 'motionAmount', 1.0),
       audioReactivity: t.d('diorama', 'audioReactivity', 0.8),
-      particleDensity: t.get<int>('diorama', 'particleDensity', 576),
+      particleDensity: t.get<int>('diorama', 'particleDensity', 900),
       particleScale: t.d('diorama', 'particleScale', 1.0),
       fogNear: t.d('diorama', 'fogNear', 12.0),
       fogFar: t.d('diorama', 'fogFar', 30.0),
       fontPx: t.d('diorama', 'fontPx', 0.62),
       glowEnabled: t.b('diorama', 'glowEnabled', true),
-      soulEnabled: t.b('diorama', 'soulEnabled', false),
+      soulEnabled: t.b('diorama', 'soulEnabled', true),
       soulIntensity: t.d('diorama', 'soulIntensity', 1.0),
       keywordColoringEnabled: t.b('diorama', 'keywordColoringEnabled', true),
     );
     final glyphs = _glyphsFor(activeIndex);
+    // 邻行挂载（蓝本 LINES_BEHIND=2）：唱过行 -1/-2 挂在主行后方，
+    // 透明度按 resolveNeighborLineOpacity（0.3 / 0.1），深度各退 8 单位。
+    // 未来行 +1/+2/+3 在相机后方（本移植相机朝向 +Z），不可见，不挂。
+    final neighborLines = <DioramaNeighborLine>[];
+    for (var j = activeIndex - 1; j >= activeIndex - 2 && j >= 0; j--) {
+      final behind = activeIndex - j;
+      neighborLines.add(
+        DioramaNeighborLine(
+          glyphs: _glyphsFor(j),
+          depthOffset: behind * 8.0,
+          alpha: dioramaNeighborLineOpacity(behind),
+          lineIndex: j,
+        ),
+      );
+    }
     final line = activeIndex >= 0 && activeIndex < lines.length
         ? lines[activeIndex]
         : null;
@@ -1118,6 +1279,10 @@ class _DioramaStageWidgetState extends State<DioramaStageWidget>
             camera: camera,
             particles: _particles(tuning),
             glyphs: glyphs,
+            activeLineIndex: activeIndex,
+            neighborLines: neighborLines,
+            songSeed: widget.stage.songId.hashCode & 0x7fffffff,
+            flowOffset: _flowAccum,
             tuning: tuning,
             theme: theme,
             fontPx: fontPx,
@@ -1144,6 +1309,10 @@ class _DioramaPainter extends CustomPainter {
     required this.camera,
     required this.particles,
     required this.glyphs,
+    required this.activeLineIndex,
+    required this.neighborLines,
+    required this.songSeed,
+    required this.flowOffset,
     required this.tuning,
     required this.theme,
     required this.fontPx,
@@ -1163,6 +1332,10 @@ class _DioramaPainter extends CustomPainter {
   final DioramaCameraPose camera;
   final List<DioramaParticle> particles;
   final List<DioramaGlyph> glyphs;
+  final int activeLineIndex;
+  final List<DioramaNeighborLine> neighborLines;
+  final int songSeed;
+  final double flowOffset;
   final DioramaTuning tuning;
   final FoliaTheme theme;
   final double fontPx;
@@ -1185,10 +1358,14 @@ class _DioramaPainter extends CustomPainter {
   /// 歌词白色）。强制暗色内容配色，让场景在日光模式下也读作暗空间
   /// （日光下全局 common 背景是浅色，会把场景洗白）；保留歌曲 accent
   /// 做唱到高亮。已是暗色主题时原样返回。
+  /// 雾色 = 主题背景色（蓝本 DioramaScene.tsx:404，Fog(bg, 12, 30)）：
+  /// 日光模式的浅底不再强制中性黑，保留色相压暗到 lightness 0.06，
+  /// 封面暖调留下来做暖雾底。
   static FoliaTheme _darkSceneTheme(FoliaTheme theme) {
     if (theme.background.computeLuminance() < 0.5) return theme;
+    final hsl = HSLColor.fromColor(theme.background);
     return theme.copyWith(
-      background: const Color(0xFF0D0D12),
+      background: hsl.withLightness(0.06).toColor(),
       primary: Colors.white,
       secondaryColor: const Color(0xFF71717a),
     );
@@ -1203,7 +1380,19 @@ class _DioramaPainter extends CustomPainter {
       Paint()..color = darkTheme.background,
     );
     _paintParticles(canvas, size, darkTheme);
-    _paintGlyphs(canvas, size, darkTheme);
+    _paintGlyphs(canvas, size, darkTheme, glyphs, lineIndex: activeLineIndex);
+    for (final neighbor in neighborLines) {
+      _paintGlyphs(
+        canvas,
+        size,
+        darkTheme,
+        neighbor.glyphs,
+        depthOffset: neighbor.depthOffset,
+        lineAlpha: neighbor.alpha,
+        lineIndex: neighbor.lineIndex,
+        isActiveLine: false,
+      );
+    }
   }
 
   void _paintParticles(Canvas canvas, Size size, FoliaTheme theme) {
@@ -1229,10 +1418,18 @@ class _DioramaPainter extends CustomPainter {
           ) *
           audioReactivity;
       final displaced = dioramaDisplaceParticle(particle, swell, ripple);
+      // 隧道流光：隧道环与环境尘沿 -Z 流向相机、到近端后包回远端，
+      // 形成连续飞掠感（蓝本 dioramaParticleModel.ts flowTime）。
+      // 形状簇是固定造型，不参与流动。
+      final flowedZ =
+          particle.family == DioramaFamily.corridor ||
+              particle.family == DioramaFamily.pointCloud
+          ? dioramaWrapZ(displaced.z - flowOffset, -8.0, 24.0)
+          : displaced.z;
       final world = DioramaVec3(
         center.x + displaced.x,
         center.y + displaced.y,
-        center.z + displaced.z,
+        center.z + flowedZ,
       );
       final projected = dioramaProject(world, camera, viewport: size);
       if (!projected.visible) continue;
@@ -1260,17 +1457,33 @@ class _DioramaPainter extends CustomPainter {
         radius,
         Paint()..color = color.withValues(alpha: alpha),
       );
-      // 固定 halo（不随能量变 blur），模拟加性辉光层。
-      canvas.drawCircle(
-        Offset(projected.x, projected.y),
-        radius * particleHaloFactor,
-        Paint()..color = color.withValues(alpha: alpha * 0.18),
-      );
+      // 辉光层（蓝本 dioramaParticleMaterials.ts 的独立加性层）：
+      // 只在音频能量到时才亮（alpha ∝ hot），平时只有实心对比盘；
+      // 旧版每点都画固定 halo，整场读成一片大 bokeh。
+      if (hot > 0.12) {
+        canvas.drawCircle(
+          Offset(projected.x, projected.y),
+          (radius * particleHaloFactor).clamp(0.0, 40.0),
+          Paint()
+            ..color = color.withValues(
+              alpha: alpha * 0.2 * ((hot - 0.12) / 0.5).clamp(0.0, 1.0),
+            ),
+        );
+      }
     }
   }
 
-  void _paintGlyphs(Canvas canvas, Size size, FoliaTheme theme) {
-    if (glyphs.isEmpty) return;
+  void _paintGlyphs(
+    Canvas canvas,
+    Size size,
+    FoliaTheme theme,
+    List<DioramaGlyph> lineGlyphs, {
+    double depthOffset = 0.0,
+    double lineAlpha = 1.0,
+    required int lineIndex,
+    bool isActiveLine = true,
+  }) {
+    if (lineGlyphs.isEmpty) return;
     final family = <String>[
       if (customFontFamily != null && customFontFamily!.isNotEmpty)
         customFontFamily!,
@@ -1284,19 +1497,38 @@ class _DioramaPainter extends CustomPainter {
       color: theme.primary,
     );
 
-    final total = glyphs.length;
+    final total = lineGlyphs.length;
     // 蓝本 DIORAMA_HERO_DISTANCE=5.2：相机跟在读头后 5.2 单位。
     // 旧值 18 太远，投影后字只有 ~17px；5.2 处字约 0.62 世界单位高，
     // 在 592px 短边上约 70px。
     const glyphZ = 5.2;
     final fitScale = dioramaGlyphFitScale(total);
-    for (final glyph in glyphs) {
+    // 行摆放（蓝本 frameQuaternion）：每行 roll + 偏离中线，
+    // 整行绕行中心旋转（2D 近似 3D roll）。
+    final placement = dioramaTextPlacement(lineIndex, songSeed);
+    final meanOffset =
+        lineGlyphs.fold<double>(0, (sum, g) => sum + g.offsetInLine(total)) /
+        total;
+    final centerWorld = DioramaVec3(
+      camera.position.x + meanOffset * 2.6 + placement.offsetR,
+      camera.position.y + placement.offsetU,
+      camera.position.z + glyphZ + depthOffset,
+    );
+    final centerProjected =
+        dioramaProject(centerWorld, camera, viewport: size);
+    canvas.save();
+    if (centerProjected.visible) {
+      canvas.translate(centerProjected.x, centerProjected.y);
+      canvas.rotate(placement.roll);
+      canvas.translate(-centerProjected.x, -centerProjected.y);
+    }
+    for (final glyph in lineGlyphs) {
       final sungMix = glyph.sungMixAt(nowMs);
       final offset = glyph.offsetInLine(total);
       final world = DioramaVec3(
-        camera.position.x + offset * 2.6,
-        camera.position.y,
-        camera.position.z + glyphZ,
+        camera.position.x + offset * 2.6 + placement.offsetR,
+        camera.position.y + placement.offsetU,
+        camera.position.z + glyphZ + depthOffset,
       );
       final projected = dioramaProject(world, camera, viewport: size);
       if (!projected.visible) continue;
@@ -1312,16 +1544,23 @@ class _DioramaPainter extends CustomPainter {
         theme,
         keywordColoring: tuning.keywordColoringEnabled,
       );
-      final gradient = dioramaGradientEnergy(sungMix, 0.35);
+      // 唱后多久（秒）：渐变尾迹与灵魂脱离都按它算（旧版写死 0.35，
+      // 渐变永不衰减、唱完的字一直停在 accent 色）。
+      final sinceSungSec =
+          glyph.endMs <= nowMs ? (nowMs - glyph.endMs) / 1000.0 : 0.0;
+      final gradient = dioramaGradientEnergy(sungMix, sinceSungSec);
       final lit = Color.lerp(wordColor, theme.accent, gradient * 0.7) ??
           wordColor;
       // 辉光改 TextStyle.shadows：旧实现用 drawPaint + maskFilter，
       // Paint 默认黑色，先画了一个带模糊的不透明黑矩形（黑条根因）。
+      // 辉光只在主行上（邻行是素面，蓝本 DioramaActiveUnitPlanes 只画主行）。
       final style = baseStyle.copyWith(
         color: lit.withValues(
-          alpha: (0.2 + 0.8 * sungMix) * lyricsOpacity * fog,
+          // 蓝本 UNSUNG_UNIT_OPACITY=0.5、ACTIVE_LINE_OPACITY=0.92
+          // （旧版未唱 0.2，黑底上几乎看不见）。
+          alpha: (0.5 + 0.42 * sungMix) * lyricsOpacity * fog * lineAlpha,
         ),
-        shadows: tuning.glowEnabled && sungMix > 0.01
+        shadows: isActiveLine && tuning.glowEnabled && sungMix > 0.01
             ? <Shadow>[
                 Shadow(
                   color: theme.accent.withValues(
@@ -1337,28 +1576,45 @@ class _DioramaPainter extends CustomPainter {
       final dy = projected.y - painter.height / 2.0;
       final scale = dioramaGlyphScale(projected.scale, fontPx, fitScale);
 
+      // 灵魂出窍（蓝本 dioramaSceneFrame.ts）：唱完后脱离上浮 + 膨胀 +
+      // 淡出，画在主字之下（renderOrder soul 18 < base 19）。
+      // 邻行不画灵魂（蓝本灵魂只挂在主行单元上）。
+      if (isActiveLine && tuning.soulEnabled && sungMix > 0.01) {
+        final soul = dioramaSoulState(sinceSungSec);
+        if (soul.alpha > 0.01) {
+          final soulStyle = baseStyle.copyWith(
+            color: wordColor.withValues(
+              alpha: soul.alpha *
+                  lyricsOpacity *
+                  fog *
+                  lineAlpha *
+                  tuning.soulIntensity,
+            ),
+          );
+          final soulPainter = textCache.painter(glyph.text, soulStyle);
+          final liftPx = soul.liftEm * fontPx * scale;
+          canvas.save();
+          canvas.translate(projected.x, projected.y - liftPx);
+          canvas.scale(scale * soul.swell);
+          canvas.translate(
+            -soulPainter.width / 2.0,
+            -soulPainter.height / 2.0,
+          );
+          soulPainter.paint(canvas, Offset.zero);
+          canvas.restore();
+        }
+      }
+
       canvas.save();
       canvas.translate(projected.x, projected.y);
       canvas.scale(scale);
       canvas.translate(-painter.width / 2.0, -painter.height / 2.0);
-
-      // 灵魂出窍：当前字漂移副本（固定偏移，不随帧抖动）。
-      if (tuning.soulEnabled && sungMix > 0.01) {
-        final soulStyle = baseStyle.copyWith(
-          color: wordColor.withValues(alpha: 0.35 * sungMix * lyricsOpacity),
-        );
-        final soulPainter = textCache.painter(glyph.text, soulStyle);
-        soulPainter.paint(
-          canvas,
-          const Offset(6, -8) * tuning.soulIntensity,
-        );
-      }
-
       painter.paint(canvas, Offset.zero);
       canvas.restore();
       // dx/dy 仅用于调试投影中心，实际以 translate 为准。
       assert(dx.isFinite && dy.isFinite);
     }
+    canvas.restore();
   }
 
   @override

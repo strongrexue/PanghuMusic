@@ -237,6 +237,125 @@ void main() {
     expect(dioramaGradientEnergy(1, 3), 0);
   });
 
+  test('neighbor line opacity follows the blueprint curve', () {
+    expect(dioramaNeighborLineOpacity(1), 0.3);
+    expect(dioramaNeighborLineOpacity(2), 0.1);
+    expect(dioramaNeighborLineOpacity(3), 0);
+    expect(dioramaNeighborLineOpacity(0), 0);
+  });
+
+  test('text placement is deterministic and within blueprint bounds', () {
+    final a = dioramaTextPlacement(3, 42);
+    final b = dioramaTextPlacement(3, 42);
+    expect(a.roll, b.roll);
+    expect(a.offsetR, b.offsetR);
+    expect(a.offsetU, b.offsetU);
+    // roll ±0.2 rad，offset 按 0.35 缩放（蓝本 ±1.8/±1.2）。
+    expect(a.roll.abs(), lessThanOrEqualTo(0.2));
+    expect(a.offsetR.abs(), lessThanOrEqualTo(0.63));
+    expect(a.offsetU.abs(), lessThanOrEqualTo(0.42));
+    // 不同行摆放不同（按行号定种子）。
+    var same = 0;
+    for (var i = 0; i < 20; i++) {
+      if (dioramaTextPlacement(i, 42).roll == a.roll) same++;
+    }
+    expect(same, lessThan(20));
+  });
+
+  test('tunnel rings: radius 7.4, z slots along the path, corridor family', () {
+    final rings = dioramaBuildTunnelRings(count: 115, seed: 7);
+    expect(rings.length, 115);
+    for (final p in rings) {
+      expect(p.family, DioramaFamily.corridor);
+      // x²+y² = 7.4²。
+      expect(
+        p.base.x * p.base.x + p.base.y * p.base.y,
+        closeTo(54.76, 1e-6),
+      );
+      expect([-4.0, 2.0, 8.0, 14.0, 20.0].contains(p.base.z), isTrue);
+    }
+    final again = dioramaBuildTunnelRings(count: 115, seed: 7);
+    expect(again[0].base.x, rings[0].base.x);
+  });
+
+  test('wrapZ cycles into the window', () {
+    expect(dioramaWrapZ(25, -8, 24), closeTo(-7, 1e-9));
+    expect(dioramaWrapZ(-9, -8, 24), closeTo(23, 1e-9));
+    expect(dioramaWrapZ(0, -8, 24), closeTo(0, 1e-9));
+    expect(dioramaWrapZ(24, -8, 24), closeTo(-8, 1e-9));
+  });
+
+  test('soul state: no soul while singing, detach after 0.5s, gone by 2s', () {
+    final atSing = dioramaSoulState(0);
+    expect(atSing.alpha, 0);
+    expect(atSing.liftEm, 0);
+    expect(atSing.swell, 1.0);
+    final half = dioramaSoulState(0.25);
+    expect(half.liftEm, closeTo(0.25, 1e-9));
+    expect(half.swell, closeTo(1.15, 1e-9));
+    expect(half.alpha, closeTo(0.3, 1e-9));
+    final detached = dioramaSoulState(0.5);
+    expect(detached.liftEm, closeTo(0.5, 1e-9));
+    expect(detached.swell, closeTo(1.3, 1e-9));
+    expect(detached.alpha, closeTo(0.6, 1e-9));
+    expect(dioramaSoulState(2.0).alpha, 0);
+    expect(dioramaSoulState(5.0).alpha, 0);
+  });
+
+  test('corridor field now includes the tunnel ring layer', () {
+    final field = dioramaBuildCorridorField(count: 576, seed: 42);
+    expect(field.length, 576);
+    final rings =
+        field.where((p) => p.family == DioramaFamily.corridor).length;
+    expect(rings, greaterThan(100));
+    expect(rings, lessThan(130));
+    // 不再有 torus/rings 族（画面上读成扁平圆环）。
+    final families = field.map((p) => p.family).toSet();
+    expect(families.contains(DioramaFamily.torus), isFalse);
+    expect(families.contains(DioramaFamily.rings), isFalse);
+  });
+
+  test('tuning defaults match the blueprint (soul on, density 900)', () {
+    const tuning = DioramaTuning();
+    expect(tuning.soulEnabled, isTrue);
+    expect(tuning.particleDensity, 900);
+    expect(const DioramaTuning(particleDensity: 1536).safeDensity, 1200);
+    expect(const DioramaTuning(particleDensity: 576).safeDensity, 576);
+  });
+
+  testWidgets('renders neighbor lines on a light theme without crash',
+      (tester) async {
+    final stage = FoliaStageContext(
+      lyrics: KaraokeLyrics([
+        _line(0, 3000, '第一行', const [
+          KaraokeWordTiming(text: '第', startMs: 0, endMs: 1500),
+          KaraokeWordTiming(text: '一', startMs: 1500, endMs: 3000),
+        ]),
+        _line(3000, 6000, '第二行', const [
+          KaraokeWordTiming(text: '第', startMs: 3000, endMs: 4500),
+          KaraokeWordTiming(text: '二', startMs: 4500, endMs: 6000),
+        ]),
+        _line(6000, 9000, '第三行', const [
+          KaraokeWordTiming(text: '第', startMs: 6000, endMs: 7500),
+          KaraokeWordTiming(text: '三', startMs: 7500, endMs: 9000),
+        ]),
+      ]),
+      // 日光浅底：走 _darkSceneTheme 的暖色压暗分支。
+      theme: FoliaTheme.fallback.copyWith(
+        background: FoliaTheme.daylightBackground,
+        primary: FoliaTheme.daylightPrimary,
+      ),
+      analysis: const Stream<AudioAnalysisFrame>.empty(),
+      songId: 'diorama-neighbor-test',
+      positionNow: () => const Duration(milliseconds: 7000),
+      playingNow: () => false,
+    );
+    await tester.pumpWidget(_wrap(stage));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(CustomPaint), findsWidgets);
+  });
+
   testWidgets('renders with envelope and word timing without crash',
       (tester) async {
     const words = [
