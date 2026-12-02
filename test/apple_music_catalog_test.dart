@@ -267,6 +267,153 @@ void main() {
     expect(groups['playlists']?.single.id, 'pl.legacy');
   });
 
+  test('featured playlists merge four storefronts, interleave and dedupe', () async {
+    final paths = <String>[];
+    final catalog = _catalog((request) {
+      paths.add(request.uri.path);
+      final storefront = request.uri.pathSegments[2];
+      return _chartsPlaylistsReply(
+        {
+          'cn': ['pl.cn1', 'pl.shared', 'pl.cn2'],
+          'us': ['pl.us1', 'pl.shared', 'pl.us2'],
+          'jp': ['pl.jp1'],
+          'kr': <String>[],
+        }[storefront]!,
+      );
+    });
+    final page1 = await catalog.featuredPlaylists(page: 1, limit: 3);
+    expect(
+      page1.map((s) => s.id),
+      ['pl.cn1', 'pl.us1', 'pl.jp1'],
+    );
+    final page2 = await catalog.featuredPlaylists(page: 2, limit: 3);
+    expect(
+      page2.map((s) => s.id),
+      ['pl.shared', 'pl.cn2', 'pl.us2'],
+    );
+    expect(await catalog.featuredPlaylists(page: 3, limit: 3), isEmpty);
+    expect(
+      paths.where((p) => p.endsWith('/charts')).toSet(),
+      {
+        '/v1/catalog/cn/charts',
+        '/v1/catalog/us/charts',
+        '/v1/catalog/jp/charts',
+        '/v1/catalog/kr/charts',
+      },
+    );
+  });
+
+  test('featured playlists survive a failing storefront', () async {
+    final catalog = _catalog((request) {
+      if (request.uri.path == '/v1/catalog/kr/charts') {
+        throw StateError('kr down');
+      }
+      final storefront = request.uri.pathSegments[2];
+      return _chartsPlaylistsReply(
+        {
+          'cn': ['pl.cn1'],
+          'us': ['pl.us1'],
+          'jp': ['pl.jp1'],
+        }[storefront]!,
+      );
+    });
+    final items = await catalog.featuredPlaylists(page: 1, limit: 30);
+    expect(
+      items.map((s) => s.id),
+      ['pl.cn1', 'pl.us1', 'pl.jp1'],
+    );
+  });
+
+  test('tag keyword searches playlists and paginates by offset', () async {
+    final queries = <Map<String, String>>[];
+    final catalog = _catalog((request) {
+      expect(request.uri.path, '/v1/catalog/cn/search');
+      queries.add(Map<String, String>.from(request.uri.queryParameters));
+      final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
+      return {
+        'results': {
+          'playlists': {
+            'next': '/v1/catalog/cn/search?offset=${offset + 2}',
+            'data': [
+              for (var i = 0; i < 2; i++)
+                {
+                  'id': 'pl.tag${offset + i}',
+                  'type': 'playlists',
+                  'attributes': {
+                    'name': '标签歌单 ${offset + i}',
+                    'curatorName': 'Apple Music',
+                  },
+                },
+            ],
+          },
+        },
+      };
+    });
+    final page1 = await catalog.searchPlaylists('流行', page: 1, limit: 2);
+    expect(page1.map((s) => s.id), ['pl.tag0', 'pl.tag1']);
+    final page2 = await catalog.searchPlaylists('流行', page: 2, limit: 2);
+    expect(page2.map((s) => s.id), ['pl.tag2', 'pl.tag3']);
+    expect(queries, [
+      {
+        'term': '流行',
+        'types': 'playlists',
+        'limit': '2',
+        'offset': '0',
+      },
+      {
+        'term': '流行',
+        'types': 'playlists',
+        'limit': '2',
+        'offset': '2',
+      },
+    ]);
+  });
+
+  test('AM featured playlists route a keyword tag to search, not charts', () async {
+    final paths = <String>[];
+    final catalog = _catalog((request) {
+      paths.add(request.uri.path);
+      if (request.uri.path.endsWith('/search')) {
+        expect(request.uri.queryParameters['term'], '流行');
+        expect(request.uri.queryParameters['types'], 'playlists');
+        return {
+          'results': {
+            'playlists': {
+              'data': [
+                {
+                  'id': 'pl.tagged',
+                  'type': 'playlists',
+                  'attributes': {
+                    'name': '标签歌单',
+                    'curatorName': 'Apple Music',
+                  },
+                },
+              ],
+            },
+          },
+        };
+      }
+      return _chartsPlaylistsReply(['pl.cn1']);
+    });
+    final api = MusicApi(appleMusic: catalog);
+    final tagged = await api.featuredPlaylists(
+      source: MusicSource.am,
+      page: 1,
+      limit: 30,
+      tagId: 'am_tag_liuxing',
+    );
+    expect(tagged.map((s) => s.id), ['pl.tagged']);
+    expect(paths, ['/v1/catalog/cn/search']);
+    paths.clear();
+    final unfiltered = await api.featuredPlaylists(
+      source: MusicSource.am,
+      page: 1,
+      limit: 30,
+    );
+    expect(unfiltered.map((s) => s.id), ['pl.cn1']);
+    expect(paths.every((p) => p.endsWith('/charts')), isTrue);
+  });
+
   test('audio trait variants keep lossless and hi-res qualities', () async {
     final catalog = _catalog((request) {
       return {
@@ -545,6 +692,27 @@ Map<String, Object> _song(
     'albumName': '专辑',
     'durationInMillis': 297000,
     'audioTraits': traits,
+  },
+};
+
+Map<String, Object?> _chartsPlaylistsReply(List<String> ids) => {
+  'results': {
+    'playlists': [
+      {
+        'chart': 'most-played',
+        'data': [
+          for (final id in ids)
+            {
+              'id': id,
+              'type': 'playlists',
+              'attributes': {
+                'name': '歌单 $id',
+                'curatorName': 'Apple Music',
+              },
+            },
+        ],
+      },
+    ],
   },
 };
 

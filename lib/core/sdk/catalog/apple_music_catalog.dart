@@ -20,7 +20,6 @@ class AppleMusicCatalog {
   static const _webOrigin = 'https://music.apple.com';
   static const _catalogHost = 'amp-api.music.apple.com';
   static const _storefront = 'cn';
-  static const _catalogRoot = '/v1/catalog/$_storefront';
   static const _webUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
@@ -106,17 +105,82 @@ class AppleMusicCatalog {
   }
 
   /// 目录模式的精选歌单：官方最热歌单榜单按页取，无需卡密。
+  /// cn/us/jp/kr 四个店面并行拉榜单再轮询交错、按 id 去重（cn 优先），
+  /// 单店面失败只丢该店面的一份，不拖垮整个精选架。
   Future<List<PlaylistSummary>> featuredPlaylists({
     int page = 1,
     int limit = 30,
   }) async {
     final size = limit.clamp(1, 100);
-    final groups = await charts(types: const {'playlists'}, limit: 100);
-    final items = groups['playlists'] ?? const <PlaylistSummary>[];
+    final lists = await Future.wait([
+      for (final storefront in _featuredStorefronts)
+        _chartsPlaylists(storefront),
+    ]);
+    final merged = _interleavePlaylists(lists);
     final start = (page < 1 ? 0 : page - 1) * size;
-    return start >= items.length
+    return start >= merged.length
         ? const <PlaylistSummary>[]
-        : items.skip(start).take(size).toList();
+        : merged.skip(start).take(size).toList();
+  }
+
+  /// 标签即关键词：歌单搜索，走 catalog search?types=playlists（cn 店面）。
+  /// 与精选歌单的榜单流不同，这里按关键词分页（offset 递增，实测无重叠）。
+  Future<List<PlaylistSummary>> searchPlaylists(
+    String keyword, {
+    int page = 1,
+    int limit = 30,
+  }) async {
+    final result = await search(
+      keyword,
+      SearchCategory.playlists,
+      page,
+      limit,
+    );
+    return [for (final item in result.items) item.summary];
+  }
+
+  /// 精选歌单取榜单的店面集（与 AM 排行榜的国家集一致）。
+  static const _featuredStorefronts = ['cn', 'us', 'jp', 'kr'];
+
+  Future<List<PlaylistSummary>> _chartsPlaylists(String storefront) async {
+    try {
+      final result = await _catalogGet(
+        _catalogUri('charts', {
+          'types': 'playlists',
+          'limit': '100',
+        }, storefront),
+      );
+      final groups = _map(result['results']);
+      return [
+        for (final row in _chartRows(groups['playlists']))
+          if (_summary(row, 'playlists') case final PlaylistSummary summary)
+            summary,
+      ];
+    } catch (_) {
+      return const <PlaylistSummary>[];
+    }
+  }
+
+  /// 四个店面的榜单轮询交错、按 id 去重；cn 在先，重复的歌单保留 cn 那条。
+  static List<PlaylistSummary> _interleavePlaylists(
+    List<List<PlaylistSummary>> lists,
+  ) {
+    final seen = <String>{};
+    final merged = <PlaylistSummary>[];
+    var index = 0;
+    var added = true;
+    while (added) {
+      added = false;
+      for (final list in lists) {
+        if (index < list.length) {
+          added = true;
+          final item = list[index];
+          if (seen.add(item.id)) merged.add(item);
+        }
+      }
+      index++;
+    }
+    return merged;
   }
 
   Future<PlaylistInfo> detail(
@@ -219,8 +283,11 @@ class AppleMusicCatalog {
     return _map(_map(result['results'])[type]);
   }
 
-  static Uri _catalogUri(String path, [Map<String, String>? query]) =>
-      Uri.https(_catalogHost, '$_catalogRoot/$path', query);
+  static Uri _catalogUri(
+    String path, [
+    Map<String, String>? query,
+    String storefront = _storefront,
+  ]) => Uri.https(_catalogHost, '/v1/catalog/$storefront/$path', query);
 
   Future<Map<String, dynamic>> _catalogGet(
     Uri uri, {
