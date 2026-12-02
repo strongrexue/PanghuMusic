@@ -1,10 +1,10 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:panghu_music/core/audio/windows_bass_backend.dart'
-    show isLoopbackPlaybackUri, prefetchLoopbackUriToFile;
-import 'package:path/path.dart' as p;
+    show isLoopbackPlaybackUri, prefetchLoopbackUriToMemory;
 
 void main() {
   test('loopback playback uri matches only local http hosts', () {
@@ -19,7 +19,7 @@ void main() {
         isFalse);
   });
 
-  test('loopback URL is prefetched asynchronously into a chunked .m4a',
+  test('loopback URL is prefetched into memory without touching disk',
       () async {
     final payload = List<int>.generate(2048, (i) => i % 256);
     late final HttpServer server;
@@ -38,16 +38,16 @@ void main() {
 
     final dir = await Directory.systemTemp.createTemp('bass-loopback-test-');
     final uri = Uri.parse('http://127.0.0.1:${server.port}/track.m4a');
-    String? path;
+    final buffer = await prefetchLoopbackUriToMemory(uri);
     try {
-      // The await below must yield to the event loop and let the server reply.
-      path = await prefetchLoopbackUriToFile(uri, tempDir: dir);
-      final bytes = await File(path).readAsBytes();
-      expect(bytes, payload);
-      expect(p.extension(path), '.m4a');
+      // The await above must yield to the event loop and let the server reply.
+      expect(buffer.pointer.asTypedList(buffer.length), payload);
+      expect(buffer.length, payload.length);
       expect(earlyCompleter.isCompleted, isTrue);
+      // Nothing was written to disk: the temp dir stays empty.
+      expect(dir.listSync(), isEmpty);
     } finally {
-      if (path != null && File(path).existsSync()) File(path).deleteSync();
+      buffer.free();
       await server.close();
       dir.deleteSync(recursive: true);
     }

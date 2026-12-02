@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bass_player/bass_player.dart';
 import 'package:ffi/ffi.dart';
@@ -15,28 +16,42 @@ const int _bassAttribVol = 2;
 const int _bassFxDx8Parameq = 7;
 const int _activeStopped = 0;
 
-int _prefetchSeq = 0;
-
 /// Apple Music Windows 音源在 Dart isolate 内开 HttpServer；FFI 同步拉流会卡死
 /// 事件循环，因此仅 loopback http 走异步预下载路线。
 bool isLoopbackPlaybackUri(Uri uri) =>
     uri.scheme == 'http' &&
     (uri.host == '127.0.0.1' || uri.host == 'localhost');
 
-/// 异步把 loopback 音源整首写入系统临时目录的分块 .m4a 文件。
-/// await 期间事件循环空闲，同 isolate 的 HttpServer 可以正常回包。
-Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
+/// In-memory audio buffer for a loopback-prefetched track.
+///
+/// The native allocation stays alive until [free] is called. BASS may read
+/// from it for the whole stream lifetime, so it must only be freed after
+/// BASS_StreamFree — never while the stream is still open.
+final class LoopbackAudioBuffer {
+  LoopbackAudioBuffer(this.pointer, this.length);
+
+  final ffi.Pointer<ffi.Uint8> pointer;
+  final int length;
+
+  bool _freed = false;
+
+  void free() {
+    if (_freed) return;
+    _freed = true;
+    calloc.free(pointer);
+  }
+}
+
+/// Apple Music Windows 音源在 Dart isolate 内开 HttpServer；FFI 同步拉流会卡死
+/// 事件循环，因此仅 loopback http 走异步预下载路线。预下载只放内存，不落盘：
+/// 在线版不把音频写磁盘，播完即弃。
+Future<LoopbackAudioBuffer> prefetchLoopbackUriToMemory(Uri uri) async {
   final client = HttpClient()
     // loopback 请求不能走系统代理：有代理环境下 HttpClient 默认读 http_proxy，
     // 会把 127.0.0.1 也发给代理，代理返回 503，本地流根本收不到请求。
     ..findProxy = (_) => 'DIRECT';
-  final path = p.join(
-    (tempDir ?? Directory.systemTemp).path,
-    'panghu_bass_loopback_${DateTime.now().microsecondsSinceEpoch}_${_prefetchSeq++}.m4a',
-  );
-  final file = File(path);
   unawaited(
-    AppLogger.write('player-load', 'loopback_prefetch_start uri=$uri file=$path'),
+    AppLogger.write('player-load', 'loopback_prefetch_start uri=$uri'),
   );
   try {
     final request = await client.getUrl(uri);
@@ -45,15 +60,11 @@ Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
       await response.drain<void>();
       throw StateError('Loopback audio prefetch failed: HTTP ${response.statusCode}');
     }
-    final sink = file.openWrite();
+    final builder = BytesBuilder(copy: false);
     var written = 0;
-    try {
-      await for (final chunk in response) {
-        sink.add(chunk);
-        written += chunk.length;
-      }
-    } finally {
-      await sink.close();
+    await for (final chunk in response) {
+      builder.add(chunk);
+      written += chunk.length;
     }
     final declared = response.contentLength;
     if (declared >= 0 && declared != written) {
@@ -64,14 +75,13 @@ Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
         ),
       );
     }
-    return path;
-  } catch (_) {
-    if (file.existsSync()) {
-      try {
-        file.deleteSync();
-      } catch (_) {}
+    final bytes = builder.takeBytes();
+    if (bytes.isEmpty) {
+      throw StateError('Loopback audio prefetch failed: empty response');
     }
-    rethrow;
+    final ptr = calloc<ffi.Uint8>(bytes.length);
+    ptr.asTypedList(bytes.length).setAll(0, bytes);
+    return LoopbackAudioBuffer(ptr, bytes.length);
   } finally {
     client.close();
   }
@@ -143,7 +153,7 @@ class WindowsBassBackend implements BassBackend {
   final List<int> _eqFx = <int>[];
   Timer? _watchTimer;
   bool _closed = false;
-  String? _loopbackTempPath;
+  LoopbackAudioBuffer? _loopbackBuffer;
 
   void _bind() {
     _getVersion = _dll.lookupFunction<ffi.Uint32 Function(), int Function()>(
@@ -317,23 +327,17 @@ class WindowsBassBackend implements BassBackend {
       _streamFree(_stream);
       _stream = 0;
     }
-    _deleteLoopbackTempFile();
+    // 流已释放，BASS 不再读这块内存，此时才能 free。
+    _freeLoopbackMemory();
   }
 
-  /// BASS 建流失败时把 loopback 临时文件复制到固定位置并记录结构摘要，
-  /// 便于事后用探针复现（临时文件本身会随 load 失败被删掉）。
-  Future<String> _preserveLoopbackForDiagnostics(int code) async {
-    final source = _loopbackTempPath;
-    if (source == null) return '';
+  /// BASS 建流失败时从内存里的 loopback 音频算结构摘要，便于事后用探针复现。
+  /// 只读内存、不写盘。
+  String _describeLoopbackForDiagnostics(int code) {
+    final buffer = _loopbackBuffer;
+    if (buffer == null) return '';
     try {
-      final file = File(source);
-      if (!file.existsSync()) return '';
-      final bytes = await file.readAsBytes();
-      final dumpPath = p.join(
-        (Directory.systemTemp).path,
-        'panghu_bass_fail_${DateTime.now().millisecondsSinceEpoch}.m4a',
-      );
-      await File(dumpPath).writeAsBytes(bytes, flush: true);
+      final bytes = buffer.pointer.asTypedList(buffer.length);
       final boxes = <String>[];
       var offset = 0;
       while (offset + 8 <= bytes.length && boxes.length < 12) {
@@ -377,25 +381,25 @@ class WindowsBassBackend implements BassBackend {
       unawaited(
         AppLogger.write(
           'player-load',
-          'loopback_fail code=$code bytes=${bytes.length} file=$dumpPath '
+          'loopback_fail code=$code bytes=${bytes.length} '
           'boxes=${boxes.join(',')} tags=${tags.join(',')} head=$hex',
         ),
       );
-      return ' (file=$dumpPath bytes=${bytes.length})';
+      return ' (bytes=${bytes.length})';
     } catch (error) {
       unawaited(
-        AppLogger.write('player-load', 'loopback_fail_dump_error $error'),
+        AppLogger.write('player-load', 'loopback_fail_describe_error $error'),
       );
       return '';
     }
   }
 
-  void _deleteLoopbackTempFile() {
-    final path = _loopbackTempPath;
-    _loopbackTempPath = null;
-    if (path == null) return;
+  void _freeLoopbackMemory() {
+    final buffer = _loopbackBuffer;
+    _loopbackBuffer = null;
+    if (buffer == null) return;
     try {
-      if (File(path).existsSync()) File(path).deleteSync();
+      buffer.free();
     } catch (_) {}
   }
 
@@ -456,28 +460,34 @@ class WindowsBassBackend implements BassBackend {
         _playing = false;
 
         if (isLoopback) {
-          String prefetchedPath;
+          LoopbackAudioBuffer buffer;
           try {
-            prefetchedPath = await prefetchLoopbackUriToFile(uriObj);
+            buffer = await prefetchLoopbackUriToMemory(uriObj);
           } catch (error) {
             _processingState = 'error';
             throw StateError('Loopback audio prefetch failed: $error');
           }
-          // dispose() 可能在 await 期间发生：别把临时文件留在已关闭后端上。
+          // dispose() 可能在 await 期间发生：别把内存留在已关闭后端上。
           if (_closed) {
-            try {
-              if (File(prefetchedPath).existsSync()) {
-                File(prefetchedPath).deleteSync();
-              }
-            } catch (_) {}
+            buffer.free();
             throw StateError('WindowsBassBackend disposed during load');
           }
-          localPath = prefetchedPath;
-          _loopbackTempPath = localPath;
+          _loopbackBuffer = buffer;
         }
 
         int handle;
-        if (isUrl && !isLoopback) {
+        if (isLoopback) {
+          // mem=TRUE：整首在内存里建流，不落盘。BASS 会读这块内存直到流释放，
+          // 所以 buffer 只能在 _freeCurrentStream 里（流释放后）才 free。
+          final buffer = _loopbackBuffer!;
+          handle = _streamCreateFile(
+            1,
+            buffer.pointer.cast<ffi.Void>(),
+            0,
+            buffer.length,
+            0,
+          );
+        } else if (isUrl) {
           final urlPtr = uri.toNativeUtf8();
           try {
             handle = _streamCreateUrl(urlPtr, 0, 0, ffi.nullptr, ffi.nullptr);
@@ -496,9 +506,8 @@ class WindowsBassBackend implements BassBackend {
         if (handle == 0) {
           final code = _errorGetCode();
           _processingState = 'error';
-          final forensic = await _preserveLoopbackForDiagnostics(code);
-          // 包括 loopback 预下载路径在内的临时文件不能残留。
-          _deleteLoopbackTempFile();
+          final forensic = _describeLoopbackForDiagnostics(code);
+          _freeLoopbackMemory();
           throw StateError('BASS stream create failed: code $code$forensic');
         }
         _stream = handle;

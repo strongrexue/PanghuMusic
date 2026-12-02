@@ -36,6 +36,7 @@ import 'player_audio_handler.dart';
 import 'player_models.dart';
 import 'player_session_snapshot.dart';
 import 'player_session_store.dart';
+import 'position_checkpoint_throttle.dart';
 import 'vivo_music_metadata.dart';
 
 export 'player_models.dart';
@@ -52,7 +53,7 @@ PlayerProcessingState _mapProcessingState(BassProcessingState value) =>
 
 const _lyricLoadTimeout = Duration(seconds: 8);
 const _embeddedTagReadTimeout = Duration(seconds: 8);
-const _positionCheckpointInterval = Duration(seconds: 2);
+const _positionCheckpointInterval = Duration(seconds: 10);
 const _stalledPlaybackRecoveryDelay = Duration(seconds: 12);
 const _stallProgressResetThreshold = Duration(seconds: 1);
 const _maxConsecutiveSourceFailureSkips = 10;
@@ -484,6 +485,7 @@ class PlayerController extends StateNotifier<PlayerState>
   final Duration _networkRetryDelay;
   late final List<StreamSubscription<Object?>> _subscriptions;
   Timer? _positionCheckpointTimer;
+  final _checkpointThrottle = PositionCheckpointThrottle();
   Timer? _stallRecoveryTimer;
   Timer? _networkRetryTimer;
   Timer? _nextPrefetchTimer;
@@ -2615,6 +2617,7 @@ class PlayerController extends StateNotifier<PlayerState>
     _queueStoreOperation(() async {
       await _sessionStore.writeSnapshot(snapshot);
       if (checkpoint != null) {
+        _checkpointThrottle.markPersisted(checkpoint);
         await _sessionStore.writeCheckpoint(checkpoint);
       }
     });
@@ -2625,6 +2628,9 @@ class PlayerController extends StateNotifier<PlayerState>
     _positionCheckpointTimer = null;
     final checkpoint = _checkpointForCurrentTrack();
     if (checkpoint == null) return;
+    // 位置没动够 5 秒不写盘：暂停/小幅 seek 后不重复写同一个值。
+    if (!_checkpointThrottle.shouldPersist(checkpoint)) return;
+    _checkpointThrottle.markPersisted(checkpoint);
     _queueStoreOperation(() => _sessionStore.writeCheckpoint(checkpoint));
   }
 
