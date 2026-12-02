@@ -47,7 +47,11 @@ iOS 侧 Apple Music 流：Dart FFI 直调 Temari 静态库（符号链进主程�
   # 链接期没有任何静态引用，链接器会把它们当成无用符号直接丢掉；
   # -u 强制最终链接把这三个符号从 libtemari.a 里拉进主程序二进制。
   # 这项必须落在用户目标（Runner）上，pod 自身的静态归档环节用不上它。
+  # 用 -Wl,-u,_SYM 而非多个 -u：Xcode 合并 OTHER_LDFLAGS 会按 token 去重，
+  # 重复的 -u 被折叠成一个，后面的符号变成裸参数被 ld 当成文件名
+  # （报 No such file or directory: '_tmpl_xxx'）。-Wl, 前缀让三个 token
+  # 各不相同，clang 仍会把它们展开成独立的 ld -u symbol 参数。
   s.user_target_xcconfig = {
-    'OTHER_LDFLAGS' => '$(inherited) -u _tmpl_from_json -u _decrypt_sample_ffi -u _tmpl_destroy'
+    'OTHER_LDFLAGS' => '$(inherited) -Wl,-u,_tmpl_from_json -Wl,-u,_decrypt_sample_ffi -Wl,-u,_tmpl_destroy'
   }
 end
