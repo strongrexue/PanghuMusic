@@ -20,8 +20,8 @@ import '../../core/storage/settings_store.dart';
 ///   0–2x, 1x the tuned look.
 /// - `src/components/visualizer/backgrounds/GyroTiltSettingsCard.tsx`
 ///   + `src/stores/useGyroSettingsStore.ts` — gyro switch (default
-///   on) + gain slider (default 0.4x, 0.2–2.5, step 0.1) + four
-///   per-background toggles (scenes / particles / sonic / machi).
+///   on) + gain slider (default 0.4x, 0.2–2.5, step 0.1) + three
+///   per-background toggles (scenes / particles / sonic).
 ///
 /// Stored in SharedPreferences like SonnetTuning
 /// (`sonnet_tuning.dart`): one JSON string per family, decoded
@@ -174,10 +174,10 @@ final smartBeatSettingsProvider =
 /// Blueprint `gyroTilt.ts`: tilt reads as a small camera offset
 /// (azimuth ±9°, elevation ±8°, 1° dead zone, low-pass filtered).
 /// Our stage camera is 2D, so the tilt becomes an extra
-/// translation (see sonnet_stage.dart); the four per-background
-/// toggles from GyroTiltSettingsCard (scenes / particles / sonic /
-/// machi) have no counterpart here — scenes and machi are
-/// unported styles/backgrounds, the sonic background is unported,
+/// translation (see sonnet_stage.dart); the three per-background
+/// toggles from GyroTiltSettingsCard (scenes / particles / sonic)
+/// have no counterpart here — scenes is an unported
+/// style/background, the sonic background is unported,
 /// and cover particles are not implemented — so they are not
 /// stored at all. The gyro drives the sonnet camera only.
 class GyroTiltSettings {

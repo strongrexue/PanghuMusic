@@ -74,8 +74,6 @@ flutter:
     - assets/images/
     - assets/folia/cappella/avatar/
     - assets/folia/cappella/emo/
-    - assets/folia/jizura/
-    - assets/folia/machi/
     - assets/app_icons/
     - assets/platform_icons/tx.png
     - assets/platform_icons/wy.png
@@ -88,8 +86,6 @@ flutter:
     - shaders/latent_dithering.frag
     - shaders/latent_mesh_gradient.frag
     - shaders/lumiere_light_field.frag
-    - shaders/metaphor_develop.frag
-    - shaders/nebbia_scene.frag
     - shaders/sonnet_glitch.frag
     - shaders/sonnet_post.frag
     - shaders/sonnet_print.frag

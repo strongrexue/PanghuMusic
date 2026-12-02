@@ -179,11 +179,10 @@ void main() {
       expect(find.text('镜头随手机倾斜'), findsOneWidget);
       expect(find.text('倾斜灵敏度'), findsOneWidget);
       expect(find.text('×0.40'), findsOneWidget);
-      // The four per-background toggles have no counterpart here.
+      // The three per-background toggles have no counterpart here.
       expect(find.text('场景'), findsNothing);
       expect(find.text('封面粒子'), findsNothing);
       expect(find.text('音域回响'), findsNothing);
-      expect(find.text('町景'), findsNothing);
     });
 
     testWidgets('turning smart beat on writes the mode', (tester) async {
