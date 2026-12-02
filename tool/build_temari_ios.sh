@@ -71,8 +71,12 @@ done
 # 导出的三个 FFI 符号必须齐全，缺了 Dart 侧 DynamicLibrary.process() 的
 # lookupFunction 当场就找不到符号。nm 对 .a 静态库同样适用。
 for lib in "$DEVICE" "$SIM"; do
+  # 先把 nm 输出读进变量再匹配：grep -q 命中后立即关闭管道，LLVM nm 会报
+  # "Broken pipe" 并非零退出；pipefail 下整条管道被判失败，符号明明存在
+  # 却误报"缺少符号"。2>/dev/null 过滤 compiler_builtins 的 "no symbols"。
+  symbols="$(nm -gU "$lib" 2>/dev/null || true)"
   for sym in tmpl_from_json decrypt_sample_ffi tmpl_destroy; do
-    if ! nm -gU "$lib" | grep -q " _${sym}\$"; then
+    if ! grep -Eq " _${sym}\$" <<< "$symbols"; then
       echo "[error] $lib 缺少符号 $sym"
       exit 1
     fi
