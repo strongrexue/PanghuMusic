@@ -293,9 +293,11 @@ void main() {
     });
 
     test('scramble and blur poses set their placement fields', () {
-      final scramble = _layout(enter: HanabiEnterFx.scramble, nowMs: 1100);
+      // 压缩后入场窗口是 [600, 1000]ms（enterAt = firstSung - 0.4，时长压到 0.4s），
+      // 800ms 是入场中途。
+      final scramble = _layout(enter: HanabiEnterFx.scramble, nowMs: 800);
       expect(scramble.first.scrambleFrame, greaterThanOrEqualTo(0));
-      final zoom = _layout(enter: HanabiEnterFx.zoom, nowMs: 1050);
+      final zoom = _layout(enter: HanabiEnterFx.zoom, nowMs: 800);
       expect(zoom.first.blur, greaterThan(0));
       final dissolve = _layout(exit: HanabiExitFx.dissolve, nowMs: 3600);
       expect(dissolve.first.blur, greaterThanOrEqualTo(0));
@@ -451,10 +453,11 @@ void main() {
     });
 
     test('textMotion modulates displacement but not alpha', () {
+      // 压缩后入场窗口是 [600, 1000]ms，800ms 是入场中途（burst 有位移）。
       final still = layoutHanabiText(
         words: _words(),
         layout: HanabiLayout.center,
-        nowMs: 1000,
+        nowMs: 800,
         size: _size,
         seed: _seed,
         palette: _palette,
@@ -466,7 +469,7 @@ void main() {
       final moving = layoutHanabiText(
         words: _words(),
         layout: HanabiLayout.center,
-        nowMs: 1000,
+        nowMs: 800,
         size: _size,
         seed: _seed,
         palette: _palette,
@@ -532,6 +535,139 @@ void main() {
         paint(withoutShadow).where((o) => o.layer == 'shadow'),
         isEmpty,
       );
+    });
+
+    test('two-line center row spacing is a full pitch (blueprint layout.ts)', () {
+      // Blueprint: each row takes half a line pitch before it and half after
+      // it, so adjacent baselines sit a full pitch apart. With emphasis 0
+      // every word scales to 1, so every glyph is fontPx and the blueprint
+      // spacing is exactly fontPx * lineHeight (1.38).
+      final glyphs = _layout(
+        layout: HanabiLayout.center,
+        emphasis: 0,
+        words: _words(const ['花火花火花火', '花火花火花火']),
+        nowMs: 2800,
+      );
+      final rows = <int, List<HanabiGlyphPlacement>>{};
+      for (final g in glyphs) {
+        (rows[g.row] ??= <HanabiGlyphPlacement>[]).add(g);
+      }
+      expect(rows.length, 2, reason: 'expected exactly two rows');
+      final sortedRows = rows.keys.toList()..sort();
+      double meanY(int row) {
+        final list = rows[row]!;
+        return list
+                .map((g) => (g.basePosition ?? g.position).dy)
+                .reduce((a, b) => a + b) /
+            list.length;
+      }
+
+      final thick = glyphs
+          .map((g) => g.baseSize)
+          .reduce((a, b) => a > b ? a : b);
+      final expected = thick * 1.38;
+      final spacing = meanY(sortedRows[1]) - meanY(sortedRows[0]);
+      expect(
+        spacing,
+        greaterThanOrEqualTo(0.9 * expected),
+        reason: 'row spacing $spacing < 0.9 x blueprint $expected',
+      );
+    });
+
+    test('vertical-split columns do not overlap', () {
+      // Blueprint layout.ts: chunks alternate into right/left columns a full
+      // pitch apart (pitch = thick * lineHeight), interlocked vertically.
+      final glyphs = _layout(
+        layout: HanabiLayout.verticalSplit,
+        emphasis: 0,
+        words: _words(const ['花火', 'はなび', '夏']),
+        nowMs: 2800,
+      );
+      expect(glyphs, isNotEmpty);
+      // Split glyphs into the two columns at the largest gap in sorted x.
+      final sorted = glyphs.toList()
+        ..sort(
+          (a, b) => (a.basePosition ?? a.position)
+              .dx
+              .compareTo((b.basePosition ?? b.position).dx),
+        );
+      var splitAt = 1;
+      var largestGap = 0.0;
+      for (var i = 1; i < sorted.length; i++) {
+        final gap = (sorted[i].basePosition ?? sorted[i].position).dx -
+            (sorted[i - 1].basePosition ?? sorted[i - 1].position).dx;
+        if (gap > largestGap) {
+          largestGap = gap;
+          splitAt = i;
+        }
+      }
+      final colA = sorted.sublist(0, splitAt);
+      final colB = sorted.sublist(splitAt);
+      expect(colA, isNotEmpty);
+      expect(colB, isNotEmpty);
+      // Horizontal extent of a column: glyph centers plus half a glyph.
+      List<double> extent(List<HanabiGlyphPlacement> col) {
+        var lo = double.infinity;
+        var hi = double.negativeInfinity;
+        for (final g in col) {
+          final x = (g.basePosition ?? g.position).dx;
+          final half = g.baseSize * 0.5;
+          if (x - half < lo) lo = x - half;
+          if (x + half > hi) hi = x + half;
+        }
+        return <double>[lo, hi];
+      }
+
+      final a = extent(colA);
+      final b = extent(colB);
+      expect(
+        a[1] <= b[0] || b[1] <= a[0],
+        isTrue,
+        reason: 'vertical-split columns overlap: A $a B $b',
+      );
+    });
+
+    test('scatter word-block bounding boxes do not overlap', () {
+      // Blueprint layout.ts: chunks are split into rows by aabbW and placed
+      // left-to-right with gaps and enough row pitch for the jitter, so no
+      // two word blocks share screen space.
+      final glyphs = _layout(
+        layout: HanabiLayout.scatter,
+        emphasis: 0,
+        nowMs: 2800,
+      );
+      expect(glyphs, isNotEmpty);
+      // Bounding box per word, from settled positions and glyph size.
+      final boxes = <int, List<double>>{};
+      for (final g in glyphs) {
+        final p = g.basePosition ?? g.position;
+        final hx = g.baseSize * 0.55;
+        final hy = g.baseSize * 0.6;
+        final box = boxes[g.word] ??= <double>[
+          double.infinity,
+          double.infinity,
+          double.negativeInfinity,
+          double.negativeInfinity,
+        ];
+        if (p.dx - hx < box[0]) box[0] = p.dx - hx;
+        if (p.dy - hy < box[1]) box[1] = p.dy - hy;
+        if (p.dx + hx > box[2]) box[2] = p.dx + hx;
+        if (p.dy + hy > box[3]) box[3] = p.dy + hy;
+      }
+      final ids = boxes.keys.toList()..sort();
+      for (var i = 0; i < ids.length; i++) {
+        for (var j = i + 1; j < ids.length; j++) {
+          final a = boxes[ids[i]]!;
+          final b = boxes[ids[j]]!;
+          final overlapX = a[0] < b[2] - 1.0 && b[0] < a[2] - 1.0;
+          final overlapY = a[1] < b[3] - 1.0 && b[1] < a[3] - 1.0;
+          expect(
+            overlapX && overlapY,
+            isFalse,
+            reason: 'scatter word blocks ${ids[i]} $a and ${ids[j]} $b overlap',
+          );
+        }
+      }
     });
   });
   _poseTests();

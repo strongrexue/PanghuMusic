@@ -1722,42 +1722,12 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   }
 
   // --- flow + nine layout branches ------------------------------------------
-  final chunks = <List<int>>[];
-  if (layout == HanabiLayout.scatter || layout == HanabiLayout.verticalSplit) {
-    var current = <int>[];
-    for (final run in bestRuns) {
-      for (final u in run) {
-        current.add(u);
-        if (units[u].glyphs.length > 2 ||
-            !units[u].glyphs.every(
-              (gi) => glyphs[gi].char.runes.every(
-                (r) => r >= 0x3040 && r <= 0x30FF,
-              ),
-            )) {
-          chunks.add(current);
-          current = <int>[];
-        }
-      }
-    }
-    if (current.isNotEmpty) chunks.add(current);
-    if (chunks.isEmpty) chunks.add(List<int>.generate(units.length, (i) => i));
-    bestRuns = chunks;
-  }
+  // Blueprint: layout.ts layoutText. flow() places one run in row-local
+  // (s, n) coordinates; each layout branch then maps (s, n) to (x, y).
 
-  var cursorY = 0.0;
-  var cursorX = 0.0;
-  final columnTops = <double>[];
-  final columnEnds = <double>[];
-  final columnXs = <double>[];
-
-  for (var rowIndex = 0; rowIndex < bestRuns.length; rowIndex++) {
-    final run = bestRuns[rowIndex];
-    final L = runLength(run);
-    final thick = runThickness(run);
-    final rotated =
-        layout == HanabiLayout.vertical || layout == HanabiLayout.verticalSplit;
-
-    // place along s/n first
+  /// Place one run (a list of unit indices) in row-local coordinates.
+  /// Returns the glyphs in order; sets each glyph's [s], [n] and [row].
+  List<_LG> flowRun(List<int> run, double thick, int rowIndex, bool rotated) {
     var s = 0.0;
     var stepIndex = 0;
     var lastWord = -1;
@@ -1777,139 +1747,348 @@ List<HanabiGlyphPlacement> layoutHanabiText({
         if (!g.blank) stepIndex++;
         g.s = s + g.advancePx / 2;
         g.n = settle + stair;
+        g.row = rowIndex;
         placed.add(g);
         s += g.advancePx;
       }
       if (r + 1 < run.length) s += gaps[u];
     }
+    return placed;
+  }
 
-    final chunkExtra = layout == HanabiLayout.scatter
-        ? .8 + rng.next() * .5
-        : 1.0;
-    final chunkRot = layout == HanabiLayout.scatter
-        ? (rng.next() - .5) * .16
-        : 0.0;
-    final gapAfter = layout == HanabiLayout.scatter
-        ? fontPx * (.35 + rng.next() * .8)
-        : 0.0;
-    final jitter = layout == HanabiLayout.scatter ? rng.next() * 2 - 1 : 0.0;
-
-    double x0 = -L / 2;
-    if (layout == HanabiLayout.left) {
-      x0 = 0;
-    } else if (layout == HanabiLayout.right) {
-      x0 = -L;
-    } else if (layout == HanabiLayout.stagger) {
-      final side = rowIndex % 2 == 0 ? -1.0 : 1.0;
-      final amp = fontPx * (.9 + rng.next() * .6);
-      final room = (bestFit >= 0 ? (rw - L) / 2 : 0);
-      x0 = -L / 2 + side * math.max(amp, room * .9);
-    }
-
-    final radius0 = math.max(L / 1.3, rw * .62);
-    final R = math.max(
-      radius0 - thick * pitch * .5 - rowIndex * thick * pitch,
-      L / 2.6,
+  /// Glyph box in the glyph's own rotated frame (blueprint layout.ts measure).
+  void finishGlyph(_LG g, bool rotated) {
+    final uprightBox = rotated && g.upright;
+    g.boxW = math.max(
+      0.01,
+      uprightBox
+          ? g.size * 1.12
+          : (g.angle == 0
+                ? g.advancePx
+                : g.advancePx * math.cos(g.angle).abs()),
     );
-    final centerY = radius0;
+    g.boxH = math.max(0.01, uprightBox ? g.advancePx : g.size * 1.12);
+  }
 
-    var colX = 0.0;
-    var top = 0.0;
-    if (layout == HanabiLayout.verticalSplit) {
-      final side = rowIndex % 2 == 0 ? .5 : -.5;
-      top = columnTops.isEmpty
-          ? -rh / 2
-          : math.max(
-              columnTops.last + columnEnds.last * .5,
-              (columnEnds.length >= 2
-                      ? columnEnds[columnEnds.length - 2]
-                      : -rh / 2) +
-                  fontPx * .2,
-            );
-      colX = cursorX + side * pitch - pitch * .5;
-      columnTops.add(top);
-      columnEnds.add(L);
-      columnXs.add(colX);
+  // --- chunks (blueprint layout.ts chunkUnits) -------------------------------
+  // 自由摆放（scatter / vertical-split）的块：单个假名粘到前一块上（块不超过 5 个字）。
+  final chunks = <List<int>>[];
+  if (layout == HanabiLayout.scatter || layout == HanabiLayout.verticalSplit) {
+    for (var u = 0; u < units.length; u++) {
+      if (units[u].space) continue;
+      final last = chunks.isEmpty ? null : chunks.last;
+      final isSingleKana = units[u].glyphs.length == 1 &&
+          glyphs[units[u].glyphs.first].char.runes.every(
+                (r) => r >= 0x3040 && r <= 0x30FF,
+              );
+      final lastLength = last == null
+          ? 0
+          : last.fold<int>(0, (sum, ui) => sum + units[ui].glyphs.length);
+      if (last != null && isSingleKana && lastLength < 5) {
+        last.add(u);
+      } else {
+        chunks.add(<int>[u]);
+      }
     }
+    if (chunks.isEmpty) {
+      chunks.add(List<int>.generate(units.length, (i) => i));
+    }
+  }
 
-    for (final g in placed) {
-      g.row = rowIndex;
-      switch (layout) {
-        case HanabiLayout.center:
-        case HanabiLayout.left:
-        case HanabiLayout.right:
-        case HanabiLayout.stagger:
+  var cursorY = 0.0;
+  var cursorX = 0.0;
+
+  if (layout == HanabiLayout.center ||
+      layout == HanabiLayout.left ||
+      layout == HanabiLayout.right ||
+      layout == HanabiLayout.stagger ||
+      layout == HanabiLayout.diagonal ||
+      layout == HanabiLayout.arc ||
+      layout == HanabiLayout.vertical) {
+    // Blueprint: each row takes half a line pitch before it and half after
+    // it, so neighbouring baselines sit a full pitch apart.
+    final isVertical = layout == HanabiLayout.vertical;
+    final isArc = layout == HanabiLayout.arc;
+    final longest = bestRuns.fold<double>(
+      0.0,
+      (m, run) => math.max(m, runLength(run)),
+    );
+    final radius0 = math.max(longest / 1.3, rw * .62);
+    final staggerAmp = layout == HanabiLayout.stagger
+        ? fontPx * (0.9 + rng.next() * 0.6)
+        : 0.0;
+    var depth = 0.0; // arc radial depth
+    for (var rowIndex = 0; rowIndex < bestRuns.length; rowIndex++) {
+      final run = bestRuns[rowIndex];
+      final L = runLength(run);
+      final thick = runThickness(run);
+      if (rowIndex > 0) {
+        if (isArc) {
+          depth += thick * pitch * 0.5;
+        } else if (isVertical) {
+          cursorX -= thick * pitch * 0.5;
+        } else {
+          cursorY += thick * pitch * 0.5;
+        }
+      }
+      final placed = flowRun(run, thick, rowIndex, isVertical);
+      double x0 = -L / 2;
+      if (layout == HanabiLayout.left) {
+        x0 = 0;
+      } else if (layout == HanabiLayout.right) {
+        x0 = -L;
+      } else if (layout == HanabiLayout.stagger) {
+        final room = math.max(0.0, (longest - L) / 2);
+        final side = rowIndex % 2 == 0 ? -1.0 : 1.0;
+        x0 = -L / 2 +
+            side *
+                math.max(staggerAmp, room * 0.9) *
+                (bestRuns.length == 1 ? 0 : 1);
+      }
+      final R = isArc ? math.max(radius0 - depth, longest / 2.6) : 0.0;
+      final colX = isVertical ? cursorX : 0.0;
+      for (final g in placed) {
+        if (isVertical) {
+          g.x = colX - g.n;
+          g.y = g.s;
+          g.angle = math.pi / 2;
+          g.rotation = g.upright ? 0 : math.pi / 2;
+        } else if (isArc) {
+          final a = (g.s - L / 2) / R;
+          final r = R - g.n;
+          g.x = r * math.sin(a);
+          g.y = radius0 - r * math.cos(a);
+          g.angle = a;
+          g.rotation = a;
+        } else {
           g.x = x0 + g.s;
           g.y = cursorY + g.n;
           if (layout == HanabiLayout.diagonal) {
             g.y += (g.x - (x0 + L / 2)) * math.tan(slope);
             g.advancePx /= math.cos(slope);
             g.angle = slope;
-            g.rotation = slope * .3;
+            g.rotation = slope * 0.3;
           }
-          break;
-        case HanabiLayout.diagonal:
-          g.x = x0 + g.s;
-          g.y = cursorY + g.n + (g.x - (x0 + L / 2)) * math.tan(slope);
-          g.advancePx /= math.cos(slope);
-          g.angle = slope;
-          g.rotation = slope * .3;
-          break;
-        case HanabiLayout.arc:
-          final a = (g.s - L / 2) / R;
-          final r = R - g.n;
-          g.x = r * math.sin(a);
-          g.y = centerY - r * math.cos(a);
-          g.angle = a;
-          g.rotation = a;
-          break;
-        case HanabiLayout.vertical:
-          g.x = colX - g.n;
-          g.y = cursorY + g.s;
-          g.angle = math.pi / 2;
-          g.rotation = g.upright ? 0 : math.pi / 2;
-          break;
-        case HanabiLayout.verticalSplit:
-          g.x = colX - g.n;
-          g.y = top + g.s;
-          g.angle = math.pi / 2;
-          g.rotation = g.upright ? 0 : math.pi / 2;
-          break;
-        case HanabiLayout.scatter:
-          final lx = g.s * chunkExtra - L * chunkExtra / 2;
-          final ly = g.n * chunkExtra;
-          final cos = math.cos(chunkRot);
-          final sin = math.sin(chunkRot);
-          final rx = lx * cos - ly * sin;
-          final ry = lx * sin + ly * cos;
-          g.x = rx + jitter * fontPx * 1.2;
-          g.y = ry + cursorY + gapAfter * rowIndex;
-          g.size *= chunkExtra;
-          g.advancePx *= chunkExtra;
-          g.angle = chunkRot;
-          g.rotation = chunkRot;
-          break;
+        }
+        finishGlyph(g, isVertical);
       }
-
-      final uprightBox = rotated && g.upright;
-      g.boxW = math.max(
-        0.01,
-        uprightBox
-            ? g.size * 1.12
-            : (g.angle == 0
-                  ? g.advancePx
-                  : g.advancePx * math.cos(g.angle).abs()),
+      if (isArc) {
+        depth += thick * pitch * 0.5;
+      } else if (isVertical) {
+        cursorX -= thick * pitch * 0.5;
+      } else {
+        cursorY += thick * pitch * 0.5;
+      }
+    }
+  } else if (layout == HanabiLayout.scatter) {
+    // --- scatter: split chunks into lines by aabbW (blueprint layout.ts) ---
+    // 词块大小不一、散落在文字区里，但保持阅读顺序：先把词块分成几行，
+    // 行内左右排布、上下随机错开、各自微微倾斜；行距留够错开的余量。
+    final pad = params.padding * fontPx;
+    final n = chunks.length;
+    final extra = List<double>.generate(n, (_) => .8 + rng.next() * .5);
+    final rotations =
+        List<double>.generate(n, (_) => (rng.next() - .5) * .16);
+    final gapsAfter = List<double>.generate(
+      n,
+      (_) => fontPx * (.35 + rng.next() * .8),
+    );
+    final jitterRand =
+        List<double>.generate(n, (_) => rng.next() * 2 - 1);
+    final dimsW = <double>[];
+    final dimsH = <double>[];
+    for (var k = 0; k < n; k++) {
+      final w = runLength(chunks[k]) * extra[k] + pad * 2;
+      final h = runThickness(chunks[k]) *
+              extra[k] *
+              (1.12 + params.stairStep * 4) +
+          pad * 2;
+      final c = math.cos(rotations[k]).abs();
+      final s = math.sin(rotations[k]).abs();
+      dimsW.add(w * c + h * s);
+      dimsH.add(w * s + h * c);
+    }
+    // Choose the row count that fits best (blueprint: try 1..min(4, n)).
+    var scatterRows = <List<int>>[];
+    var bestScore = double.negativeInfinity;
+    for (var r = 1; r <= math.min(4, n); r++) {
+      final pseudoUnits = List<_Unit>.generate(
+        n,
+        (k) => _Unit(<int>[], false)..length = dimsW[k],
       );
-      g.boxH = math.max(0.01, uprightBox ? g.advancePx : g.size * 1.12);
+      final sg = List<double>.generate(
+        n,
+        (k) => k > 0 ? gapsAfter[k - 1] : 0.0,
+      );
+      final sp = List<double>.filled(n, 0.0);
+      final rowsOf = _runsFromCuts(
+        pseudoUnits,
+        _partitionRuns(pseudoUnits, sg, sp, r),
+      );
+      if (rowsOf.isEmpty) continue;
+      final widths = rowsOf.map((row) {
+        var sum = 0.0;
+        for (var i = 0; i < row.length; i++) {
+          sum += dimsW[row[i]];
+          if (i > 0) sum += gapsAfter[row[i] - 1];
+        }
+        return sum;
+      }).toList();
+      final heights = rowsOf.map((row) {
+        var m = 0.0;
+        for (final k in row) {
+          m = math.max(m, dimsH[k]);
+        }
+        return m * 1.5;
+      }).toList();
+      final fit = math.min(
+        1.0,
+        math.min(
+          rw / math.max(widths.reduce(math.max), 1e-6),
+          rh / math.max(heights.fold(0.0, (a, b) => a + b), 1e-6),
+        ),
+      );
+      final score = fit +
+          (n >= 3 && rowsOf.length >= 2 ? .08 : 0) +
+          (rowsOf.length == math.min(3, n) ? .04 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        scatterRows = rowsOf;
+      }
+    }
+    if (scatterRows.isEmpty) {
+      scatterRows = <List<int>>[List<int>.generate(n, (i) => i)];
+    }
+    final rowHeights = scatterRows.map((row) {
+      var m = 0.0;
+      for (final k in row) {
+        m = math.max(m, dimsH[k]);
+      }
+      return m;
+    }).toList();
+    final rowWidths = scatterRows.map((row) {
+      var sum = 0.0;
+      for (var i = 0; i < row.length; i++) {
+        sum += dimsW[row[i]];
+        if (i > 0) sum += gapsAfter[row[i] - 1];
+      }
+      return sum;
+    }).toList();
+    final widest = rowWidths.fold(0.0, math.max);
+    var scatterY = 0.0;
+    for (var r = 0; r < scatterRows.length; r++) {
+      final row = scatterRows[r];
+      final rowH = rowHeights[r];
+      final jitter = rowH * .22;
+      if (r > 0) {
+        scatterY += rowHeights[r - 1] / 2 +
+            rowH / 2 +
+            (rowHeights[r - 1] * .22 + jitter) +
+            fontPx * .1;
+      }
+      final slack = math.max(0.0, widest - rowWidths[r]);
+      var scatterX = -rowWidths[r] / 2 +
+          (rng.next() - .5) *
+              (slack + fontPx * 1.2) *
+              (scatterRows.length > 1 ? 1 : 0);
+      for (var i = 0; i < row.length; i++) {
+        final k = row[i];
+        if (i > 0) scatterX += gapsAfter[k - 1];
+        final chunk = chunks[k];
+        final thick = runThickness(chunk);
+        final placed = flowRun(chunk, thick, k, false);
+        final aabbW = dimsW[k];
+        final aabbH = dimsH[k];
+        final cx = scatterX + aabbW / 2;
+        final cy = scatterY +
+            jitterRand[k] * (jitter + (rowH - aabbH) * .5);
+        scatterX += aabbW;
+        final L = runLength(chunk) * extra[k];
+        final angle = rotations[k];
+        final cosA = math.cos(angle);
+        final sinA = math.sin(angle);
+        for (final g in placed) {
+          final lx = g.s * extra[k] - L / 2;
+          final ly = g.n * extra[k];
+          g.x = cx + lx * cosA - ly * sinA;
+          g.y = cy + lx * sinA + ly * cosA;
+          g.size *= extra[k];
+          g.advancePx *= extra[k];
+          g.angle = angle;
+          g.rotation = angle;
+          finishGlyph(g, false);
+        }
+      }
+    }
+  } else if (layout == HanabiLayout.verticalSplit) {
+    // --- vertical-split: two interlocked columns (blueprint layout.ts) -----
+    // 块交替落在右 / 左两列（右列先），纵向互相咬合；太长时分成几组两列，从右往左排。
+    final lengths = chunks.map(runLength).toList();
+    double estimateGroups(int groupCount) {
+      final per = (chunks.length / groupCount).ceil();
+      var m = 1.0;
+      for (var g = 0; g < groupCount; g++) {
+        var sum = 0.0;
+        for (var i = g * per;
+            i < math.min((g + 1) * per, chunks.length);
+            i++) {
+          sum += lengths[i] * 0.6;
+        }
+        m = math.max(m, sum);
+      }
+      return m;
     }
 
-    if (rotated) {
-      cursorX += thick * pitch * .5;
-    } else {
-      cursorY += thick * pitch * .5;
+    var groups = 1;
+    while (groups < 3 &&
+        estimateGroups(groups) > rh &&
+        chunks.length > groups * 2) {
+      groups += 1;
     }
-    if (layout == HanabiLayout.verticalSplit) {
-      cursorX += pitch * .5;
+    final per = math.max(1, (chunks.length / groups).ceil());
+    var vsCursorX = 0.0;
+    var runIndex = 0;
+    for (var g = 0; g < groups; g++) {
+      final members = chunks.sublist(
+        g * per,
+        math.min((g + 1) * per, chunks.length),
+      );
+      if (members.isEmpty) continue;
+      final memberLengths = lengths.sublist(
+        g * per,
+        math.min((g + 1) * per, chunks.length),
+      );
+      final thick = members.map(runThickness).fold(0.0, math.max);
+      final vsPitch = thick * params.lineHeight;
+      if (g > 0) vsCursorX -= vsPitch * 1.1;
+      final tops = <double>[];
+      final ends = <double>[];
+      for (var k = 0; k < members.length; k++) {
+        final chunk = members[k];
+        final side = k % 2 == 0 ? 0.5 : -0.5;
+        var top = 0.0;
+        if (k >= 1) {
+          top = math.max(top, tops[k - 1] + memberLengths[k - 1] * 0.5);
+        }
+        if (k >= 2) {
+          top = math.max(top, ends[k - 2] + fontPx * 0.2);
+        }
+        tops.add(top);
+        ends.add(top + memberLengths[k]);
+        final colX = vsCursorX +
+            side * vsPitch * (members.length > 1 ? 1 : 0) -
+            vsPitch * 0.5;
+        final placed = flowRun(chunk, thick, runIndex, true);
+        for (final gg in placed) {
+          gg.x = colX - gg.n;
+          gg.y = top + gg.s;
+          gg.angle = math.pi / 2;
+          gg.rotation = gg.upright ? 0 : math.pi / 2;
+          finishGlyph(gg, true);
+        }
+        runIndex += 1;
+      }
+      vsCursorX -= vsPitch;
     }
   }
 
@@ -1973,7 +2152,7 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   final ranks = _enterOrder(enter, glyphs.length, seed);
   final firstSung = times.reduce(math.min);
   final lastSungEnd = ends.reduce(math.max);
-  final enterDur = kHanabiEnterDuration[enter] ?? .5;
+  var enterDur = kHanabiEnterDuration[enter] ?? .5;
   final boundary = math.min(firstSung, lastSungEnd);
   var enterAt = boundary - .4;
   final maxRank = ranks.isEmpty ? 0 : ranks.reduce(math.max);
@@ -1988,6 +2167,12 @@ List<HanabiGlyphPlacement> layoutHanabiText({
       final ratio = math.max(0, available) /
           math.max(enterStep * maxRank + enterDur, 1e-6);
       enterStep *= ratio;
+      enterDur = math.max(0.1, enterDur * ratio);
+      if (enterStep * maxRank + enterDur > available) {
+        enterStep = maxRank > 0
+            ? _clamp(enterStep, 0, math.max(0, available - enterDur) / maxRank)
+            : 0;
+      }
     }
   }
   final exitAt = lastSungEnd + .12;
