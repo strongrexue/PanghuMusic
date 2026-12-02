@@ -1,5 +1,6 @@
 import '../models/enums.dart';
 import '../models/leaderboard_info.dart';
+import 'internal/leaderboard_catalog_am.dart';
 import 'internal/leaderboard_catalog_kg.dart';
 import 'internal/leaderboard_catalog_kw.dart';
 import 'internal/leaderboard_catalog_mg.dart';
@@ -18,6 +19,7 @@ List<LeaderboardSummary> leaderboardCatalogFor(MusicSource source) {
     MusicSource.wy => wyLeaderboards,
     MusicSource.mg => mgLeaderboards,
     MusicSource.qs => qsLeaderboards,
-    MusicSource.am || MusicSource.all => const <LeaderboardSummary>[],
+    MusicSource.am => amLeaderboards,
+    MusicSource.all => const <LeaderboardSummary>[],
   };
 }

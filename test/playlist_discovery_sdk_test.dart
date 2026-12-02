@@ -456,6 +456,86 @@ void main() {
       expect(detail.tracks, hasLength(101));
       expect(detail.totalTracks, 101);
     });
+
+    test('exposes Apple Music country Hot Songs in the directory', () {
+      final boards = leaderboardCatalogFor(MusicSource.am);
+      expect(
+        boards.map((board) => board.boardId),
+        ['cn', 'us', 'kr', 'jp'],
+      );
+      expect(
+        boards.map((board) => board.name),
+        ['中国热歌榜', '美国热歌榜', '韩国热歌榜', '日本热歌榜'],
+      );
+      expect(
+        boards.map((board) => board.id),
+        ['am__cn', 'am__us', 'am__kr', 'am__jp'],
+      );
+      expect(boards.every((board) => board.source == MusicSource.am), isTrue);
+      expect(
+        boards.map((board) => board.key).toSet(),
+        hasLength(boards.length),
+      );
+    });
+
+    test('maps Apple Music RSS Hot Songs tracks', () async {
+      String? requestedUrl;
+      final detail = await LeaderboardSdk.get(
+        source: MusicSource.am,
+        boardId: 'cn',
+        maxTracks: 2,
+        jsonLoader: (url, {headers}) async {
+          requestedUrl = url;
+          return _appleRssFixture;
+        },
+      );
+
+      expect(
+        requestedUrl,
+        'https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/2/songs.json',
+      );
+      expect(detail.name, '中国热歌榜');
+      expect(detail.source, MusicSource.am);
+      expect(detail.creator, 'Apple Music');
+      // Items missing an id or a name are skipped.
+      expect(detail.tracks, hasLength(2));
+      final first = detail.tracks[0];
+      expect(first.name, '我不难过');
+      expect(first.singer, '孙燕姿');
+      expect(first.meta.songId, '255921025');
+      expect(first.source, MusicSource.am);
+      expect(first.meta.albumName, '未完成');
+      expect(first.meta.qualitys.map((item) => item.type), [
+        Quality.flac,
+        Quality.k320,
+      ]);
+      expect(
+        first.meta.picUrl,
+        'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/24/fc/1d/24fc1d3e-b37f-968f-3d21-880edc8f8d79/mzi.ybwydvjn.jpg/400x400bb.jpg',
+      );
+      // A 100x109 artwork upscales to 400x400 the same way.
+      expect(detail.tracks[1].name, '晴天');
+      expect(
+        detail.tracks[1].meta.picUrl,
+        contains('/400x400bb.jpg'),
+      );
+      expect(detail.coverUrl, first.meta.picUrl);
+      expect(detail.trackCount, 2);
+    });
+
+    test('defaults an unknown Apple Music board country to cn', () async {
+      String? requestedUrl;
+      await LeaderboardSdk.get(
+        source: MusicSource.am,
+        boardId: 'xx',
+        maxTracks: 5,
+        jsonLoader: (url, {headers}) async {
+          requestedUrl = url;
+          return _appleRssFixture;
+        },
+      );
+      expect(requestedUrl, contains('/api/v2/cn/music/most-played/'));
+    });
   });
 
   group('playlist cover normalization', () {
@@ -559,6 +639,31 @@ void main() {
         Quality.flac,
         Quality.k320,
       ]);
+    });
+
+    test('bang_info track prefers album cover over artist photo', () {
+      // Real bang_info items carry both `pic` (album cover) and
+      // `artistPic` (headshot); the track card must show the album cover.
+      final track = KwPlaylistAdapter.parseTrack({
+        'id': 668801544,
+        'name': '慌啥子嘛(赵本山版)',
+        'artist': '赵本山',
+        'album': '慌啥子嘛 (赵本山版)',
+        'albumId': 107468365,
+        'duration': 189,
+        'artistPic':
+            'http://star.kuwo.cn/star/starheads/120/33/15/4018043889.jpg',
+        'pic':
+            'http://img1.kuwo.cn/star/albumcover/300/s4s55/27/258803629.jpg',
+        'pic300':
+            'http://img1.kuwo.cn/star/albumcover/300/s4s55/27/258803629.jpg',
+        'minfo': 'level:ff,bitrate:2000,format:flac,size:39.7Mb',
+      });
+      expect(track, isNotNull);
+      expect(
+        track!.meta.picUrl,
+        'https://img1.kuwo.cn/star/albumcover/300/s4s55/27/258803629.jpg',
+      );
     });
 
     test('maps Kugou metadata, songs and hashes', () async {
@@ -759,6 +864,41 @@ const _qqLeaderboardFixture = {
         },
       ],
     },
+  },
+};
+
+/// Apple Music RSS feed shape (rss.marketingtools.apple.com), sampled from
+/// the live CN feed: results carry the adamId, name, artist, album and a
+/// 100x100 artwork; no duration. The last two items are invalid and must
+/// be skipped.
+const _appleRssFixture = {
+  'feed': {
+    'title': '热门歌曲排行',
+    'country': 'cn',
+    'results': [
+      {
+        'id': '255921025',
+        'name': '我不难过',
+        'artistName': '孙燕姿',
+        'collectionName': '未完成',
+        'artworkUrl100':
+            'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/24/fc/1d/24fc1d3e-b37f-968f-3d21-880edc8f8d79/mzi.ybwydvjn.jpg/100x100bb.jpg',
+        'releaseDate': '2003-01-10',
+        'url': 'https://music.apple.com/cn/album/%E6%88%91%E4%B8%8D%E9%9A%BE%E8%BF%87/255920420?i=255921025',
+      },
+      {
+        'id': '535824738',
+        'name': '晴天',
+        'artistName': '周杰伦',
+        'collectionName': '叶惠美',
+        'artworkUrl100':
+            'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/45/8a/e4/458ae484-dc8b-5683-ce04-8d2948346462/JAY.jpg/100x109bb.jpg',
+        'releaseDate': '2003-07-31',
+        'url': 'https://music.apple.com/cn/album/%E6%99%B4%E5%A4%A9/535824700?i=535824738',
+      },
+      {'id': '999', 'artistName': '无名'},
+      {'name': '无ID', 'artistName': '无名'},
+    ],
   },
 };
 

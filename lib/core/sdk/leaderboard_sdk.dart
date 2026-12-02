@@ -126,7 +126,11 @@ class LeaderboardSdk {
         load: jsonLoader ?? SdkHttp.getJson,
       ),
       MusicSource.qs => _getQs(board, maxTracks: maxTracks),
-      MusicSource.am => throw UnsupportedError('Apple Music 暂不支持排行榜'),
+      MusicSource.am => _getAm(
+        board,
+        maxTracks: maxTracks,
+        load: jsonLoader ?? SdkHttp.getJson,
+      ),
       MusicSource.all => throw Exception('排行榜不支持“全部”音源'),
     };
   }
@@ -173,6 +177,79 @@ class LeaderboardSdk {
     // The detail reply carries the platform's own title, blurb and cover; the
     // local directory only knows the id.
     return QsSdk.leaderboard(board.boardId, maxTracks: maxTracks);
+  }
+
+  /// Apple Music Hot Songs for one storefront, from the public Apple Music
+  /// RSS feed (rss.marketingtools.apple.com) — the same source LX's 榜单速递
+  /// uses. No developer token or card needed; the boardId is the storefront
+  /// country code. The feed carries no duration, so tracks have no interval
+  /// (same as LX, which leaves it blank for RSS songs).
+  static Future<PlaylistInfo> _getAm(
+    LeaderboardSummary board, {
+    required int? maxTracks,
+    required SdkJsonLoader load,
+  }) async {
+    final country = _normalizeAppleCountry(board.boardId);
+    final limit = _limit(maxTracks, fallback: 100, maximum: 100);
+    final body = await load(
+      'https://rss.marketingtools.apple.com/api/v2/$country/music/most-played/$limit/songs.json',
+    );
+    final feed = body is Map ? body['feed'] : null;
+    final results = feed is Map
+        ? (feed['results'] as List? ?? const [])
+        : const [];
+    final tracks = results
+        .whereType<Map>()
+        .map(_parseAmRssTrack)
+        .whereType<MusicInfo>()
+        .toList(growable: false);
+    return PlaylistInfo(
+      id: board.boardId,
+      name: board.name,
+      source: MusicSource.am,
+      tracks: tracks,
+      coverUrl: tracks.isNotEmpty ? tracks.first.meta.picUrl : null,
+      creator: 'Apple Music',
+      trackCount: tracks.length,
+    );
+  }
+
+  static String _normalizeAppleCountry(String code) {
+    const supported = {'cn', 'us', 'jp', 'kr', 'hk', 'tw', 'gb'};
+    final normalized = code.trim().toLowerCase();
+    return supported.contains(normalized) ? normalized : 'cn';
+  }
+
+  static MusicInfo? _parseAmRssTrack(Map item) {
+    final id = _text(item['id']);
+    final name = _text(item['name']);
+    if (id == null || name == null || name.isEmpty) return null;
+    return buildMusicInfo(
+      name: name,
+      singer: _text(item['artistName']) ?? '',
+      source: MusicSource.am,
+      songId: id,
+      // The RSS feed carries no audio traits, so claim the AM ladder below
+      // Hi-Res (ceru has no Hi-Res variant); the resolver falls back to
+      // 320k if FLAC fails, and the cross-platform switch takes over.
+      qualitys: const [
+        QualityOption(type: Quality.flac),
+        QualityOption(type: Quality.k320),
+      ],
+      albumName: _text(item['collectionName']) ?? '',
+      picUrl: _upscaleAppleArtwork(_text(item['artworkUrl100'])),
+    );
+  }
+
+  /// RSS artwork is 100x100 (sometimes 100x109); the feed's own 400x400
+  /// variant is the same file at a bigger size. Mirrors LX's upscale.
+  static String? _upscaleAppleArtwork(String? url) {
+    if (url == null) return null;
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return null;
+    return trimmed
+        .replaceFirst(RegExp(r'/\d+x\d+bb\.'), '/400x400bb.')
+        .replaceFirst('http:', 'https:');
   }
 
   static Future<PlaylistInfo> _getTx(
