@@ -106,6 +106,9 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
         isCancelled: isCancelled,
         shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
         selection: _appleMusicSelection,
+        allowCrossPlatform: allowCrossPlatform,
+        crossPlatformSearch: _crossPlatformSearch,
+        crossPlatformResolver: this,
       );
     }
     final sourceState = await _ref.read(musicSourceControllerProvider.future);

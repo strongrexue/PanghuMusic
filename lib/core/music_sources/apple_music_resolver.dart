@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:bass_player/bass_player.dart' show BassPlayerException;
 
+import '../api/music_api.dart';
 import '../models/apple_music_service.dart';
 import '../models/enums.dart';
 import '../models/music_info.dart';
@@ -16,6 +17,8 @@ import '../sdk/catalog/ceru_apple_music_client.dart';
 import '../sdk/catalog/ikun_apple_music_client.dart';
 import '../services/app_logger.dart';
 import '../storage/apple_music_card_store.dart';
+import 'cross_platform_matcher.dart';
+import 'music_source_controller.dart';
 import 'music_source_models.dart';
 import 'music_url_resolver.dart';
 
@@ -23,6 +26,16 @@ final _ikunSource = _sourceRecord(AppleMusicService.ikun);
 final _ceruSource = _sourceRecord(AppleMusicService.ceru);
 const _logScope = 'music-source-apple';
 const _ceruRetryTimeout = Duration(seconds: 10);
+
+/// Bound on a single Apple prepare. Successful prepares finish in well
+/// under a second (normal playback sounds within 1s); the known
+/// unplayable-FLAC failure takes ~3.3s to surface, so a 2s bound cuts it
+/// off while leaving 2x headroom for slow networks. A timed-out prepare
+/// is treated exactly like a prepare failure (cross-platform switch,
+/// then the next Apple quality). There is no per-stage progress signal
+/// from the prepare (onTimings only fires when it completes or throws),
+/// so the timeout is the only fail-fast available here.
+const _prepareTimeout = Duration(seconds: 2);
 const _mediaCacheTtl = Duration(minutes: 5);
 const _failedQualityCacheTtl = Duration(hours: 12);
 const _consumerFailureCacheTtl = Duration(minutes: 10);
@@ -185,6 +198,95 @@ Future<Quality> highestAppleMusicQuality(
       Quality.flac;
 }
 
+/// Finds the best same-song match on another enabled platform for an
+/// Apple Music track, reusing the shared matcher (same scoring and
+/// tie-break as the regular cross-platform switch). Never throws;
+/// returns null when there is no match or the search fails.
+Future<MusicInfo?> _findAppleCrossPlatformMatch(
+  Ref ref,
+  MusicInfo music,
+  CrossPlatformSearch? crossPlatformSearch,
+) async {
+  try {
+    final sourceState = await ref.read(musicSourceControllerProvider.future);
+    final candidates = [
+      for (final source in kCrossPlatformSourceOrder)
+        if (source != music.source &&
+            sourceState.enabledFor(source).isNotEmpty)
+          source,
+    ];
+    if (candidates.isEmpty) return null;
+    final search =
+        crossPlatformSearch ??
+        (String keyword) async {
+          final response = await ref.read(musicApiProvider).searchMusic(
+                keyword: keyword,
+                source: MusicSource.all,
+                page: 1,
+                limit: 8,
+              );
+          return response.list;
+        };
+    return await findCrossPlatformMatch(
+      search: search,
+      music: music,
+      candidateSources: candidates,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Resolves a cross-platform match on its own platform, starting at the
+/// requested quality so the new platform degrades on its own ladder
+/// (no nested switch). Returns null when the match cannot be resolved.
+/// The result carries the matched track so the player follows it
+/// (source pill, lyrics, switch toast) exactly like the regular
+/// cross-platform switch.
+///
+/// [resolver] is the regular resolver passed in by the caller: reading
+/// `musicUrlResolverProvider` from inside `useAppleMusic` would be a
+/// self-dependency (the resolver itself calls `useAppleMusic`).
+Future<MusicSourceFallbackResult<T>?> _resolveAppleCrossPlatformMatch<T>(
+  MusicUrlResolver resolver, {
+  required MusicInfo music,
+  required Quality quality,
+  required MusicInfo matched,
+  required MusicSourceUrlConsumer<T> use,
+  required MusicSourceRecord source,
+  bool Function()? isCancelled,
+  bool Function(Object error)? shouldFallbackOnConsumerError,
+}) async {
+  if (isCancelled?.call() ?? false) {
+    throw const MusicSourceFallbackCancelledException();
+  }
+  await AppLogger.write(
+    _logScope,
+    'cross-platform match ${music.source.code}:${music.id} '
+    '-> ${matched.source.code}:${matched.id} ${matched.name}',
+  );
+  try {
+    final inner = await resolver.useFirstAvailable<T>(
+      music: matched,
+      quality: quality,
+      use: use,
+      excludedSourceIds: const <String>{},
+      isCancelled: isCancelled,
+      shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
+    );
+    return MusicSourceFallbackResult<T>(
+      source: inner.source,
+      value: inner.value,
+      attemptedSourceIds: [source.id, ...inner.attemptedSourceIds],
+      music: matched,
+    );
+  } on MusicSourceFallbackCancelledException {
+    rethrow;
+  } on MusicSourceFallbackException {
+    return null;
+  }
+}
+
 Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
   Ref ref, {
   required MusicInfo music,
@@ -194,6 +296,9 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
   bool Function()? isCancelled,
   bool Function(Object)? shouldFallbackOnConsumerError,
   Future<AppleMusicService>? selection,
+  bool allowCrossPlatform = false,
+  CrossPlatformSearch? crossPlatformSearch,
+  MusicUrlResolver? crossPlatformResolver,
 }) async {
   final (:service, :card) = await _playbackAccess(ref, selection);
   final source = service == AppleMusicService.ikun ? _ikunSource : _ceruSource;
@@ -217,6 +322,37 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
           failed.expiresAt.isAfter(DateTime.now())
       ? failed.successorIndex
       : kAppleMusicQualities.indexOf(normalized);
+  final normalizedIndex = kAppleMusicQualities.indexOf(normalized);
+  var crossPlatformAttempted = false;
+  Future<MusicInfo?>? pendingCrossPlatformMatch;
+  Future<MusicInfo?> crossPlatformMatch() {
+    return pendingCrossPlatformMatch ??= _findAppleCrossPlatformMatch(
+      ref,
+      music,
+      crossPlatformSearch,
+    );
+  }
+
+  // The requested quality was already proven unplayable (failure cache),
+  // so don't spend a prepare on the downgrade: try another platform's
+  // copy first.
+  if (allowCrossPlatform && startIndex > normalizedIndex) {
+    crossPlatformAttempted = true;
+    final matched = await crossPlatformMatch();
+    if (matched != null && crossPlatformResolver != null) {
+      final switched = await _resolveAppleCrossPlatformMatch<T>(
+        crossPlatformResolver,
+        music: music,
+        quality: quality,
+        matched: matched,
+        use: use,
+        source: source,
+        isCancelled: isCancelled,
+        shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
+      );
+      if (switched != null) return switched;
+    }
+  }
   for (final candidate in kAppleMusicQualities.skip(startIndex)) {
     if (isCancelled?.call() ?? false) {
       throw const MusicSourceFallbackCancelledException();
@@ -304,6 +440,15 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
       stage = 'prepare';
       elapsed.reset();
       unawaited(AppLogger.write(_logScope, '${stage}_start $attempt'));
+      // Start the cross-platform search in parallel with the prepare, so
+      // a prepare failure doesn't pay the search time on top of it.
+      // Only for the requested quality; a downgrade candidate just
+      // falls through.
+      if (allowCrossPlatform &&
+          !crossPlatformAttempted &&
+          candidate == normalized) {
+        unawaited(crossPlatformMatch());
+      }
       final random = Random.secure();
       final id = List.generate(
         24,
@@ -340,7 +485,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
           onTimings: (timings) => preparationTimings = timings,
         ),
         cancelled.future,
-      ]).timeout(const Duration(seconds: 95));
+      ]).timeout(_prepareTimeout);
       cancellation.cancel();
       if (isCancelled?.call() ?? false) {
         throw const MusicSourceFallbackCancelledException();
@@ -416,6 +561,32 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
           error: safeError,
         ),
       );
+      // Platform-first: the requested quality just failed at prepare, so
+      // try the same song on another enabled platform before degrading
+      // to the next Apple quality. Only once. A successful switch
+      // returns early, so the failure cache below is not written for
+      // it — the next play retries the Apple quality and switches
+      // again instead of pinning the downgrade to 320k.
+      if (!crossPlatformAttempted &&
+          stage == 'prepare' &&
+          candidate == normalized &&
+          allowCrossPlatform) {
+        crossPlatformAttempted = true;
+        final matched = await crossPlatformMatch();
+        if (matched != null && crossPlatformResolver != null) {
+          final switched = await _resolveAppleCrossPlatformMatch<T>(
+            crossPlatformResolver,
+            music: music,
+            quality: quality,
+            matched: matched,
+            use: use,
+            source: source,
+            isCancelled: isCancelled,
+            shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
+          );
+          if (switched != null) return switched;
+        }
+      }
       final transient = error is CeruRequestException &&
           (error.isReceiveTimeout || error.stopsQualityFallback);
       if (stage == 'consumer') {

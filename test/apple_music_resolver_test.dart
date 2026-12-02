@@ -12,11 +12,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:panghu_music/core/api/music_api.dart';
 import 'package:panghu_music/core/models/apple_music_service.dart';
 import 'package:panghu_music/core/models/enums.dart';
+import 'package:panghu_music/core/models/music_info.dart';
+import 'package:panghu_music/core/models/music_url.dart';
 import 'package:panghu_music/core/models/online_collection_kind.dart';
 import 'package:panghu_music/core/models/search_category.dart';
 import 'package:panghu_music/core/music_sources/apple_music_resolver.dart';
+import 'package:panghu_music/core/music_sources/cross_platform_matcher.dart';
 import 'package:panghu_music/core/music_sources/music_source_controller.dart';
 import 'package:panghu_music/core/music_sources/music_source_models.dart';
+import 'package:panghu_music/core/music_sources/music_source_runtime.dart';
+import 'package:panghu_music/core/music_sources/music_source_store.dart';
 import 'package:panghu_music/core/music_sources/music_url_resolver.dart';
 import 'package:panghu_music/core/sdk/catalog/apple_music_catalog.dart';
 import 'package:panghu_music/core/sdk/catalog/ceru_apple_music_client.dart';
@@ -48,6 +53,9 @@ void main() {
     String? service,
     bool hasIkun = true,
     bool hasCeru = false,
+    List<MusicSourceRecord>? crossPlatformRecords,
+    MusicSourceRuntime? crossPlatformRuntime,
+    CrossPlatformSearch? crossPlatformSearch,
   }) async {
     SharedPreferences.setMockInitialValues({'apple_music_service': ?service});
     final prefs = await SharedPreferences.getInstance();
@@ -60,7 +68,29 @@ void main() {
         ceruAppleMusicCardProvider.overrideWith(
           () => _Card(hasCeru ? 'fixture-ceru' : null),
         ),
-        musicSourceControllerProvider.overrideWith(_NoJsSources.new),
+        if (crossPlatformRecords != null)
+          musicSourceControllerProvider.overrideWith(
+            () => _StaticSourceController(
+              MusicSourceState(
+                records: List.unmodifiable(crossPlatformRecords),
+                enabledIds: List.unmodifiable(
+                  crossPlatformRecords.map((record) => record.id),
+                ),
+              ),
+            ),
+          )
+        else
+          musicSourceControllerProvider.overrideWith(_NoJsSources.new),
+        if (crossPlatformRecords != null)
+          musicSourceStoreProvider.overrideWithValue(
+            _MemorySourceStore(prefs),
+          ),
+        if (crossPlatformRuntime != null)
+          musicSourceRuntimeProvider.overrideWithValue(crossPlatformRuntime),
+        if (crossPlatformSearch != null)
+          musicUrlResolverProvider.overrideWith(
+            (ref) => LocalMusicUrlResolver(ref, null, crossPlatformSearch),
+          ),
         if (dio != null)
           appleMusicCatalogProvider.overrideWithValue(AppleMusicCatalog(dio)),
         if (dio != null)
@@ -694,6 +724,181 @@ void main() {
       prepared.complete('http://127.0.0.1:12345/late.m4a');
     },
   );
+
+  test(
+    'Apple flac prepare failure switches to another platform instead of 320k',
+    () async {
+      if (Platform.isWindows) return;
+      final requested = <String>[];
+      var prepares = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') return null;
+            if (prepares++ == 0) {
+              throw PlatformException(code: 'APPLE_STREAM', message: '音频准备失败');
+            }
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final runtime = _FakeCrossPlatformRuntime({
+        'qq-plugin': const MusicUrl(
+          url: 'https://qq.example.com/track.flac',
+          type: Quality.flac,
+        ),
+      });
+      final ref = await container(
+        dio: _mediaDio(requested),
+        crossPlatformRecords: [_qqRecord()],
+        crossPlatformRuntime: runtime,
+        crossPlatformSearch: (_) async => [_qqMatch()],
+      );
+      final seen = <MusicInfo>[];
+      final result = await ref
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<Quality>(
+            music: _song,
+            quality: Quality.flac,
+            allowCrossPlatform: true,
+            use: (source, url, music) async {
+              seen.add(music);
+              expect(source.id, 'qq-plugin');
+              expect(url.type, Quality.flac);
+              return url.type!;
+            },
+          );
+      // 320k was never tried: the switch replaced the downgrade.
+      expect(requested, ['flac']);
+      expect(result.music, isNotNull);
+      expect(result.music!.source, MusicSource.tx);
+      expect(result.music!.name, '歌曲');
+      expect(seen, hasLength(1));
+      expect(seen.single.source, MusicSource.tx);
+      expect(result.value, Quality.flac);
+      expect(runtime.calls, ['qq-plugin:flac']);
+    },
+  );
+
+  test(
+    'Apple flac prepare failure without a match falls back to 320k',
+    () async {
+      if (Platform.isWindows) return;
+      final requested = <String>[];
+      var prepares = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') return null;
+            if (prepares++ == 0) {
+              throw PlatformException(code: 'APPLE_STREAM', message: '音频准备失败');
+            }
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final runtime = _FakeCrossPlatformRuntime({});
+      final ref = await container(
+        dio: _mediaDio(requested),
+        crossPlatformRecords: [_qqRecord()],
+        crossPlatformRuntime: runtime,
+        crossPlatformSearch: (_) async => const <MusicInfo>[],
+      );
+      final result = await ref
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<Quality>(
+            music: _song,
+            quality: Quality.flac,
+            allowCrossPlatform: true,
+            use: (_, url, music) async {
+              expect(music.source, MusicSource.am);
+              expect(url.type, Quality.k320);
+              await url.release!();
+              return url.type!;
+            },
+          );
+      expect(requested, ['flac', '320k']);
+      expect(result.music, isNull);
+      expect(result.value, Quality.k320);
+      expect(runtime.calls, isEmpty);
+    },
+  );
+
+  test(
+    'Apple flac prepare timeout switches to another platform',
+    () async {
+      if (Platform.isWindows) return;
+      final requested = <String>[];
+      final prepared = Completer<String>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') return null;
+            return prepared.future;
+          });
+      final runtime = _FakeCrossPlatformRuntime({
+        'qq-plugin': const MusicUrl(
+          url: 'https://qq.example.com/track.flac',
+          type: Quality.flac,
+        ),
+      });
+      final ref = await container(
+        dio: _mediaDio(requested),
+        crossPlatformRecords: [_qqRecord()],
+        crossPlatformRuntime: runtime,
+        crossPlatformSearch: (_) async => [_qqMatch()],
+      );
+      final stopwatch = Stopwatch()..start();
+      final result = await ref
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<Quality>(
+            music: _song,
+            quality: Quality.flac,
+            allowCrossPlatform: true,
+            use: (_, url, music) async {
+              expect(music.source, MusicSource.tx);
+              return url.type!;
+            },
+          );
+      // The hanging prepare is cut off by the 2s bound instead of the
+      // old 95s one, so the switch lands in ~2s, not ~95s.
+      expect(stopwatch.elapsedMilliseconds, lessThan(10000));
+      expect(requested, ['flac']);
+      expect(result.music, isNotNull);
+      expect(result.music!.source, MusicSource.tx);
+      expect(result.value, Quality.flac);
+    },
+  );
+
+  test(
+    'Apple flac success does not switch platforms even when a match exists',
+    () async {
+      if (Platform.isWindows) return;
+      final requested = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') return null;
+            return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
+          });
+      final runtime = _FakeCrossPlatformRuntime({});
+      final ref = await container(
+        dio: _mediaDio(requested),
+        crossPlatformRecords: [_qqRecord()],
+        crossPlatformRuntime: runtime,
+        crossPlatformSearch: (_) async => [_qqMatch()],
+      );
+      final result = await ref
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<Quality>(
+            music: _song,
+            quality: Quality.flac,
+            allowCrossPlatform: true,
+            use: (_, url, music) async {
+              expect(music.source, MusicSource.am);
+              expect(url.type, Quality.flac);
+              await url.release!();
+              return url.type!;
+            },
+          );
+      expect(requested, ['flac']);
+      expect(result.music, isNull);
+      expect(result.value, Quality.flac);
+      expect(runtime.calls, isEmpty);
+    },
+  );
 }
 
 class _Card extends AppleMusicCardStore {
@@ -713,6 +918,81 @@ class _NoJsSources extends MusicSourceController {
   @override
   Future<MusicSourceState> build() async =>
       const MusicSourceState(records: [], enabledIds: []);
+}
+
+class _StaticSourceController extends MusicSourceController {
+  _StaticSourceController(this.initialState);
+
+  final MusicSourceState initialState;
+
+  @override
+  Future<MusicSourceState> build() async => initialState;
+}
+
+class _MemorySourceStore extends MusicSourceStore {
+  _MemorySourceStore(super.preferences);
+
+  @override
+  Future<String> readScript(String id) async => 'script:$id';
+}
+
+class _FakeCrossPlatformRuntime extends MusicSourceRuntime {
+  _FakeCrossPlatformRuntime(this.responses)
+    : super(Dio(), channel: const MethodChannel('test/fake-apple-xp-runtime'));
+
+  final Map<String, Object> responses;
+  final List<String> calls = [];
+
+  @override
+  Future<MusicUrl> resolveWithSource({
+    required MusicSourceRecord record,
+    required String script,
+    required MusicInfo music,
+    required Quality quality,
+  }) async {
+    calls.add('${record.id}:${quality.code}');
+    final response =
+        responses['${record.id}:${quality.code}'] ?? responses[record.id];
+    if (response is MusicUrl) return response;
+    throw response ?? StateError('missing response');
+  }
+
+  @override
+  Future<void> disposeRuntime() async {}
+}
+
+MusicSourceRecord _qqRecord() {
+  return MusicSourceRecord(
+    id: 'qq-plugin',
+    name: 'qq-plugin',
+    description: '',
+    author: 'test',
+    homepage: '',
+    version: '1',
+    origin: 'test',
+    importedAt: DateTime.utc(2026, 7, 31),
+    updatedAt: DateTime.utc(2026, 7, 31),
+    capabilities: {
+      MusicSource.tx: [Quality.hires, Quality.flac, Quality.k320],
+    },
+  );
+}
+
+/// The QQ copy of the AM fixture song. Same name/singer (and no duration
+/// on either side, so the duration gate is skipped) so the matcher
+/// scores it; a different id/source so the switch is visible.
+MusicInfo _qqMatch() {
+  return buildMusicInfo(
+    name: '歌曲',
+    singer: '歌手',
+    source: MusicSource.tx,
+    songId: 'qq-123',
+    qualitys: const [
+      QualityOption(type: Quality.hires),
+      QualityOption(type: Quality.flac),
+      QualityOption(type: Quality.k320),
+    ],
+  );
 }
 
 Dio _mediaDio(List<String> requested) => Dio()
