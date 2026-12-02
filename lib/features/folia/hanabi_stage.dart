@@ -1229,6 +1229,7 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
         tilt: profile.tilt,
         hardShadow: profile.hardShadow,
         outline: profile.outline,
+        blockStyle: scene.blockStyle,
         region: (
           cx: profile.region.cx,
           cy: profile.region.cy,
@@ -1327,8 +1328,6 @@ class _HanabiStageWidgetState extends State<HanabiStageWidget>
     // 全丢了，正是「歌词出现方式不对」的根因。走 paintHanabiGlyphs。
     final glyphPainter = _HanabiGlyphPainter(
       glyphs: glyphs,
-      shadowColor: palette.ink,
-      outlineColor: palette.ink,
       glowColor: palette.glow,
     );
 
@@ -1572,14 +1571,10 @@ class _HanabiSkyGradientPainter extends CustomPainter {
 class _HanabiGlyphPainter extends CustomPainter {
   const _HanabiGlyphPainter({
     required this.glyphs,
-    this.shadowColor,
-    this.outlineColor,
     this.glowColor,
   });
 
   final List<text_layout.HanabiGlyphPlacement> glyphs;
-  final Color? shadowColor;
-  final Color? outlineColor;
   final Color? glowColor;
 
   @override
@@ -1587,18 +1582,13 @@ class _HanabiGlyphPainter extends CustomPainter {
     text_layout.paintHanabiGlyphs(
       canvas,
       glyphs: glyphs,
-      shadowColor: shadowColor,
-      outlineColor: outlineColor,
       glowColor: glowColor,
     );
   }
 
   @override
   bool shouldRepaint(_HanabiGlyphPainter old) =>
-      old.glyphs != glyphs ||
-      old.shadowColor != shadowColor ||
-      old.outlineColor != outlineColor ||
-      old.glowColor != glowColor;
+      old.glyphs != glyphs || old.glowColor != glowColor;
 }
 
 /// 单元级满屏网点 + 左缘竖排胶片（蓝本 compose：画面空着也一直上升）。

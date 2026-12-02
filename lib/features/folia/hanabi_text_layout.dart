@@ -129,6 +129,8 @@ class HanabiGlyphPlacement {
     this.shadowScaleY = 1,
     this.shadowAlpha = 0,
     this.outline = true,
+    this.outlineTint,
+    this.shadowTint,
     this.layoutAngle = 0,
     this.enterStartMs = 0,
     this.landedMs = 0,
@@ -200,6 +202,13 @@ class HanabiGlyphPlacement {
   /// (blueprint lyricText.ts:275: `outline: spec.outline && entry.fat`).
   /// Defaults to true so legacy placements keep the old behavior.
   final bool outline;
+
+  /// Blueprint lyricText.ts:255-258 — per-glyph outline/shadow tints.
+  /// outlineTint is the paper color or the first block color; shadowTint
+  /// is the block behind the glyph darkened 42%. Null keeps the painter's
+  /// global colors (legacy placements built without the layout).
+  final Color? outlineTint;
+  final Color? shadowTint;
 
   /// Layout direction / per-glyph absolute timing used by reveal and tests.
   final double layoutAngle;
@@ -1573,6 +1582,12 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   // the shot's preset says so (spec.outline). Default true keeps existing
   // callers/tests unchanged.
   bool outline = true,
+  // Blueprint blocks.colorOf(index): the color of the block drawn behind
+  // each glyph, used for the per-glyph outline/shadow tints
+  // (lyricText.ts:255-258). The stage passes the shot's block style so the
+  // layout resolves it with the same grouping hanabiBlockSpecs uses; when
+  // omitted every glyph falls back to the first block color.
+  String? blockStyle,
   ({double cx, double cy, double w, double h})? region,
 }) {
   if (words.isEmpty || size.width <= 0 || size.height <= 0) {
@@ -2198,6 +2213,48 @@ List<HanabiGlyphPlacement> layoutHanabiText({
   final baseColor = palette.paper;
   const shadowLagSec = .045;
 
+  final firstBlock =
+      palette.blocks.isEmpty ? palette.accent : palette.blocks.first;
+  // Per-glyph block color (blueprint blocks.colorOf): replicate the
+  // hanabiBlockSpecs grouping (per-glyph / per-word / per-row, in
+  // first-appearance order) so each glyph resolves to the color of the
+  // block drawn behind it. Visibility uses the same alpha > .01 filter as
+  // hanabiBlockSpecs, estimated from timing: the pose is REST (alpha 0)
+  // before the glyph's enter start or after the shot's exit end; the
+  // alpha ramp edge (first ~1% of an entrance) may shift an ordinal for
+  // a few milliseconds, which is invisible in practice.
+  final underByGlyph = <int, Color?>{};
+  if (blockStyle != null && palette.blocks.isNotEmpty) {
+    final bStyle = _normalizeBlockStyle(blockStyle);
+    final perGlyph = bStyle == 'tile' ||
+        bStyle == 'circle' ||
+        bStyle == 'stair' ||
+        bStyle == 'marker';
+    final perWord = bStyle == 'slant' ||
+        bStyle == 'double' ||
+        bStyle == 'pill' ||
+        bStyle == 'split' ||
+        bStyle == 'ticket';
+    final groupOf = <String, int>{};
+    for (final g in glyphs) {
+      if (g.blank) continue;
+      final startI = enterAt + ranks[g.glyphIndex] * enterStep;
+      if (nowSec < startI || nowSec >= exitEnd) continue;
+      final key = perGlyph
+          ? 'g${g.glyphIndex}'
+          : perWord
+              ? '${g.row}:${g.wordIndex}'
+              : 'r${g.row}';
+      final ordinal = groupOf.putIfAbsent(key, () => groupOf.length);
+      underByGlyph[g.glyphIndex] =
+          palette.blocks[ordinal % palette.blocks.length];
+    }
+  } else if (palette.blocks.isNotEmpty) {
+    for (final g in glyphs) {
+      underByGlyph[g.glyphIndex] = palette.blocks.first;
+    }
+  }
+
   final out = <HanabiGlyphPlacement>[];
   for (final g in glyphs) {
     final r0 = _hash01(seed, g.glyphIndex * 4);
@@ -2295,6 +2352,21 @@ List<HanabiGlyphPlacement> layoutHanabiText({
     final sx = pose.scaleX;
     final sy = pose.scaleY;
     final scaledSize = g.size * (sx + sy) / 2;
+    // Blueprint lyricText.ts:255-258 — per-glyph outline/shadow tints.
+    // tint is the glyph's base color (before the sung/flash lerps);
+    // under is the block behind it (null when it has none).
+    final underGlyph = underByGlyph[g.glyphIndex];
+    final outlineTintGlyph =
+        (baseColor == palette.paper || underGlyph == palette.paper)
+            ? firstBlock
+            : palette.paper;
+    final shadowTintGlyph = underGlyph != null
+        ? _darken(underGlyph, .42)
+        : (outline && outlineTintGlyph == firstBlock)
+            ? (palette.blocks.length > 1
+                ? palette.blocks[1]
+                : _darken(firstBlock, .45))
+            : firstBlock;
     out.add(
       HanabiGlyphPlacement(
         char: g.char,
@@ -2353,6 +2425,8 @@ List<HanabiGlyphPlacement> layoutHanabiText({
             ? math.min(_clamp01(pose.alpha), _clamp01(lagged.alpha))
             : 0,
         outline: outline,
+        outlineTint: outlineTintGlyph,
+        shadowTint: shadowTintGlyph,
         layoutAngle: g.angle,
         enterStartMs: (startI * 1000).round(),
         landedMs: (landedI * 1000).round(),
@@ -2675,6 +2749,12 @@ void _drawGlyphLayer(
 /// Six slots are emitted per glyph where applicable: shadow, outline, main,
 /// halo, fxA and fxB. [recorder] is optional and observes the exact draws for
 /// verification; it has no effect on the raster output.
+///
+/// Shadow/outline colors: an explicitly passed [shadowColor]/[outlineColor]
+/// wins (callers pinning one color); otherwise the glyph's own
+/// shadowTint/outlineTint applies (blueprint lyricText.ts:255-258); legacy
+/// placements without tints fall back to the darkened glyph color / glyph
+/// color.
 void paintHanabiGlyphs(
   ui.Canvas canvas, {
   required List<HanabiGlyphPlacement> glyphs,
@@ -2712,14 +2792,15 @@ void paintHanabiGlyphs(
         rotation: g.hasPoseTimeline ? g.shadowRotation : poseRot,
         skew: g.skew,
         alpha: math.min(a, _clamp01(shadowA)) * attach,
-        color: shadowColor ?? _darken(g.effectiveColor, .42),
+        color: shadowColor ?? g.shadowTint ?? _darken(g.effectiveColor, .42),
         blendMode: BlendMode.srcOver,
       );
     }
     // Layer 2: fat outline at the SAME position as the main glyph
-    // (blueprint lyricText.ts:505-508 places rig.outline at x, y), only
-    // when the shot's preset wants it (spec.outline). It must not draw an
-    // offset copy: the hard shadow is the only offset layer.
+    // (blueprint lyricText.ts:505-508 places rig.outline at x, y, with
+    // full alpha pose.alpha * attach), only when the shot's preset wants
+    // it (spec.outline). It must not draw an offset copy: the hard shadow
+    // is the only offset layer.
     if (g.outline && attach > .004) {
       _drawGlyphLayer(
         canvas,
@@ -2733,8 +2814,8 @@ void paintHanabiGlyphs(
         scaleY: g.scaleY,
         rotation: poseRot,
         skew: g.skew,
-        alpha: a * attach * .55,
-        color: outlineColor ?? g.effectiveColor,
+        alpha: a * attach,
+        color: outlineColor ?? g.outlineTint ?? g.effectiveColor,
         blendMode: BlendMode.srcOver,
         outline: true,
       );

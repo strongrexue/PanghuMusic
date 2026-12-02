@@ -19,6 +19,14 @@ double _contrastRatio(Color a, Color b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/// Mirrors the layout's _darken (multiply channels by 1 - amount).
+Color _darkenTest(Color c, double amount) => Color.fromRGBO(
+      (c.r * (1 - amount)).round().clamp(0, 255).toInt(),
+      (c.g * (1 - amount)).round().clamp(0, 255).toInt(),
+      (c.b * (1 - amount)).round().clamp(0, 255).toInt(),
+      1,
+    );
+
 List<KaraokeWordTiming> _words([List<String>? texts]) =>
     (texts ?? const <String>['花火', 'はなび', '夏', 'night'])
         .asMap()
@@ -44,6 +52,9 @@ List<HanabiGlyphPlacement> _layout({
   int seed = _seed,
   double emphasis = 1,
   double heroSize = 0.1,
+  bool hardShadow = true,
+  bool outline = true,
+  String? blockStyle,
   List<KaraokeWordTiming>? words,
 }) => layoutHanabiText(
   words: words ?? _words(),
@@ -57,6 +68,9 @@ List<HanabiGlyphPlacement> _layout({
   exit: exit,
   emphasis: emphasis,
   heroSize: heroSize,
+  hardShadow: hardShadow,
+  outline: outline,
+  blockStyle: blockStyle,
 );
 
 void main() {
@@ -587,6 +601,111 @@ void main() {
         paint(withoutOutline).where((o) => o.layer == 'outline'),
         isEmpty,
       );
+    });
+
+    test('per-glyph outline/shadow tints follow the blueprint (lyricText.ts:255-258)',
+        () {
+      // No blockStyle passed: every glyph falls back to the first block
+      // color. The glyph base tint is palette.paper, so the outline is
+      // the first block color and the shadow is the first block darkened
+      // 42% — never palette.ink.
+      final glyphs = _layout(nowMs: 2000);
+      expect(glyphs, isNotEmpty);
+      final firstBlock = _palette.blocks.first;
+      for (final g in glyphs) {
+        if (g.blank) continue;
+        expect(g.outlineTint, firstBlock,
+            reason: 'glyph ${g.glyphIndex} outline should be first block');
+        expect(g.shadowTint, _darkenTest(firstBlock, .42),
+            reason:
+                'glyph ${g.glyphIndex} shadow should be first block darkened 42%');
+      }
+    });
+
+    test('blockStyle tile cycles the shadow tint per glyph', () {
+      // Per-glyph blocks: the i-th visible glyph sits on blocks[i % len],
+      // so its shadow is that block darkened 42%.
+      final glyphs = _layout(nowMs: 2000, blockStyle: 'tile');
+      expect(glyphs, isNotEmpty);
+      final blocks = _palette.blocks;
+      var ordinal = 0;
+      for (final g in glyphs) {
+        if (g.blank) continue;
+        final under = blocks[ordinal % blocks.length];
+        expect(g.shadowTint, _darkenTest(under, .42),
+            reason:
+                'glyph ${g.glyphIndex} shadow should follow its own block');
+        expect(g.outlineTint, blocks.first,
+            reason: 'glyph ${g.glyphIndex} outline should be first block');
+        ordinal++;
+      }
+      expect(ordinal, greaterThan(blocks.length),
+          reason: 'expected enough glyphs to cycle the blocks');
+    });
+
+    test('paintHanabiGlyphs uses per-glyph tints without a global color',
+        () {
+      final glyphs = _layout(nowMs: 2000);
+      expect(glyphs, isNotEmpty);
+      final ops = <HanabiGlyphDrawOp>[];
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      addTearDown(() => recorder.endRecording().dispose());
+      paintHanabiGlyphs(canvas, glyphs: glyphs, recorder: ops.add);
+      expect(ops.where((o) => o.layer == 'shadow'), isNotEmpty);
+      expect(ops.where((o) => o.layer == 'outline'), isNotEmpty);
+      for (final o in ops) {
+        final g = glyphs.firstWhere((x) => x.glyphIndex == o.glyphIndex);
+        if (o.layer == 'shadow') expect(o.color, g.shadowTint);
+        if (o.layer == 'outline') expect(o.color, g.outlineTint);
+      }
+    });
+
+    test('outline alpha is full, not 0.55 (blueprint lyricText.ts:505-508)',
+        () {
+      final glyphs = _layout(nowMs: 2000);
+      expect(glyphs, isNotEmpty);
+      final ops = <HanabiGlyphDrawOp>[];
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      addTearDown(() => recorder.endRecording().dispose());
+      paintHanabiGlyphs(canvas, glyphs: glyphs, recorder: ops.add);
+      final byGlyph = <int, List<HanabiGlyphDrawOp>>{};
+      for (final o in ops) {
+        (byGlyph[o.glyphIndex] ??= <HanabiGlyphDrawOp>[]).add(o);
+      }
+      for (final entry in byGlyph.entries) {
+        final main = entry.value.firstWhere((o) => o.layer == 'main');
+        final outline =
+            entry.value.firstWhere((o) => o.layer == 'outline');
+        expect(outline.alpha, closeTo(main.alpha, 1e-6),
+            reason:
+                'glyph ${entry.key} outline alpha should equal main alpha');
+      }
+    });
+
+    test('explicit global color overrides per-glyph tints', () {
+      const shadowPin = Color(0xFF123456);
+      const outlinePin = Color(0xFF654321);
+      final glyphs = _layout(nowMs: 2000);
+      expect(glyphs, isNotEmpty);
+      final ops = <HanabiGlyphDrawOp>[];
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      addTearDown(() => recorder.endRecording().dispose());
+      paintHanabiGlyphs(
+        canvas,
+        glyphs: glyphs,
+        recorder: ops.add,
+        shadowColor: shadowPin,
+        outlineColor: outlinePin,
+      );
+      expect(ops.where((o) => o.layer == 'shadow'), isNotEmpty);
+      expect(ops.where((o) => o.layer == 'outline'), isNotEmpty);
+      for (final o in ops) {
+        if (o.layer == 'shadow') expect(o.color, shadowPin);
+        if (o.layer == 'outline') expect(o.color, outlinePin);
+      }
     });
 
     test('single offset shadow: outline sits at main position', () {
