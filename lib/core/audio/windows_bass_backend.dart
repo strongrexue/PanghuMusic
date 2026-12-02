@@ -6,6 +6,8 @@ import 'package:bass_player/bass_player.dart';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
+import '../services/app_logger.dart';
+
 // BASS 2.4 常量（bass.h，见 FFI 契约底稿）
 const int _bassUnicode = 0x80000000;
 const int _bassPosByte = 0;
@@ -33,6 +35,9 @@ Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
     'panghu_bass_loopback_${DateTime.now().microsecondsSinceEpoch}_${_prefetchSeq++}.m4a',
   );
   final file = File(path);
+  unawaited(
+    AppLogger.write('player-load', 'loopback_prefetch_start uri=$uri file=$path'),
+  );
   try {
     final request = await client.getUrl(uri);
     final response = await request.close();
@@ -41,12 +46,23 @@ Future<String> prefetchLoopbackUriToFile(Uri uri, {Directory? tempDir}) async {
       throw StateError('Loopback audio prefetch failed: HTTP ${response.statusCode}');
     }
     final sink = file.openWrite();
+    var written = 0;
     try {
       await for (final chunk in response) {
         sink.add(chunk);
+        written += chunk.length;
       }
     } finally {
       await sink.close();
+    }
+    final declared = response.contentLength;
+    if (declared >= 0 && declared != written) {
+      unawaited(
+        AppLogger.write(
+          'player-load',
+          'loopback_prefetch_short declared=$declared written=$written uri=$uri',
+        ),
+      );
     }
     return path;
   } catch (_) {
@@ -249,6 +265,76 @@ class WindowsBassBackend implements BassBackend {
     _deleteLoopbackTempFile();
   }
 
+  /// BASS 建流失败时把 loopback 临时文件复制到固定位置并记录结构摘要，
+  /// 便于事后用探针复现（临时文件本身会随 load 失败被删掉）。
+  Future<String> _preserveLoopbackForDiagnostics(int code) async {
+    final source = _loopbackTempPath;
+    if (source == null) return '';
+    try {
+      final file = File(source);
+      if (!file.existsSync()) return '';
+      final bytes = await file.readAsBytes();
+      final dumpPath = p.join(
+        (Directory.systemTemp).path,
+        'panghu_bass_fail_${DateTime.now().millisecondsSinceEpoch}.m4a',
+      );
+      await File(dumpPath).writeAsBytes(bytes, flush: true);
+      final boxes = <String>[];
+      var offset = 0;
+      while (offset + 8 <= bytes.length && boxes.length < 12) {
+        final size = (bytes[offset] << 24) |
+            (bytes[offset + 1] << 16) |
+            (bytes[offset + 2] << 8) |
+            bytes[offset + 3];
+        final type = String.fromCharCodes(bytes.sublist(offset + 4, offset + 8));
+        boxes.add('$type:$size');
+        if (size < 8 || offset + size > bytes.length) break;
+        offset += size;
+      }
+      final hex = bytes
+          .take(32)
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      int countAscii(List<int> needle) {
+        var found = 0;
+        for (var i = 0; i + needle.length <= bytes.length; i++) {
+          var hit = true;
+          for (var j = 0; j < needle.length; j++) {
+            if (bytes[i + j] != needle[j]) {
+              hit = false;
+              break;
+            }
+          }
+          if (hit) found++;
+        }
+        return found;
+      }
+
+      final tags = <String>[
+        'moov=${countAscii('moov'.codeUnits)}',
+        'stsd=${countAscii('stsd'.codeUnits)}',
+        'esds=${countAscii('esds'.codeUnits)}',
+        'enca=${countAscii('enca'.codeUnits)}',
+        'sinf=${countAscii('sinf'.codeUnits)}',
+        'mp4a=${countAscii('mp4a'.codeUnits)}',
+        'alac=${countAscii('alac'.codeUnits)}',
+      ];
+      unawaited(
+        AppLogger.write(
+          'player-load',
+          'loopback_fail code=$code bytes=${bytes.length} file=$dumpPath '
+          'boxes=${boxes.join(',')} tags=${tags.join(',')} head=$hex',
+        ),
+      );
+      return ' (file=$dumpPath bytes=${bytes.length})';
+    } catch (error) {
+      unawaited(
+        AppLogger.write('player-load', 'loopback_fail_dump_error $error'),
+      );
+      return '';
+    }
+  }
+
   void _deleteLoopbackTempFile() {
     final path = _loopbackTempPath;
     _loopbackTempPath = null;
@@ -353,10 +439,12 @@ class WindowsBassBackend implements BassBackend {
           }
         }
         if (handle == 0) {
+          final code = _errorGetCode();
           _processingState = 'error';
+          final forensic = await _preserveLoopbackForDiagnostics(code);
           // 包括 loopback 预下载路径在内的临时文件不能残留。
           _deleteLoopbackTempFile();
-          throw StateError('BASS stream create failed: code ${_errorGetCode()}');
+          throw StateError('BASS stream create failed: code $code$forensic');
         }
         _stream = handle;
         _refreshDuration();
