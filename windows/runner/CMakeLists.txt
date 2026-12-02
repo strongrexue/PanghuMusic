@@ -46,6 +46,13 @@ add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
     "$<TARGET_FILE_DIR:${BINARY_NAME}>/bass.dll"
 )
 
+# Copy the BASS_AAC add-on DLL (MP4/AAC decoding) next to the executable.
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/bass_aac.dll"
+    "$<TARGET_FILE_DIR:${BINARY_NAME}>/bass_aac.dll"
+)
+
 # Copy the Temari cdylib used by the Windows Apple Music stream.
 add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different

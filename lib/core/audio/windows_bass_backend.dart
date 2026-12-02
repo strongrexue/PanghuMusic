@@ -126,6 +126,7 @@ class WindowsBassBackend implements BassBackend {
   late final int Function(int, int, int) _channelSetFx;
   late final int Function(int, int) _channelRemoveFx;
   late final int Function(int, ffi.Pointer<ffi.Void>) _fxSetParameters;
+  late final int Function(ffi.Pointer<Utf8>, int) _pluginLoad;
 
   final StreamController<Object?> _eventController =
       StreamController<Object?>.broadcast();
@@ -203,6 +204,12 @@ class WindowsBassBackend implements BassBackend {
     _fxSetParameters = _dll.lookupFunction<
         ffi.Int32 Function(ffi.Uint32, ffi.Pointer<ffi.Void>),
         int Function(int, ffi.Pointer<ffi.Void>)>('BASS_FXSetParameters');
+    // BASS_PluginLoad(const char *file, DWORD flags): flags=0 时 file 为 UTF-8 路径，
+    // 返回 HPLUGIN，0 表示失败。BASS 本体在 Windows 上解不了 AAC/MP4，
+    // 没有 bass_aac 插件时 .m4a 建流报 41（BASS_ERROR_FILEFORM）。
+    _pluginLoad = _dll.lookupFunction<
+        ffi.Uint32 Function(ffi.Pointer<Utf8>, ffi.Uint32),
+        int Function(ffi.Pointer<Utf8>, int)>('BASS_PluginLoad');
   }
 
   String _resolveDllPath() {
@@ -212,6 +219,34 @@ class WindowsBassBackend implements BassBackend {
     const fallback = r'D:\projects\_panghu_windows\build\bass_spike\unzipped\x64\bass.dll';
     if (File(fallback).existsSync()) return fallback;
     throw StateError('bass.dll not found next to ${exe.path}');
+  }
+
+  /// exe 旁边的 bass_aac.dll（BASS_AAC 插件，MP4/AAC 解码）；不存在返回 null，
+  /// 调用方按 missing 记录，不抛异常。
+  String? _resolvePluginPath() {
+    final exe = File(Platform.resolvedExecutable);
+    final local = p.join(exe.parent.path, 'bass_aac.dll');
+    if (File(local).existsSync()) return local;
+    return null;
+  }
+
+  /// BASS_Init 之后加载 bass_aac 插件。加载失败不抛异常（MP3 等本体可解的
+  /// 格式还要能播），结果进返回的 plugins map，现有的 plugins=... 日志行能看到。
+  Map<String, String> _loadAacPlugin() {
+    final pluginPath = _resolvePluginPath();
+    if (pluginPath == null) {
+      return const {'bass_aac': 'missing'};
+    }
+    final pathPtr = pluginPath.toNativeUtf8();
+    try {
+      final handle = _pluginLoad(pathPtr, 0);
+      if (handle == 0) {
+        return {'bass_aac': 'load failed: code ${_errorGetCode()}'};
+      }
+      return {'bass_aac': 'loaded:$handle'};
+    } finally {
+      calloc.free(pathPtr);
+    }
   }
 
   Map<String, Object?> _snapshot({int? positionMsOverride}) {
@@ -382,7 +417,7 @@ class WindowsBassBackend implements BassBackend {
         return <String, Object?>{
           'version': '$major.$minor.$rev.$build',
           'fxVersion': '2.4',
-          'plugins': <String, Object?>{},
+          'plugins': _loadAacPlugin(),
         };
 
       case 'load':
