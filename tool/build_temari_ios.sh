@@ -48,15 +48,9 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 # rustup 按当前目录向上找 rust-toolchain.toml，--manifest-path 不算。
-# 不 cd 进去就用 runner 默认 1.100.0，产出的 object LLVM 23 太新，
+# 不 cd 进去就用 runner 默认工具链，产出的 object LLVM 版本太新，
 # Xcode 26.6 的 nm/ld 报 Unknown attribute kind (105)。
 cd "$CRATE"
-
-# vendored Cargo.toml 开了 lto=true，rustc 会把 object 写成 LLVM bitcode；
-# Xcode 26.6 自带的 nm/ld（LLVM 21）读不了 1.97.1（LLVM 22）产的新 attribute
-# （Unknown attribute kind 105），静态库在 Xcode 链接阶段会失败。
-# 这里用 cargo 的环境变量覆盖 profile 设置，不改 vendored 源码。
-export CARGO_PROFILE_RELEASE_LTO=off
 
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 

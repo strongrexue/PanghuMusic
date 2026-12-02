@@ -1,2 +1,5 @@
 [toolchain]
-channel = "1.97.1"
+# Xcode 26.6 自带 LLVM 21；Rust 1.95 起内置 LLVM 22，产出的目标文件带
+# attribute 105，Xcode 的 nm/ld 无法识别（静态库链接失败）。锁在最后一个
+# LLVM 21 版本，勿升级到 1.95+。
+channel = "1.94.1"
