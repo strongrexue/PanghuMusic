@@ -133,6 +133,114 @@ void main() {
       expect(match?.source, MusicSource.tx);
     });
 
+    test('quality breaks ties before platform order', () async {
+      final match = await findCrossPlatformMatch(
+        search: (_) async => [
+          _music(
+            source: MusicSource.tx,
+            qualitys: const [QualityOption(type: Quality.flac)],
+          ),
+          _music(
+            source: MusicSource.wy,
+            qualitys: const [QualityOption(type: Quality.hires)],
+          ),
+        ],
+        music: _music(source: MusicSource.mg),
+        candidateSources: const [
+          MusicSource.tx,
+          MusicSource.kg,
+          MusicSource.kw,
+          MusicSource.wy,
+          MusicSource.mg,
+        ],
+      );
+      // Both copies score 31 (exact name + same duration + same album),
+      // but the NetEase copy carries Hi-Res while QQ only has FLAC, so
+      // quality wins the tie over the QQ-first platform order.
+      expect(match?.source, MusicSource.wy);
+    });
+
+    test('equal score and equal quality still break ties by platform order',
+        () async {
+      final match = await findCrossPlatformMatch(
+        search: (_) async => [
+          _music(
+            source: MusicSource.wy,
+            qualitys: const [QualityOption(type: Quality.flac)],
+          ),
+          _music(
+            source: MusicSource.tx,
+            qualitys: const [QualityOption(type: Quality.flac)],
+          ),
+        ],
+        music: _music(source: MusicSource.mg),
+        candidateSources: const [
+          MusicSource.tx,
+          MusicSource.kg,
+          MusicSource.kw,
+          MusicSource.wy,
+          MusicSource.mg,
+        ],
+      );
+      // Both copies score 31 and both top out at FLAC; the tie falls
+      // through to platform order, so QQ wins and its full per-character
+      // lyrics are preserved.
+      expect(match?.source, MusicSource.tx);
+    });
+
+    test('a higher identity score still wins over a higher quality',
+        () async {
+      final match = await findCrossPlatformMatch(
+        search: (_) async => [
+          _music(
+            source: MusicSource.tx,
+            albumName: 'Test Album',
+            qualitys: const [QualityOption(type: Quality.flac)],
+          ),
+          _music(
+            source: MusicSource.wy,
+            albumName: 'Other Album',
+            qualitys: const [QualityOption(type: Quality.hires)],
+          ),
+        ],
+        music: _music(source: MusicSource.mg),
+        candidateSources: const [
+          MusicSource.tx,
+          MusicSource.kg,
+          MusicSource.kw,
+          MusicSource.wy,
+          MusicSource.mg,
+        ],
+      );
+      // QQ scores 23 (exact name + same album) against NetEase's 20
+      // (exact name, different album); the right song matters most, so
+      // QQ wins even though NetEase carries the better quality.
+      expect(match?.source, MusicSource.tx);
+    });
+
+    test('a match reporting no qualities sorts last on quality', () async {
+      final match = await findCrossPlatformMatch(
+        search: (_) async => [
+          _music(source: MusicSource.tx, qualitys: const []),
+          _music(
+            source: MusicSource.wy,
+            qualitys: const [QualityOption(type: Quality.flac)],
+          ),
+        ],
+        music: _music(source: MusicSource.mg),
+        candidateSources: const [
+          MusicSource.tx,
+          MusicSource.kg,
+          MusicSource.kw,
+          MusicSource.wy,
+          MusicSource.mg,
+        ],
+      );
+      // Both copies score 31, but the QQ copy reports no qualities, so
+      // it is treated as the lowest quality and NetEase wins the tie.
+      expect(match?.source, MusicSource.wy);
+    });
+
     test('returns null when nothing matches', () async {
       expect(
         await findCrossPlatformMatch(
@@ -178,6 +286,9 @@ MusicInfo _music({
   String singer = 'Test Singer',
   String interval = '03:00',
   String albumName = 'Test Album',
+  List<QualityOption> qualitys = const [
+    QualityOption(type: Quality.flac),
+  ],
 }) {
   return MusicInfo(
     id: 'song-${source.code}',
@@ -188,7 +299,7 @@ MusicInfo _music({
     meta: MusicMeta(
       songId: 'song-${source.code}',
       albumName: albumName,
-      qualitys: const [QualityOption(type: Quality.flac)],
+      qualitys: qualitys,
       raw: const {},
     ),
     raw: const {},

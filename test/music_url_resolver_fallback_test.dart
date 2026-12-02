@@ -426,6 +426,62 @@ void main() {
   );
 
   test(
+    'cross-platform switch resolves the match from its highest quality',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.flac],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.hires, Quality.flac],
+      );
+      final runtime = _FakeRuntime({
+        'qq-plugin:flac': StateError('qq flac failed'),
+        'wy-plugin:hires': const MusicUrl(
+          url: 'https://audio.test/wy-hires.flac',
+          type: Quality.hires,
+        ),
+        'wy-plugin:flac': const MusicUrl(
+          url: 'https://audio.test/wy-flac.flac',
+          type: Quality.flac,
+        ),
+      });
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (_) async => [
+          _wyMusic(
+            qualities: const [
+              QualityOption(type: Quality.hires),
+              QualityOption(type: Quality.flac),
+            ],
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.flac,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+
+      // The NetEase copy reports Hi-Res, so the switch resolves Hi-Res
+      // first even though FLAC was requested — it never drops to the
+      // NetEase FLAC.
+      expect(result.value, 'https://audio.test/wy-hires.flac');
+      expect(result.music?.source, MusicSource.wy);
+      expect(runtime.calls, ['qq-plugin:flac', 'wy-plugin:hires']);
+    },
+  );
+
+  test(
     'cross-platform switch happens before same-source quality degrade',
     () async {
       final qq = _record(
@@ -714,18 +770,19 @@ MusicInfo _txMusic() {
   );
 }
 
-MusicInfo _wyMusic() {
-  const qualities = [
+MusicInfo _wyMusic({
+  List<QualityOption> qualities = const [
     QualityOption(type: Quality.master),
     QualityOption(type: Quality.hires),
-  ];
+  ],
+}) {
   return MusicInfo(
     id: 'song-wy',
     name: 'Test Song',
     singer: 'Test Singer',
     source: MusicSource.wy,
     interval: '03:00',
-    meta: const MusicMeta(
+    meta: MusicMeta(
       songId: 'song-wy',
       albumName: 'Test Album',
       qualitys: qualities,

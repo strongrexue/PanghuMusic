@@ -237,10 +237,12 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
   }
 
   /// Searches the other enabled platforms for the same song (in parallel)
-  /// and resolves the best match, starting at the requested quality so the
-  /// new platform's own quality ladder degrades from there. Returns null
-  /// when there is no match or the match cannot be resolved; the caller's
-  /// failures then include both platforms' attempts.
+  /// and resolves the best match, starting at the matched track's highest
+  /// reported quality so the switch plays the best copy available (not
+  /// merely the originally requested one), then degrading on the new
+  /// platform's own ladder from there. Returns null when there is no
+  /// match or the match cannot be resolved; the caller's failures then
+  /// include both platforms' attempts.
   Future<MusicSourceFallbackResult<T>?> _tryCrossPlatform<T>({
     required MusicInfo music,
     required Quality quality,
@@ -286,7 +288,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     try {
       final inner = await useFirstAvailable<T>(
         music: matched,
-        quality: quality,
+        quality: crossPlatformStartQuality(matched, quality),
         use: use,
         excludedSourceIds: const <String>{},
         isCancelled: isCancelled,

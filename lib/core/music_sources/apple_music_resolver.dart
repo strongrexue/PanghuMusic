@@ -238,11 +238,12 @@ Future<MusicInfo?> _findAppleCrossPlatformMatch(
 }
 
 /// Resolves a cross-platform match on its own platform, starting at the
-/// requested quality so the new platform degrades on its own ladder
-/// (no nested switch). Returns null when the match cannot be resolved.
-/// The result carries the matched track so the player follows it
-/// (source pill, lyrics, switch toast) exactly like the regular
-/// cross-platform switch.
+/// matched track's highest reported quality so the switch plays the best
+/// copy available (not merely the originally requested one), then
+/// degrading on the new platform's ladder from there (no nested switch).
+/// Returns null when the match cannot be resolved. The result carries
+/// the matched track so the player follows it (source pill, lyrics,
+/// switch toast) exactly like the regular cross-platform switch.
 ///
 /// [resolver] is the regular resolver passed in by the caller: reading
 /// `musicUrlResolverProvider` from inside `useAppleMusic` would be a
@@ -268,7 +269,7 @@ Future<MusicSourceFallbackResult<T>?> _resolveAppleCrossPlatformMatch<T>(
   try {
     final inner = await resolver.useFirstAvailable<T>(
       music: matched,
-      quality: quality,
+      quality: crossPlatformStartQuality(matched, quality),
       use: use,
       excludedSourceIds: const <String>{},
       isCancelled: isCancelled,

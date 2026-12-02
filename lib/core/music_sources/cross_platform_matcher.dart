@@ -5,10 +5,12 @@ import '../models/music_info.dart';
 
 /// Cross-platform match order. Deliberately NOT lxserver's baseOrder
 /// (NetEase first): NetEase per-character lyrics coverage is spotty
-/// (upstream, per song), while QQ / Kugou / Kuwo have full coverage, so
-/// ties between equal-score matches go to the sources whose word-by-word
-/// lyrics are most complete. Apple Music resolves through its own resolver
-/// ladder and 汽水 was never in lx's order, so neither is searched here.
+/// (upstream, per song), while QQ / Kugou / Kuwo have full coverage. This
+/// order is now only the final tie-breaker: quality outranks it (see
+/// [findCrossPlatformMatch]), so ties between equal-score, equal-quality
+/// matches still go to the sources whose word-by-word lyrics are most
+/// complete. Apple Music resolves through its own resolver ladder and
+/// 汽水 was never in lx's order, so neither is searched here.
 const List<MusicSource> kCrossPlatformSourceOrder = [
   MusicSource.tx,
   MusicSource.kg,
@@ -89,8 +91,10 @@ int _seconds(String? interval) {
 }
 
 /// Finds the best same-song match on another platform. Returns null when
-/// nothing scores (or the search times out). Platform order breaks ties, so
-/// QQ wins over NetEase on equal scores.
+/// nothing scores (or the search times out). Ranking: identity score
+/// first (the right song matters most), then the highest quality the
+/// match reports (so a Hi-Res copy beats a FLAC copy), then platform
+/// order (QQ first, for per-character lyrics coverage).
 Future<MusicInfo?> findCrossPlatformMatch({
   required CrossPlatformSearch search,
   required MusicInfo music,
@@ -113,17 +117,36 @@ Future<MusicInfo?> findCrossPlatformMatch({
   }
   MusicInfo? best;
   var bestScore = -1;
+  var bestQualityRank = kQualityRank.length;
   var bestOrder = sources.length;
   for (final candidate in results) {
     final order = sources.indexOf(candidate.source);
     if (order < 0) continue;
     final score = scoreCrossPlatformMatch(original: music, candidate: candidate);
     if (score == null) continue;
-    if (score > bestScore || (score == bestScore && order < bestOrder)) {
+    // bestQuality is k128 (the bottom of the rank) when the track
+    // reports no qualities, so such a match sorts last on quality.
+    final qualityRank = kQualityRank.indexOf(candidate.bestQuality);
+    if (score > bestScore ||
+        (score == bestScore && qualityRank < bestQualityRank) ||
+        (score == bestScore &&
+            qualityRank == bestQualityRank &&
+            order < bestOrder)) {
       best = candidate;
       bestScore = score;
+      bestQualityRank = qualityRank;
       bestOrder = order;
     }
   }
   return best;
+}
+
+/// The quality a cross-platform match should be resolved at: the highest
+/// quality the matched track reports, so the switch plays the best copy
+/// available instead of merely the originally requested one. Falls back
+/// to the requested quality when the track reports no qualities (an
+/// empty list would otherwise start the ladder at the bottom, k128).
+Quality crossPlatformStartQuality(MusicInfo matched, Quality requested) {
+  if (matched.meta.qualitys.isEmpty) return requested;
+  return matched.bestQuality;
 }

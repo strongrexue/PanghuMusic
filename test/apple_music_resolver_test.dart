@@ -740,7 +740,11 @@ void main() {
             return 'http://127.0.0.1:12345/${(call.arguments as Map)['id']}.m4a';
           });
       final runtime = _FakeCrossPlatformRuntime({
-        'qq-plugin': const MusicUrl(
+        'qq-plugin:hires': const MusicUrl(
+          url: 'https://qq.example.com/track-hires.flac',
+          type: Quality.hires,
+        ),
+        'qq-plugin:flac': const MusicUrl(
           url: 'https://qq.example.com/track.flac',
           type: Quality.flac,
         ),
@@ -761,19 +765,21 @@ void main() {
             use: (source, url, music) async {
               seen.add(music);
               expect(source.id, 'qq-plugin');
-              expect(url.type, Quality.flac);
+              expect(url.type, Quality.hires);
               return url.type!;
             },
           );
-      // 320k was never tried: the switch replaced the downgrade.
+      // 320k was never tried: the switch replaced the downgrade. The
+      // QQ copy reports Hi-Res, so the switch resolves Hi-Res first
+      // even though FLAC was requested — it never drops to the QQ FLAC.
       expect(requested, ['flac']);
       expect(result.music, isNotNull);
       expect(result.music!.source, MusicSource.tx);
       expect(result.music!.name, '歌曲');
       expect(seen, hasLength(1));
       expect(seen.single.source, MusicSource.tx);
-      expect(result.value, Quality.flac);
-      expect(runtime.calls, ['qq-plugin:flac']);
+      expect(result.value, Quality.hires);
+      expect(runtime.calls, ['qq-plugin:hires']);
     },
   );
 
