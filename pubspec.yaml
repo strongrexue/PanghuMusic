@@ -1,7 +1,7 @@
 name: panghu_music
 description: "娌愰煶 - Android music client with custom source support."
 publish_to: 'none'
-version: 1.6.0+61
+version: 1.6.1+62
 
 environment:
   sdk: ^3.11.4
