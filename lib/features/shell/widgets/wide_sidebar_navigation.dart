@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -287,10 +286,8 @@ const double _swipeCommitOffset = 48 * _swipeDragResistance;
 const double _swipeFlingOffset = 12 * _swipeDragResistance;
 const Duration _swipeExitDuration = Duration(milliseconds: 130);
 
-/// Portrait mini bar sizes, ported as-is: 40px filled-tonal play button
-/// with the progress ring drawn just outside it (46px outer).
+/// Portrait mini bar size, ported as-is: 40px filled-tonal play button.
 const double _kSidebarPlayButtonSize = 40;
-const double _kSidebarPlayRingSize = 46;
 
 /// Mini player pinned to the sidebar bottom: a glass capsule (999px radius)
 /// in the portrait mini bar's style — a spinning cover, title with a
@@ -482,6 +479,18 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
                     ),
                   ),
           ),
+          // Progress border around the whole capsule, portrait
+          // ToolbarCapsule style: only this overlay watches position, so
+          // playback ticks repaint just the border — never the glass pane
+          // (it is a sibling, not a child of the LiquidGlass) and never
+          // the sliding contents above it.
+          Positioned.fill(
+            child: _SidebarProgressBorder(
+              color: scheme.primary.withValues(
+                alpha: scheme.brightness == Brightness.light ? 0.72 : 0.86,
+              ),
+            ),
+          ),
           // Keep the sliding contents inside the capsule's rounded ends.
           ClipRRect(
             borderRadius: BorderRadius.circular(999),
@@ -564,7 +573,7 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
                           ),
                         ),
                       ),
-                      _SidebarPlayProgressRing(
+                      _SidebarPlayButton(
                         playing: vm.playing,
                         showSpinner: vm.loading || vm.buffering,
                         ended: vm.ended,
@@ -585,105 +594,91 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
   }
 }
 
-/// Play button in the portrait mini bar's filled-tonal style, with a
-/// progress ring around it (primary). The ring is the only widget that
-/// watches position, so playback ticks rebuild just this ring, never the
-/// whole mini player. Paused, the ring holds at the current progress.
-class _SidebarPlayProgressRing extends ConsumerWidget {
-  const _SidebarPlayProgressRing({
-    required this.playing,
-    required this.showSpinner,
-    required this.ended,
-    required this.canControl,
-    required this.onToggle,
-  });
+/// Progress border around the whole mini-player capsule, portrait
+/// ToolbarCapsule style: a stroke along the capsule's rounded-rect path,
+/// starting at the top edge and running clockwise, in primary. Only this
+/// overlay watches position, so playback ticks repaint just the border,
+/// never the glass pane or the sliding contents. Paused, the border holds
+/// at the current progress.
+class _SidebarProgressBorder extends ConsumerWidget {
+  const _SidebarProgressBorder({required this.color});
 
-  final bool playing;
-  final bool showSpinner;
-  final bool ended;
-  final bool canControl;
-  final VoidCallback onToggle;
+  final Color color;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final progress = ref.watch(
-      playerControllerProvider.select((s) {
-        final total = s.duration.inMilliseconds;
-        if (total <= 0) return 0.0;
-        return (s.position.inMilliseconds / total).clamp(0.0, 1.0).toDouble();
+    final playbackProgress = ref.watch(
+      playerControllerProvider.select((state) {
+        final durationMs = state.duration.inMilliseconds;
+        if (!state.hasTrack || durationMs <= 0) return 0.0;
+        return (state.position.inMilliseconds / durationMs)
+            .clamp(0.0, 1.0)
+            .toDouble();
       }),
     );
-    return SizedBox.square(
-      dimension: _kSidebarPlayRingSize,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          CustomPaint(
-            size: const Size.square(_kSidebarPlayRingSize),
-            painter: _SidebarProgressRingPainter(
-              progress: progress,
-              trackColor: scheme.onSurface.withValues(alpha: 0.15),
-              progressColor: scheme.primary,
-            ),
-          ),
-          _SidebarPlayButton(
-            playing: playing,
-            showSpinner: showSpinner,
-            ended: ended,
-            canControl: canControl,
-            onToggle: onToggle,
-          ),
-        ],
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: playbackProgress),
+      duration: AppMotion.short,
+      curve: AppMotion.emphasized,
+      builder: (context, progress, _) => CustomPaint(
+        painter: _SidebarProgressBorderPainter(
+          progress: progress,
+          color: color,
+        ),
       ),
     );
   }
 }
 
-class _SidebarProgressRingPainter extends CustomPainter {
-  const _SidebarProgressRingPainter({
+class _SidebarProgressBorderPainter extends CustomPainter {
+  const _SidebarProgressBorderPainter({
     required this.progress,
-    required this.trackColor,
-    required this.progressColor,
+    required this.color,
   });
 
   final double progress;
-  final Color trackColor;
-  final Color progressColor;
-
-  static const _strokeWidth = 2.5;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final clamped = progress.clamp(0.0, 1.0).toDouble();
+    if (clamped <= 0 || size.isEmpty) return;
+
+    final inset = toolbarProgressStrokeWidth / 2;
     final rect =
-        Offset(_strokeWidth / 2, _strokeWidth / 2) &
-        Size(size.width - _strokeWidth, size.height - _strokeWidth);
-    final trackPaint = Paint()
+        Offset(inset, inset) &
+        Size(
+          size.width - toolbarProgressStrokeWidth,
+          size.height - toolbarProgressStrokeWidth,
+        );
+    final radius = Radius.circular(rect.height / 2);
+    final path = Path()
+      ..moveTo(rect.left + rect.height / 2, rect.top)
+      ..lineTo(rect.right - rect.height / 2, rect.top)
+      ..arcToPoint(
+        Offset(rect.right - rect.height / 2, rect.bottom),
+        radius: radius,
+      )
+      ..lineTo(rect.left + rect.height / 2, rect.bottom)
+      ..arcToPoint(
+        Offset(rect.left + rect.height / 2, rect.top),
+        radius: radius,
+      )
+      ..close();
+    final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = _strokeWidth
-      ..color = trackColor;
-    canvas.drawOval(rect, trackPaint);
-    final clamped = progress.clamp(0.0, 1.0);
-    if (clamped <= 0) return;
-    final progressPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = _strokeWidth
+      ..strokeWidth = toolbarProgressStrokeWidth
       ..strokeCap = StrokeCap.round
-      ..color = progressColor;
-    canvas.drawArc(
-      rect,
-      -math.pi / 2,
-      math.pi * 2 * clamped,
-      false,
-      progressPaint,
-    );
+      ..color = color;
+    for (final metric in path.computeMetrics()) {
+      canvas.drawPath(metric.extractPath(0, metric.length * clamped), paint);
+      break;
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _SidebarProgressRingPainter oldDelegate) =>
-      progress != oldDelegate.progress ||
-      trackColor != oldDelegate.trackColor ||
-      progressColor != oldDelegate.progressColor;
+  bool shouldRepaint(covariant _SidebarProgressBorderPainter oldDelegate) =>
+      progress != oldDelegate.progress || color != oldDelegate.color;
 }
 
 class _SidebarPlayButton extends StatelessWidget {
