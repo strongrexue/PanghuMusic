@@ -136,8 +136,7 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                 overlayRadius: widget.compact ? 10 : 14,
               ),
               showValueIndicator: ShowValueIndicator.onDrag,
-              valueIndicatorShape:
-                  const RoundedRectSliderValueIndicatorShape(),
+              valueIndicatorShape: const RoundedRectSliderValueIndicatorShape(),
               valueIndicatorColor: ink,
               valueIndicatorTextStyle: TextStyle(
                 color: indicatorTextColor,
@@ -152,9 +151,7 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                 padding: sliderPadding,
                 value: shownMs,
                 max: maxMs.toDouble(),
-                label: _formatDuration(
-                  Duration(milliseconds: shownMs.round()),
-                ),
+                label: _formatDuration(Duration(milliseconds: shownMs.round())),
                 semanticFormatterCallback: (value) =>
                     _formatDuration(Duration(milliseconds: value.round())),
                 onChangeStart: canControl
@@ -207,120 +204,143 @@ class _TransportBarState extends ConsumerState<TransportBar> {
               math.max(16.0, viewPadding.right),
               8,
             ),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  tooltip: '上一首',
-                  onPressed: canControl ? controller.playPrevious : null,
-                  style: IconButton.styleFrom(
-                    fixedSize: const Size.square(48),
-                  ),
-                  icon: Icon(
-                    Icons.skip_previous_rounded,
-                    color: controlColor,
-                    size: 32,
-                  ),
-                ),
-                _PlayButton(
-                  color: ink,
-                  playing: vm.playing,
-                  showSpinner: vm.loading || vm.buffering,
-                  ended: vm.ended,
-                  canControl: canControl,
-                  controller: controller,
-                  compact: true,
-                ),
-                IconButton(
-                  tooltip: '下一首',
-                  onPressed: canControl ? controller.playNext : null,
-                  style: IconButton.styleFrom(
-                    fixedSize: const Size.square(48),
-                  ),
-                  icon: Icon(
-                    Icons.skip_next_rounded,
-                    color: controlColor,
-                    size: 32,
-                  ),
-                ),
-                IconButton(
-                  tooltip: liked ? '取消喜欢' : '喜欢',
-                  onPressed: likeEntry == null
-                      ? null
-                      : () {
-                          final nowLiked = ref
-                              .read(likedSongsProvider.notifier)
-                              .toggle(likeEntry);
-                          showAppToast(
-                            context,
-                            nowLiked ? '已加入我的喜欢' : '已取消喜欢',
-                            type: AppToastType.success,
-                          );
-                        },
-                  style: IconButton.styleFrom(
-                    fixedSize: const Size.square(48),
-                  ),
-                  icon: Icon(
-                    liked
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    size: 27,
-                    color: likeEntry == null
-                        ? ink.withValues(alpha: 0.22)
-                        : liked
-                        ? const Color(0xFFFF6382)
-                        : ink,
+                // Progress slider on its own row above the buttons,
+                // with the times floating below it.
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  // Keep the slider at its original 56px centre line; the
+                  // times float below it instead of pushing it upward.
+                  child: Stack(
+                    children: [
+                      slider(56, EdgeInsets.zero),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              _formatDuration(
+                                Duration(milliseconds: shownMs.round()),
+                              ),
+                              style: compactTimeStyle,
+                            ),
+                            Text(
+                              _formatDuration(vm.duration),
+                              style: compactTimeStyle,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    // Keep the slider at its original 56px centre line; the
-                    // times float below it instead of pushing it upward.
-                    child: Stack(
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        slider(56, EdgeInsets.zero),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                _formatDuration(
-                                  Duration(milliseconds: shownMs.round()),
-                                ),
-                                style: compactTimeStyle,
-                              ),
-                              Text(
-                                _formatDuration(vm.duration),
-                                style: compactTimeStyle,
-                              ),
-                            ],
+                        IconButton(
+                          tooltip: liked ? '取消喜欢' : '喜欢',
+                          onPressed: likeEntry == null
+                              ? null
+                              : () {
+                                  final nowLiked = ref
+                                      .read(likedSongsProvider.notifier)
+                                      .toggle(likeEntry);
+                                  showAppToast(
+                                    context,
+                                    nowLiked ? '已加入我的喜欢' : '已取消喜欢',
+                                    type: AppToastType.success,
+                                  );
+                                },
+                          style: IconButton.styleFrom(
+                            fixedSize: const Size.square(48),
+                          ),
+                          icon: Icon(
+                            liked
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            size: 27,
+                            color: likeEntry == null
+                                ? ink.withValues(alpha: 0.22)
+                                : liked
+                                ? const Color(0xFFFF6382)
+                                : ink,
+                          ),
+                        ),
+                        _PlaybackModeButton(
+                          color: ink,
+                          mode: vm.playbackMode,
+                          enabled: vm.hasTrack,
+                          onPressed: controller.cyclePlaybackMode,
+                          compact: true,
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '上一首',
+                          onPressed: canControl
+                              ? controller.playPrevious
+                              : null,
+                          style: IconButton.styleFrom(
+                            fixedSize: const Size.square(48),
+                          ),
+                          icon: Icon(
+                            Icons.skip_previous_rounded,
+                            color: controlColor,
+                            size: 32,
+                          ),
+                        ),
+                        _PlayButton(
+                          color: ink,
+                          playing: vm.playing,
+                          showSpinner: vm.loading || vm.buffering,
+                          ended: vm.ended,
+                          canControl: canControl,
+                          controller: controller,
+                          compact: true,
+                        ),
+                        IconButton(
+                          tooltip: '下一首',
+                          onPressed: canControl ? controller.playNext : null,
+                          style: IconButton.styleFrom(
+                            fixedSize: const Size.square(48),
+                          ),
+                          icon: Icon(
+                            Icons.skip_next_rounded,
+                            color: controlColor,
+                            size: 32,
                           ),
                         ),
                       ],
                     ),
-                  ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        prism.PopupAnchor(
+                          placement: prism.PopupPlacement.screenLowerTwoThirds,
+                          targetBuilder: (open) => PlaybackQueueButton(
+                            color: ink,
+                            count: vm.queueCount,
+                            enabled: vm.hasTrack,
+                            onPressed: open,
+                          ),
+                          popupBuilder: (_) => const PlaybackQueuePopup(),
+                        ),
+                        _VolumeButton(color: ink),
+                      ],
+                    ),
+                  ],
                 ),
-                _PlaybackModeButton(
-                  color: ink,
-                  mode: vm.playbackMode,
-                  enabled: vm.hasTrack,
-                  onPressed: controller.cyclePlaybackMode,
-                  compact: true,
-                ),
-                prism.PopupAnchor(
-                  placement: prism.PopupPlacement.screenLowerTwoThirds,
-                  targetBuilder: (open) => PlaybackQueueButton(
-                    color: ink,
-                    count: vm.queueCount,
-                    enabled: vm.hasTrack,
-                    onPressed: open,
-                  ),
-                  popupBuilder: (_) => const PlaybackQueuePopup(),
-                ),
-                _VolumeButton(color: ink),
               ],
             ),
           );
