@@ -50,7 +50,7 @@ void main() {
   testWidgets('every registered style renders in portrait', (tester) async {
     final registry = FoliaStageRegistry();
     registerFoliaStyles(registry);
-    expect(registry.styles.length, 15);
+    expect(registry.styles.length, 14);
 
     for (final style in registry.styles) {
       await tester.pumpWidget(

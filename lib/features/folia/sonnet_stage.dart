@@ -974,8 +974,8 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
             ],
           );
         }
-        // 字幕层由全局 FoliaSubtitleOverlay 统一挂载（对所有非 blank
-        // 样式生效）；这里只返回经过后处理的场景本体，避免双重显示。
+        // 字幕层由全局 FoliaSubtitleOverlay 统一挂载；
+        // 这里只返回经过后处理的场景本体，避免双重显示。
         return _applyPostProcess(scene);
       },
     );

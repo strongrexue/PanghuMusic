@@ -20,11 +20,11 @@ import 'folia_theme.dart';
 import 'folia_smart_settings.dart';
 import 'sonnet_tuning.dart';
 
-/// 只有这些样式挂全局底部字幕层。blank 无歌词、still 自己内联了翻译行，
-/// 两者都不能再叠一层字幕（否则双重显示）。
+/// 只有这些样式挂全局底部字幕层。still 自己内联了翻译行，
+/// 不能再叠一层字幕（否则双重显示）。
 // Styles whose blueprint mounts the shared VisualizerSubtitleOverlay.
 // monet renders its own translation inside the poster (no shared overlay),
-// pendolo lays subtitles inside its clockwork, blank/still have none.
+// pendolo lays subtitles inside its clockwork, still has none.
 const Set<String> _kSubtitleStyleIds = <String>{
   'classic',
   'tilt',

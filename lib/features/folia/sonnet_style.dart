@@ -1,4 +1,3 @@
-import 'blank_stage.dart';
 import 'cadenza_stage.dart';
 import 'cappella_stage.dart';
 import 'classic_stage.dart';
@@ -48,7 +47,5 @@ void registerFoliaStyles([FoliaStageRegistry? registry]) {
   target.register(hanabiStageStyle());
   target.register(temperaStageStyle());
   target.register(pendoloStageStyle());
-  // 'blank' has blueprint order=900 — always last in the picker.
-  target.register(blankStageStyle());
   target.registerBackground(commonStageBackground());
 }

@@ -214,7 +214,6 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                             'partita' => _partitaParams(context, ref, partita),
                             'tilt' => _tiltParams(context, ref, tilt),
                             'still' ||
-                            'blank' ||
                             'prompt' => <Widget>[const _Note('该样式没有动画参数')],
                             // B 组样式按统一 schema 渲染各自专属参数；
                             // 商籁/sonnet 仍走下面商籁那一套。
