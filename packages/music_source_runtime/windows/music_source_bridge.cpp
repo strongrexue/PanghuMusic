@@ -161,6 +161,45 @@ std::string NewUuid() {
 
 }  // namespace
 
+// Serializes every call this plugin makes into the Flutter engine
+// (BinaryMessenger::Send / MethodResult::Success / Error, via
+// channel_.InvokeMethod and the MethodResult objects handed to
+// HandleMethodCall). Callers are the script thread (PostToUi inline branch:
+// log / httpRequest / init / updateAlert events and load/resolve results)
+// and the platform/UI thread (HandleMethodCall result replies and
+// DisposeRuntime failure replies).
+//
+// One lock is shared by BOTH bridge instances (main + update check): they
+// share a single BinaryMessenger (see music_source_runtime_plugin.cpp), so
+// per-instance locks would still let the two script threads enter the
+// engine concurrently. The lock is a file-scope static because this is the
+// only translation unit that touches the engine.
+//
+// Locking rules (deadlock audit):
+// - The lock is a pure leaf: while holding it, code performs only a
+//   synchronous engine send and never acquires any other lock. No other
+//   lock is held when acquiring it, except dispose_mutex_ inside
+//   DisposeRuntime (consistent: dispose_mutex_ is never acquired while
+//   holding this lock, and the script thread never takes dispose_mutex_
+//   at all).
+// - DisposeRuntime joins the script thread while holding dispose_mutex_
+//   only; this lock is released before the join. The script thread never
+//   waits on the UI thread while holding the lock: the guarded engine
+//   sends are fire-and-forget (FlutterEngineSendPlatformMessage posts to
+//   the engine and returns), so a script-thread send cannot stall the
+//   join.
+// - Recursive (not plain) mutex: the engine send path is a black box on
+//   this VM; if a Flutter version ever synchronously re-entered bridge
+//   code on the same thread mid-send, a plain mutex would self-deadlock.
+//   Same-thread re-entry is inherently serialized, so recursion cannot
+//   weaken the cross-thread guarantee.
+//
+// This is NOT the reverted dispatcher: calls stay synchronous and inline
+// on the calling thread — no queue, no PostTask, no thread hop. The only
+// added cost is waiting microseconds if the other thread is mid-send, so
+// the 12 s init / 2 s resolve budgets are unaffected.
+static std::recursive_mutex g_engine_mutex;
+
 // ===========================================================================
 // MusicSourceBridge
 // ===========================================================================
@@ -180,7 +219,12 @@ MusicSourceBridge::MusicSourceBridge(
 
 MusicSourceBridge::~MusicSourceBridge() {
   DisposeRuntime("音源运行时已关闭");
-  channel_.SetMethodCallHandler(nullptr);
+  {
+    // The other bridge's script thread may still be sending; serialize
+    // teardown with it. This bridge's own script thread is already joined.
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
+    channel_.SetMethodCallHandler(nullptr);
+  }
 }
 
 // ---------------- MethodChannel dispatch ----------------
@@ -197,6 +241,7 @@ void MusicSourceBridge::HandleMethodCall(const MethodCall& call,
   } else if (method == "dispose") {
     HandleDispose(std::move(result));
   } else {
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
     result->NotImplemented();
   }
 }
@@ -206,6 +251,7 @@ void MusicSourceBridge::HandleLoad(const EncodableValue* args,
   EncodableMap map = AsMap(args);
   const std::string script = MapString(map, "script");
   if (script.empty() || script.size() > kMaxScriptBytes) {
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
     result->Error("INVALID_SCRIPT", "音源脚本为空或超过 2 MB");
     return;
   }
@@ -232,12 +278,15 @@ void MusicSourceBridge::HandleLoad(const EncodableValue* args,
 
 void MusicSourceBridge::HandleResolve(const EncodableValue* args,
                                       std::unique_ptr<MethodResult> result) {
+  bool ready = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!initialized_ || context_ == nullptr || script_stop_) {
-      result->Error("NO_SOURCE", "请先导入并启用音源");
-      return;
-    }
+    ready = initialized_ && context_ != nullptr && !script_stop_;
+  }
+  if (!ready) {
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
+    result->Error("NO_SOURCE", "请先导入并启用音源");
+    return;
   }
 
   const std::string request_id = NewUuid();
@@ -254,12 +303,18 @@ void MusicSourceBridge::HandleHttpResponse(const EncodableValue* args,
                                            std::unique_ptr<MethodResult> result) {
   EncodableMap payload = AsMap(args);
   PostToScript("httpResponse", SerializeJson(EncodableValue(payload)));
-  result->Success();
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
+    result->Success();
+  }
 }
 
 void MusicSourceBridge::HandleDispose(std::unique_ptr<MethodResult> result) {
   DisposeRuntime("音源运行时已关闭");
-  result->Success();
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
+    result->Success();
+  }
 }
 
 // ---------------- JS runtime (script thread) ----------------
@@ -727,6 +782,10 @@ void MusicSourceBridge::PostToUi(std::function<void()> task) {
   if (ui_task_) {
     ui_task_(std::move(task));
   } else {
+    // Inline on the calling thread, serialized with every other engine
+    // call (script thread vs UI thread, main vs update bridge). The call
+    // itself stays synchronous — no queue, no deferral.
+    std::lock_guard<std::recursive_mutex> lock(g_engine_mutex);
     task();
   }
 }

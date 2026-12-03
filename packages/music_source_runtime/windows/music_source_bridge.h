@@ -35,7 +35,11 @@ class MusicSourceBridge {
 
   // |ui_task| posts a closure to Flutter's platform/UI thread. It must remain
   // valid for the lifetime of this bridge. If it is empty, callbacks are
-  // invoked on the calling thread (the engine messenger is thread-safe).
+  // invoked on the calling thread. NOTE: that is NOT safe by itself — the
+  // engine must never be entered concurrently from the script thread and
+  // the UI thread (WER 2026-12-03: crash inside MSVCP140.dll, 0xc000041d).
+  // All engine calls are serialized by g_engine_mutex
+  // (music_source_bridge.cpp), shared by both bridges.
   MusicSourceBridge(flutter::BinaryMessenger* messenger,
                     const std::string& channel_name,
                     std::function<void(std::function<void()>)> ui_task);
