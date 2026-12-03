@@ -133,9 +133,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final backdropOpacity = foliaLandscape
         ? widget.progress.drive(const PlayerPhase(0.33, 0.86))
         : widget.progress.drive(const PlayerPhase(0, 0.12));
-    // Hide the system bars only while a landscape stage is actually the
+    // Hide the system bars only while a Folia stage is actually the
     // active page; the page stays mounted (inactive) under other routes.
-    _syncStageSystemUi(foliaLandscape && widget.active);
+    _syncStageSystemUi(foliaModeEnabled && widget.active);
     // The force-landscape lock likewise applies only while this page is
     // the active route.
     final landscapeLocked = ref.watch(landscapeLockProvider);
@@ -237,7 +237,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   // floats over it, fading with the folia chrome state
                   // (tap the stage to toggle; a thin progress line is the
                   // only bottom element while hidden).
-                  child: foliaLandscape
+                  child: foliaModeEnabled
                       ? Stack(
                           key: const ValueKey('player-chrome'),
                           fit: StackFit.expand,
