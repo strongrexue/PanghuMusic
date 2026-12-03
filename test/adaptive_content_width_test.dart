@@ -94,19 +94,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('management tiles widen from 760 to full width at 840', (
+  testWidgets('management tiles widen to full width at 780', (
     tester,
   ) async {
-    await _useViewport(tester, const Size(839, 600));
+    await _useViewport(tester, const Size(779, 600));
     await _pumpManagement(tester);
-    expect(tester.getSize(find.byType(PlaylistLibraryTile).first).width, 760);
-
-    await _useViewport(tester, const Size(840, 600));
-    await _pumpManagement(tester);
-    // ≥840 上限放宽到 1040，此时被可用宽（840-32）封顶。
+    // 779 未到 expanded，上限仍是 760，但可用宽（779-32=747）更窄，
+    // 所以瓦片被可用宽封顶而非 760。
     expect(
       tester.getSize(find.byType(PlaylistLibraryTile).first).width,
-      840 - 32,
+      779 - 32,
+    );
+
+    await _useViewport(tester, const Size(780, 600));
+    await _pumpManagement(tester);
+    // ≥780 上限放宽到 1040，此时被可用宽（780-32）封顶。
+    expect(
+      tester.getSize(find.byType(PlaylistLibraryTile).first).width,
+      780 - 32,
     );
     expect(tester.takeException(), isNull);
   });

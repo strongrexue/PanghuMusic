@@ -5,7 +5,7 @@ abstract final class AppBreakpoints {
   static const double medium = 600;
 
   /// Expanded 起点：平板、桌面、车机大屏的主要扩展断点。
-  static const double expanded = 840;
+  static const double expanded = 780;
 
   /// Ultra 起点：只用于少数内容上限与密度档位，不单独形成布局。
   static const double ultra = 1200;

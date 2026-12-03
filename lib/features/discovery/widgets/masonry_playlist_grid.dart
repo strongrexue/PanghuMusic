@@ -18,7 +18,7 @@ import 'discovery_playlist_cover.dart';
 import 'discovery_prism_surface.dart';
 import 'playlist_preview_dialog.dart';
 
-/// 瀑布流列数按网格宽决定：小于 700 两列，700–839 三列，
+/// 瀑布流列数按网格宽决定：小于 700 两列，700–779 三列，
 /// Expanded 起按目标格宽 240 动态加列，钳制在 2–10 列。
 int masonryColumnCount(double gridWidth) {
   if (AppBreakpoints.isExpanded(gridWidth)) {

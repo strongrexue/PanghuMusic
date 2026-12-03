@@ -25,7 +25,7 @@ const double kWideSidebarWidth = 240;
 /// mode), labels use onSurface/onSurfaceVariant, and the selected row and the
 /// play button use the seed-derived primary roles.
 
-/// Left navigation rail for wide screens (window width >= expanded, 840).
+/// Left navigation rail for wide screens (window width >= expanded, 780).
 /// Mirrors the bottom dock's four real entries one-to-one — Home, Discovery,
 /// Songs, Settings — with the same routes and the same selected-tab mapping;
 /// Leaderboards, Playlists and Downloads stay inside Discovery and Songs.

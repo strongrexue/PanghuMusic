@@ -94,10 +94,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('leaderboard grid keeps four tier columns just below 840', (
+  testWidgets('leaderboard grid keeps four tier columns just below 780', (
     tester,
   ) async {
-    await _useViewport(tester, const Size(839, 1200));
+    await _useViewport(tester, const Size(779, 1200));
     final prefs = await _freshPreferences();
     final fake = _FakeDiscoveryApi();
     final container = ProviderContainer(
@@ -123,10 +123,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('leaderboard grid switches to the width formula at 840', (
+  testWidgets('leaderboard grid switches to the width formula at 780', (
     tester,
   ) async {
-    await _useViewport(tester, const Size(840, 1200));
+    await _useViewport(tester, const Size(780, 1200));
     final prefs = await _freshPreferences();
     final fake = _FakeDiscoveryApi();
     final container = ProviderContainer(
@@ -145,7 +145,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 公式 (840/260) 取 3 列：第四张卡片换行，而不是分档的 4 列同行。
+    // 公式 (780/260) 取 3 列：第四张卡片换行，而不是分档的 4 列同行。
     final centers = _artworkCenters(tester);
     expect(centers, hasLength(4));
     expect(centers.map((c) => c.dx.round()).toSet(), hasLength(3));

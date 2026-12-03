@@ -15,9 +15,9 @@ void main() {
       expect(AppBreakpoints.isMedium(600), isTrue);
     });
 
-    test('expanded starts at 840', () {
-      expect(AppBreakpoints.isExpanded(839), isFalse);
-      expect(AppBreakpoints.isExpanded(840), isTrue);
+    test('expanded starts at 780', () {
+      expect(AppBreakpoints.isExpanded(779), isFalse);
+      expect(AppBreakpoints.isExpanded(780), isTrue);
     });
 
     test('ultra starts at 1200', () {
@@ -29,8 +29,8 @@ void main() {
   group('home shelf count', () {
     test('12 below expanded, 36 at expanded', () {
       expect(homeShelfCountForWidth(390), 12);
-      expect(homeShelfCountForWidth(839), 12);
-      expect(homeShelfCountForWidth(840), 36);
+      expect(homeShelfCountForWidth(779), 12);
+      expect(homeShelfCountForWidth(780), 36);
       expect(homeShelfCountForWidth(1920), 36);
     });
 
@@ -89,11 +89,11 @@ void main() {
       expect(masonryColumnCount(390), 2);
       expect(masonryColumnCount(699), 2);
       expect(masonryColumnCount(700), 3);
-      expect(masonryColumnCount(839), 3);
+      expect(masonryColumnCount(779), 3);
     });
 
     test('expanded uses the 240 target width formula clamped to 2..10', () {
-      expect(masonryColumnCount(840), 3);
+      expect(masonryColumnCount(780), 3);
       expect(masonryColumnCount(960), 4);
       expect(masonryColumnCount(1200), 5);
       expect(masonryColumnCount(2400), 10);
@@ -108,11 +108,11 @@ void main() {
       expect(leaderboardGridColumnCount(500), 3);
       expect(leaderboardGridColumnCount(719), 3);
       expect(leaderboardGridColumnCount(720), 4);
-      expect(leaderboardGridColumnCount(839), 4);
+      expect(leaderboardGridColumnCount(779), 4);
     });
 
     test('expanded uses the 260 target width formula clamped to 2..10', () {
-      expect(leaderboardGridColumnCount(840), 3);
+      expect(leaderboardGridColumnCount(780), 3);
       expect(leaderboardGridColumnCount(1040), 4);
       expect(leaderboardGridColumnCount(1560), 6);
       expect(leaderboardGridColumnCount(2600), 10);
@@ -121,12 +121,12 @@ void main() {
   });
 
   group('leaderboard spotlight', () {
-    test('expanded at 840 with six cards, compact keeps four', () {
-      expect(leaderboardSpotlightExpanded(839), isFalse);
-      expect(leaderboardSpotlightExpanded(840), isTrue);
+    test('expanded at 780 with six cards, compact keeps four', () {
+      expect(leaderboardSpotlightExpanded(779), isFalse);
+      expect(leaderboardSpotlightExpanded(780), isTrue);
       expect(leaderboardSpotlightMaxCards(390), 4);
-      expect(leaderboardSpotlightMaxCards(839), 4);
-      expect(leaderboardSpotlightMaxCards(840), 6);
+      expect(leaderboardSpotlightMaxCards(779), 4);
+      expect(leaderboardSpotlightMaxCards(780), 6);
     });
   });
 
@@ -135,7 +135,7 @@ void main() {
       expect(songsPlaylistGridColumnCount(240), 2);
       expect(songsPlaylistGridColumnCount(480), 2);
       expect(songsPlaylistGridColumnCount(720), 3);
-      expect(songsPlaylistGridColumnCount(840), 3);
+      expect(songsPlaylistGridColumnCount(780), 3);
       expect(songsPlaylistGridColumnCount(1200), 5);
       expect(songsPlaylistGridColumnCount(4000), 10);
     });

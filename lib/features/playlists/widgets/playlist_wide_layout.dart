@@ -4,7 +4,7 @@ import '../../../core/ui/container_transform.dart';
 import '../../../core/ui/widgets/spring_artwork_hero.dart';
 import 'immersive_playlist_chrome.dart';
 
-/// 详情页分栏的页面级宽度阈值：低于全局 expanded 断点（840），让逻辑宽
+/// 详情页分栏的页面级宽度阈值：低于全局 expanded 断点（780），让逻辑宽
 /// 约 780–820 的手机横屏也能分栏；仅作用于歌单/排行榜详情页。
 const double playlistDetailWideMinWidth = 768;
 

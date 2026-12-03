@@ -19,7 +19,7 @@ import 'widgets/leaderboard_artwork.dart';
 import 'widgets/discovery_prism_surface.dart';
 
 /// 排行榜网格列数按可用宽决定：Expanded 起按目标格宽 260 动态加列（2–10），
-/// 避免顶死少量列把封面撑大；其余沿用原分档（<500:2 / 500–719:3 / 720–839:4）。
+/// 避免顶死少量列把封面撑大；其余沿用原分档（<500:2 / 500–719:3 / 720–779:4）。
 int leaderboardGridColumnCount(double width) {
   if (AppBreakpoints.isExpanded(width)) {
     return (width / 260).floor().clamp(2, 10);
