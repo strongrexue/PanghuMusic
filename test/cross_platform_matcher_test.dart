@@ -113,10 +113,10 @@ void main() {
       expect(match?.source, MusicSource.wy);
     });
 
-    test('breaks ties by platform order, QQ first', () async {
+    test('breaks ties by platform order, Kugou first', () async {
       final match = await findCrossPlatformMatch(
         search: (_) async => [
-          _music(source: MusicSource.wy),
+          _music(source: MusicSource.kg),
           _music(source: MusicSource.tx),
         ],
         music: _music(source: MusicSource.mg),
@@ -129,8 +129,8 @@ void main() {
         ],
       );
       // Both copies score 31 (exact name + same duration + same album);
-      // the tie goes to QQ, which leads the order.
-      expect(match?.source, MusicSource.tx);
+      // the tie goes to Kugou, which leads the order.
+      expect(match?.source, MusicSource.kg);
     });
 
     test('quality breaks ties before platform order', () async {
@@ -156,7 +156,7 @@ void main() {
       );
       // Both copies score 31 (exact name + same duration + same album),
       // but the NetEase copy carries Hi-Res while QQ only has FLAC, so
-      // quality wins the tie over the QQ-first platform order.
+      // quality wins the tie over the Kugou-first platform order.
       expect(match?.source, MusicSource.wy);
     });
 
@@ -169,7 +169,7 @@ void main() {
             qualitys: const [QualityOption(type: Quality.flac)],
           ),
           _music(
-            source: MusicSource.tx,
+            source: MusicSource.kg,
             qualitys: const [QualityOption(type: Quality.flac)],
           ),
         ],
@@ -183,9 +183,9 @@ void main() {
         ],
       );
       // Both copies score 31 and both top out at FLAC; the tie falls
-      // through to platform order, so QQ wins and its full per-character
+      // through to platform order, so Kugou wins and its full per-character
       // lyrics are preserved.
-      expect(match?.source, MusicSource.tx);
+      expect(match?.source, MusicSource.kg);
     });
 
     test('a higher identity score still wins over a higher quality',

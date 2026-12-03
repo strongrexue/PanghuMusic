@@ -5,15 +5,16 @@ import '../models/music_info.dart';
 
 /// Cross-platform match order. Deliberately NOT lxserver's baseOrder
 /// (NetEase first): NetEase per-character lyrics coverage is spotty
-/// (upstream, per song), while QQ / Kugou / Kuwo have full coverage. This
-/// order is now only the final tie-breaker: quality outranks it (see
-/// [findCrossPlatformMatch]), so ties between equal-score, equal-quality
-/// matches still go to the sources whose word-by-word lyrics are most
-/// complete. Apple Music resolves through its own resolver ladder and
-/// 汽水 was never in lx's order, so neither is searched here.
+/// (upstream, per song), while Kugou / QQ / Kuwo have full coverage.
+/// Kugou goes first, then QQ. This order is now only the final
+/// tie-breaker: quality outranks it (see [findCrossPlatformMatch]), so
+/// ties between equal-score, equal-quality matches still go to the
+/// sources whose word-by-word lyrics are most complete. Apple Music
+/// resolves through its own resolver ladder and 汽水 was never in lx's
+/// order, so neither is searched here.
 const List<MusicSource> kCrossPlatformSourceOrder = [
-  MusicSource.tx,
   MusicSource.kg,
+  MusicSource.tx,
   MusicSource.kw,
   MusicSource.wy,
   MusicSource.mg,
@@ -103,7 +104,7 @@ int _seconds(String? interval) {
 /// nothing scores (or the search times out). Ranking: identity score
 /// first (the right song matters most), then the highest quality the
 /// match reports (so a Hi-Res copy beats a FLAC copy), then platform
-/// order (QQ first, for per-character lyrics coverage).
+/// order (Kugou first, for per-character lyrics coverage).
 Future<MusicInfo?> findCrossPlatformMatch({
   required CrossPlatformSearch search,
   required MusicInfo music,
