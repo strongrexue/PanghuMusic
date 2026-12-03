@@ -100,6 +100,36 @@ void main() {
     },
   );
 
+  test(
+    'importing a script that fails validation removes it again',
+    () async {
+      const script = '// @name Broken Import\n// @author tester\n';
+      final id = musicSourceId(parseMusicSourceMetadata(script));
+      final harness = await _Harness.create(
+        MusicSourceState.empty,
+        failingIds: {id},
+      );
+      addTearDown(harness.container.dispose);
+      final controller = harness.container.read(
+        musicSourceControllerProvider.notifier,
+      );
+
+      await expectLater(
+        controller.importScript(script: script, origin: 'test'),
+        throwsA(isA<MusicSourceRuntimeException>()),
+      );
+      final state = harness.container
+          .read(musicSourceControllerProvider)
+          .requireValue;
+
+      // No poisoned record or script file is left behind for the startup
+      // update sweep to execute.
+      expect(state.records, isEmpty);
+      expect(state.enabledIds, isEmpty);
+      expect(harness.store.scripts.containsKey(id), isFalse);
+    },
+  );
+
   test('deactivating a middle source preserves fallback priority', () async {
     final records = [_record('first'), _record('second'), _record('third')];
     final harness = await _Harness.create(
@@ -159,7 +189,7 @@ void main() {
   );
 
   test(
-    'startup checks enabled and disabled sources and continues after a failure',
+    'startup checks only enabled sources and skips disabled or failed ones',
     () async {
       final initial = MusicSourceState(
         records: [
@@ -167,8 +197,9 @@ void main() {
           _record('disabled'),
           _record('broken'),
           _record('last'),
+          _record('stale').copyWith(lastError: '初始化失败'),
         ],
-        enabledIds: const ['enabled'],
+        enabledIds: const ['enabled', 'stale'],
       );
       final harness = await _Harness.create(
         initial,
@@ -187,12 +218,12 @@ void main() {
       final checker =
           harness.container.read(musicSourceUpdateRuntimeProvider)
               as _CheckingRuntime;
-      expect(checker.checkedIds, ['enabled', 'disabled', 'broken', 'last']);
+      // Disabled, failed and stale records are never executed at startup:
+      // loading one runs its top-level code in the native JS runtime.
+      expect(checker.checkedIds, ['enabled']);
       expect(
-        harness.container
-            .read(musicSourceUpdatesProvider)
-            .map((item) => item.sourceId),
-        ['disabled', 'last'],
+        harness.container.read(musicSourceUpdatesProvider),
+        isEmpty,
       );
       expect(harness.store.current, same(initial));
       expect(
@@ -633,6 +664,11 @@ class _MemoryStore extends MusicSourceStore {
 
   @override
   Future<String> readScript(String id) async => scripts[id] ?? 'script:$id';
+
+  @override
+  Future<void> deleteScript(String id) async {
+    scripts.remove(id);
+  }
 
   @override
   Future<void> replaceAll(
