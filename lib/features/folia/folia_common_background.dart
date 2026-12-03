@@ -272,19 +272,85 @@ class FoliaVignette extends StatelessWidget {
           steps + 1,
           (i) => 0.4 + 0.6 * (i / steps),
         );
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment.center,
-              radius: radius,
-              colors: colors,
-              stops: stops,
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment.center,
+                  radius: radius,
+                  colors: colors,
+                  stops: stops,
+                ),
+              ),
             ),
-          ),
+            // Dither: the smoothstep ramp above still quantises into
+            // concentric bands on 8-bit screens (the gradient runs from
+            // transparent to 60% black over 1000+ px, so each 1/255 step
+            // spans several px). Browsers dither CSS gradients; Flutter
+            // does not. A 128×128 deterministic noise tile (fixed seed,
+            // generated once, cached) tiled over the vignette at ~4%
+            // breaks the bands without visible grain. The tile is baked
+            // black/white at alpha 10/255; the layer is static, so a
+            // RepaintBoundary rasterises it once.
+            const RepaintBoundary(
+              child: CustomPaint(painter: _VignetteDitherPainter()),
+            ),
+          ],
         );
       },
     );
   }
+}
+
+/// Deterministic 128×128 grayscale noise tile for vignette dithering,
+/// generated once (fixed seed: identical pixels every run, no flicker)
+/// and cached for the app's lifetime.
+ui.Image? _vignetteDitherTile;
+
+ui.Image _vignetteDitherTileImage() {
+  final cached = _vignetteDitherTile;
+  if (cached != null) return cached;
+  const size = 128;
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  final random = math.Random(0xD17E12);
+  final paint = ui.Paint();
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      // Random black or white pixel, alpha 10/255 (~4%): just enough
+      // to break 8-bit banding, far below visible grain.
+      paint.color = random.nextBool()
+          ? const Color.fromARGB(10, 255, 255, 255)
+          : const Color.fromARGB(10, 0, 0, 0);
+      canvas.drawRect(Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1), paint);
+    }
+  }
+  final image = recorder.endRecording().toImageSync(size, size);
+  _vignetteDitherTile = image;
+  return image;
+}
+
+/// Tiles the dither noise over the vignette. Static (no inputs), so
+/// `shouldRepaint` is false and the RepaintBoundary above caches it.
+class _VignetteDitherPainter extends CustomPainter {
+  const _VignetteDitherPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..shader = ImageShader(
+        _vignetteDitherTileImage(),
+        TileMode.repeated,
+        TileMode.repeated,
+        Matrix4.identity().storage,
+      );
+    canvas.drawRect(Offset.zero & size, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// One drifting shape (blueprint GeometricBackground.tsx).
