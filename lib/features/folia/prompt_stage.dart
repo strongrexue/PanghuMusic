@@ -417,7 +417,10 @@ _Camera _cameraFor(
   int nowMs,
   double width,
   double height,
-  int caretXMs,
+  // 正在唱的位置（像素）：词在内容区的 x 偏移，用于横移焦点。
+  double caretX,
+  // 最近一个已开唱词的 startMs（时间），只用于 punch。
+  int lastStartMs,
 ) {
   final span = math.max(0.2, (plan.endMs - plan.startMs) / 1000);
   final enterDur = (span * 0.2).clamp(0.26, 0.5);
@@ -453,7 +456,7 @@ _Camera _cameraFor(
   final zoomOut =
       (layout.contentSpan / math.max(1.0, layout.contentWidth)).clamp(0.5, 1.0);
 
-  final punch = math.max(0.0, 1 - (nowMs - caretXMs) / 200).clamp(0.0, 1.0);
+  final punch = math.max(0.0, 1 - (nowMs - lastStartMs) / 200).clamp(0.0, 1.0);
   final pullDur = (span * 0.25).clamp(0.4, 0.8);
   final pullStartMs = math.max(
     plan.startMs + (enterDur * 1000).round(),
@@ -468,11 +471,18 @@ _Camera _cameraFor(
   final zoom = (near + (zoomOut - near) * pull).clamp(0.1, 10.0);
 
   // 横移：把「正在唱的位置」挪到画面正中，夹在窗边缘内。
+  // 焦点是像素位置，相对窗中心：蓝本 promptBox.ts:177 的 contentLeft
+  // 是相对窗中心的（left = -windowWidth / 2），createPromptPixiRuntime.ts:620-621
+  // 夹的是 card.contentLeft + caretX；Dart 侧 contentLeft 是相对窗左沿的，
+  // 所以要减 windowWidth / 2 换算到窗中心。之前这里错把毫秒时间戳
+  // （lastStartMs）当像素用，焦点恒等于 maxFocus，框一直被推到最左、
+  // 唱到的词被推出屏外，看起来就是歌词不出现。
   final half = math.max(1.0, width) / (2 * math.max(1e-3, zoom));
   final minFocus = -layout.windowWidth / 2 + half;
   final maxFocus = layout.windowWidth / 2 - half;
   final focusPx = maxFocus > minFocus
-      ? (layout.contentLeft + caretXMs).clamp(minFocus, maxFocus)
+      ? (layout.contentLeft + caretX - layout.windowWidth / 2)
+          .clamp(minFocus, maxFocus)
       : 0.0;
   final rawPan = -focusPx * zoom * (1 - pull);
 
@@ -620,7 +630,19 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
       caretX = layout.laid[i].left + layout.laid[i].width * typed;
       lastStartMs = math.max(lastStartMs, word.startMs);
     }
-    final camera = _cameraFor(plan, layout, nowMs, size.width, size.height, lastStartMs);
+    final camera = _cameraFor(
+      plan,
+      layout,
+      nowMs,
+      size.width,
+      size.height,
+      // 焦点是像素位置（caretX），punch 用的是时间（lastStartMs）——
+      // 蓝本里这是两个量（createPromptPixiRuntime.ts:563-568 caretX 是
+      // token.left + width * progress，lastStart 是词 startTime），
+      // 不能只传一个。
+      caretX,
+      lastStartMs,
+    );
     if (camera.alpha <= 0.004) return null;
 
     final theme = widget.stage.theme;

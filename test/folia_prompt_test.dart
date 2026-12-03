@@ -170,6 +170,46 @@ void main() {
       await tester.pump();
       expect(find.text('第'), findsOneWidget);
     });
+
+    testWidgets('camera tracks the sung word: first word stays on screen',
+        (tester) async {
+      // 回归：镜头焦点错把毫秒时间戳当像素用，框恒被推到最左、唱到的词
+      // 被推出屏外（歌词不出现）。390 宽竖屏、长句、刚开唱 400ms 时，
+      // 首字中心必须在屏内。
+      final lyrics = KaraokeLyrics([
+        KaraokeLyricLine(
+          startMs: 0,
+          endMs: 12000,
+          text: '龘龘龘龘龘龘龘龘龘龘龘龘龘龘龘龘',
+          words: const [
+            KaraokeWordTiming(
+              text: '龘龘龘龘龘龘龘龘龘龘龘龘龘龘龘龘',
+              startMs: 0,
+              endMs: 12000,
+            ),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              height: 844,
+              child: PromptStageWidget(
+                stage: _stage(
+                  const Duration(milliseconds: 400),
+                  lyrics: lyrics,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final center = tester.getCenter(find.text('龘').first);
+      expect(center.dx, greaterThanOrEqualTo(0));
+      expect(center.dx, lessThanOrEqualTo(390));
+    });
   });
 
   test('groupPromptWordsByRhythm joins continuous beats, splits on gaps', () {
