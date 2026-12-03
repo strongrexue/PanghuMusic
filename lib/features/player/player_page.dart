@@ -177,11 +177,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       settingsProvider.select((settings) => settings.foliaModeEnabled),
     );
     final foliaLandscape = foliaModeEnabled && isLandscape;
-    // In folia landscape the backdrop must fade on the same phase as the
-    // chrome, otherwise the plain backdrop stays fully lit while the
-    // stage fades and flashes the old image underneath.
+    // The chrome fades late (gone only below p=0.05, half-visible at
+    // p=0.2) so the capsule keeps its title/cover while it shrinks
+    // instead of turning into an empty shell; the backdrop follows the
+    // same phase in folia landscape so it never outlasts the stage.
     final backdropOpacity = foliaLandscape
-        ? widget.progress.drive(const PlayerPhase(0.33, 0.86))
+        ? widget.progress.drive(const PlayerPhase(0.05, 0.35))
         : widget.progress.drive(const PlayerPhase(0, 0.12));
     // Hide the system bars only while a Folia stage is actually the
     // active page; the page stays mounted (inactive) under other routes.
@@ -275,7 +276,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ),
               FadeTransition(
-                opacity: widget.progress.drive(const PlayerPhase(0.33, 0.86)),
+                opacity: widget.progress.drive(const PlayerPhase(0.05, 0.35)),
                 child: ImmersiveChrome(
                   active: widget.active,
                   // Folia mode is a full-screen stage like the blueprint:
