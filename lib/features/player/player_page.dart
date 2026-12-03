@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -48,9 +50,16 @@ class PlayerPage extends ConsumerStatefulWidget {
   ConsumerState<PlayerPage> createState() => _PlayerPageState();
 }
 
+/// The orientation restriction currently applied to the platform.
+/// `portrait` is the transient step of unlocking: the app is forced to
+/// portrait first, then released to free rotation once the turn lands.
+enum _OrientationRestriction { free, landscape, portrait }
+
 class _PlayerPageState extends ConsumerState<PlayerPage> {
   bool _systemBarsHidden = false;
-  bool _orientationLockApplied = false;
+  _OrientationRestriction _orientationApplied =
+      _OrientationRestriction.free;
+  Timer? _portraitReleaseTimer;
 
   /// Continuous compact-pager position (0 = cover page, 1 = lyrics page),
   /// shared with the background and the top chrome: the integrated
@@ -71,19 +80,63 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 
   /// Applies or releases the force-landscape lock. Guarded by
-  /// [_orientationLockApplied] so the platform call only fires on
+  /// [_orientationApplied] so the platform call only fires on
   /// transitions, same as [_syncStageSystemUi].
+  ///
+  /// Unlocking while the page is still active forces portrait first
+  /// and releases the restriction ~700ms later, once the turn has
+  /// landed — one tap on the button returns to portrait instead of
+  /// merely lifting the lock and leaving the app wherever the device
+  /// happens to be pointing. The portrait force is a single
+  /// `setPreferredOrientations` call straight from the landscape lock;
+  /// there is no unlock-then-force step, so the turn does not flicker.
   void _syncOrientationLock(bool locked) {
-    if (locked == _orientationLockApplied) return;
-    _orientationLockApplied = locked;
-    SystemChrome.setPreferredOrientations(
-      locked
-          ? const [
-              DeviceOrientation.landscapeLeft,
-              DeviceOrientation.landscapeRight,
-            ]
-          : const <DeviceOrientation>[],
-    );
+    if (locked) {
+      _portraitReleaseTimer?.cancel();
+      _portraitReleaseTimer = null;
+      if (_orientationApplied == _OrientationRestriction.landscape) return;
+      _orientationApplied = _OrientationRestriction.landscape;
+      SystemChrome.setPreferredOrientations(
+        const [
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ],
+      );
+      return;
+    }
+    switch (_orientationApplied) {
+      case _OrientationRestriction.free:
+        return;
+      case _OrientationRestriction.landscape:
+        // Was locked, now unlocking: force portrait, then release.
+        _orientationApplied = _OrientationRestriction.portrait;
+        SystemChrome.setPreferredOrientations(
+          const [DeviceOrientation.portraitUp],
+        );
+        _portraitReleaseTimer?.cancel();
+        _portraitReleaseTimer = Timer(const Duration(milliseconds: 700), () {
+          _portraitReleaseTimer = null;
+          if (!mounted) return;
+          _orientationApplied = _OrientationRestriction.free;
+          SystemChrome.setPreferredOrientations(
+            const <DeviceOrientation>[],
+          );
+        });
+      case _OrientationRestriction.portrait:
+        // Already forcing portrait; the pending timer releases it.
+        return;
+    }
+  }
+
+  /// Releases any orientation restriction immediately, without the
+  /// portrait step. Used when leaving the player or disposing: the page
+  /// is going away, so there is no portrait state to return to.
+  void _releaseOrientationLock() {
+    _portraitReleaseTimer?.cancel();
+    _portraitReleaseTimer = null;
+    if (_orientationApplied == _OrientationRestriction.free) return;
+    _orientationApplied = _OrientationRestriction.free;
+    SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
   }
 
   @override
@@ -93,7 +146,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       // The lock belongs to this page: leaving releases the orientation
       // right away and resets the switch, so it cannot claim to be locked
       // (or re-lock on its own) while another route is on top.
-      _syncOrientationLock(false);
+      _releaseOrientationLock();
       ref.read(landscapeLockProvider.notifier).clear();
     }
   }
@@ -103,9 +156,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (_systemBarsHidden) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
-    if (_orientationLockApplied) {
-      SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
-    }
+    _releaseOrientationLock();
     _compactPageProgress.dispose();
     super.dispose();
   }

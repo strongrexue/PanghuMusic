@@ -260,9 +260,10 @@ class _QualityEntry extends ConsumerWidget {
   }
 }
 
-/// Toggles the force-landscape lock; filled with the theme's active
-/// container color while the lock is on (same treatment as the running
-/// sleep timer).
+/// Toggles the force-landscape lock. The glyph shows the current state:
+/// a portrait phone with a lock while unlocked, a landscape phone with a
+/// lock while locked. While locked the glyph lines take the theme accent
+/// color; the round background stays the plain button color.
 class _LandscapeLockButton extends StatelessWidget {
   const _LandscapeLockButton({
     required this.locked,
@@ -278,26 +279,27 @@ class _LandscapeLockButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return _ChromeIconButton(
       key: const ValueKey('player-landscape-lock-button'),
-      tooltip: '强制横屏',
+      tooltip: locked ? '返回竖屏' : '强制横屏',
       onPressed: onPressed,
       lightForeground: lightForeground,
-      active: locked,
+      accentIcon: locked,
       iconBuilder: (color) => CustomPaint(
         size: const Size.square(20),
-        painter: _LandscapeGlyphPainter(color),
+        painter: _OrientationLockGlyphPainter(color, landscape: locked),
       ),
     );
   }
 }
 
-/// The force-landscape glyph, modelled on Kugou's: a portrait phone on the
-/// left (speaker dash near the top), a landscape frame sharing its bottom
-/// edge on the right, and an arc arrow in the top-right gap hooking down at
-/// the frame. Drawn in a 24×24 space to sit alongside the Material icons.
-class _LandscapeGlyphPainter extends CustomPainter {
-  const _LandscapeGlyphPainter(this.color);
+/// Orientation-lock glyphs, redrawn from the Icons8 orientation-lock
+/// references: a phone outline with a padlock inside. Portrait shows a
+/// tall phone, landscape a wide one; the lock is the same in both.
+/// Drawn in a 24×24 space to sit alongside the Material icons.
+class _OrientationLockGlyphPainter extends CustomPainter {
+  const _OrientationLockGlyphPainter(this.color, {required this.landscape});
 
   final Color color;
+  final bool landscape;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -308,55 +310,51 @@ class _LandscapeGlyphPainter extends CustomPainter {
       ..strokeWidth = 1.9
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    // Portrait phone.
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTRB(3.4, 2.6, 11.6, 21.4),
-        const Radius.circular(2.2),
-      ),
-      paint,
-    );
-    // Speaker dash.
-    canvas.drawLine(const Offset(6.1, 6.1), const Offset(8.9, 6.1), paint);
-    // Landscape frame, sharing the portrait's bottom edge.
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTRB(11.6, 13.2, 21.2, 21.4),
-        const Radius.circular(2.2),
-      ),
-      paint,
-    );
-    // Arc arrow sweeping over the gap, tip hooking down at the frame.
-    const center = Offset(17.2, 10.6);
-    const radius = 5.6;
-    const start = -2.75;
-    const sweep = 2.0;
+    // Phone outline.
+    if (landscape) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(2.5, 7, 21.5, 17),
+          const Radius.circular(2.2),
+        ),
+        paint,
+      );
+    } else {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(7, 2.5, 17, 21.5),
+          const Radius.circular(2.2),
+        ),
+        paint,
+      );
+    }
+    // Padlock shackle: upper semicircle with legs reaching into the body.
     canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      start,
-      sweep,
+      Rect.fromCircle(center: const Offset(12, 10.85), radius: 2.7),
+      math.pi,
+      math.pi,
       false,
       paint,
     );
-    final end = start + sweep;
-    final tip = Offset(
-      center.dx + radius * math.cos(end),
-      center.dy + radius * math.sin(end),
+    canvas.drawLine(const Offset(9.3, 10.85), const Offset(9.3, 12.8), paint);
+    canvas.drawLine(
+      const Offset(14.7, 10.85),
+      const Offset(14.7, 12.8),
+      paint,
     );
-    // Direction of travel at the arc's end.
-    final tangent = Offset(-math.sin(end), math.cos(end));
-    for (final turn in [2.55, -2.55]) {
-      final dir = Offset(
-        tangent.dx * math.cos(turn) - tangent.dy * math.sin(turn),
-        tangent.dx * math.sin(turn) + tangent.dy * math.cos(turn),
-      );
-      canvas.drawLine(tip, tip + dir * 3.4, paint);
-    }
+    // Padlock body.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(9.3, 10.2, 14.7, 15.85),
+        const Radius.circular(1.2),
+      ),
+      paint,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _LandscapeGlyphPainter oldDelegate) =>
-      color != oldDelegate.color;
+  bool shouldRepaint(covariant _OrientationLockGlyphPainter oldDelegate) =>
+      color != oldDelegate.color || landscape != oldDelegate.landscape;
 }
 
 /// The overflow menu at the end of the top bar: the Folia mode switch, the
@@ -530,7 +528,7 @@ class _ChromeIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.lightForeground = false,
-    this.active = false,
+    this.accentIcon = false,
   }) : assert(icon != null || iconBuilder != null);
 
   final IconData? icon;
@@ -541,13 +539,16 @@ class _ChromeIconButton extends StatelessWidget {
   final String tooltip;
   final VoidCallback onPressed;
   final bool lightForeground;
-  final bool active;
+
+  /// Tints only the glyph with the theme accent color, leaving the round
+  /// background the plain button color.
+  final bool accentIcon;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final iconColor = active
-        ? scheme.onPrimaryContainer
+    final iconColor = accentIcon
+        ? scheme.primary
         : lightForeground
         ? Colors.white
         : playerInk(context);
@@ -560,9 +561,7 @@ class _ChromeIconButton extends StatelessWidget {
         style: prism.ButtonStyle.from(
           fixedSize: const Size.square(36),
           shape: const CircleBorder(),
-          backgroundColor: active
-              ? scheme.primaryContainer
-              : Colors.white.withValues(alpha: 0.28),
+          backgroundColor: Colors.white.withValues(alpha: 0.28),
         ),
         icon: iconBuilder != null
             ? iconBuilder!(iconColor)
