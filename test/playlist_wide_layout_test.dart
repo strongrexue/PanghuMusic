@@ -361,6 +361,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Huawei landscape at 780 stays two-pane with a wide song list', (
+    tester,
+  ) async {
+    // 华为 Mate 60 Pro 横屏逻辑宽约 780：整屏 780 >= 768 仍是两栏，
+    // 无侧栏时内容就是 780，左列 312、歌单 468。
+    await _useViewport(tester, const Size(780, 390));
+    await _pumpLocalDetail(tester, playlist: _localPlaylist());
+
+    expect(find.byKey(_wideLayoutKey), findsOneWidget);
+    expect(find.byKey(_headerKey), findsNothing);
+    final tile = tester.getRect(find.byType(PlaylistTrackTile).first);
+    // 左列 312 + 歌曲列左内边距 12；右列 468 减左右 12 内边距。
+    expect(tile.left, closeTo(324, 1));
+    expect(tile.width, closeTo(444, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('iPhone 12 landscape with sidebar keeps two panes', (
+    tester,
+  ) async {
+    // 整屏 844 >= 768 仍是两栏；侧栏占 240，内容只剩 604，
+    // 左列自适应约 242、歌单约 362，不再是写死的 340。
+    await _useViewport(tester, const Size(844, 390));
+    await _pumpLocalDetail(
+      tester,
+      playlist: _localPlaylist(),
+      sidebarWidth: 240,
+    );
+
+    expect(find.byKey(_wideLayoutKey), findsOneWidget);
+    expect(find.byKey(_headerKey), findsNothing);
+    final tile = tester.getRect(find.byType(PlaylistTrackTile).first);
+    // 整屏坐标：240 侧栏 + 左列约 242 + 歌曲列左内边距 12；
+    // 右列约 362 减左右 12 内边距。
+    expect(tile.left, closeTo(494, 1));
+    expect(tile.width, closeTo(338, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Huawei landscape with a future sidebar keeps two panes', (
+    tester,
+  ) async {
+    // 侧栏断点若降到 780，华为横屏出侧栏后内容约 540，
+    // 左列自适应约 216、歌单约 324，歌名仍有地方显示。
+    await _useViewport(tester, const Size(780, 390));
+    await _pumpLocalDetail(
+      tester,
+      playlist: _localPlaylist(),
+      sidebarWidth: 240,
+    );
+
+    expect(find.byKey(_wideLayoutKey), findsOneWidget);
+    expect(find.byKey(_headerKey), findsNothing);
+    final tile = tester.getRect(find.byType(PlaylistTrackTile).first);
+    // 整屏坐标：240 侧栏 + 左列 216 + 歌曲列左内边距 12；
+    // 右列 324 减左右 12 内边距。
+    expect(tile.left, closeTo(468, 1));
+    expect(tile.width, closeTo(300, 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('online error state matches the data state form', (
     tester,
   ) async {
@@ -494,15 +555,27 @@ Future<SharedPreferences> _seedPreferences(LocalPlaylist playlist) async {
 Future<ProviderContainer> _pumpLocalDetail(
   WidgetTester tester, {
   required LocalPlaylist playlist,
+  // 模拟宽屏侧栏：整屏宽（MediaQuery）仍是视口宽，详情页实际可用宽
+  // = 视口宽 - sidebarWidth。直接拿 SizedBox 当 home 会被 MaterialApp
+  // 的紧约束撑满整屏，所以按真实壳层结构包一层 Row。
+  double? sidebarWidth,
 }) async {
   final container = _newContainer(await _seedPreferences(playlist));
+  final page = PlaylistDetailPage(playlistId: playlist.id);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
         builder: buildPrismTestEnvironment,
         theme: _theme(),
-        home: PlaylistDetailPage(playlistId: playlist.id),
+        home: sidebarWidth == null
+            ? page
+            : Row(
+                children: [
+                  SizedBox(width: sidebarWidth),
+                  Expanded(child: page),
+                ],
+              ),
       ),
     ),
   );

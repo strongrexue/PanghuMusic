@@ -17,19 +17,37 @@ bool playlistDetailUsesWideLayout(BuildContext context) {
   return MediaQuery.sizeOf(context).width >= playlistDetailWideMinWidth;
 }
 
-/// 宽屏分栏骨架：顶栏横跨顶部，下方 340dp 左列（歌单信息）+ 右列
-/// （歌曲列表）。本地/在线详情页的数据、加载、错误态共用。
+/// 分栏左列（歌单信息）最大宽度：内容够宽时到顶。
+const double playlistDetailInfoColumnMaxWidth = 340;
+
+/// 分栏左列宽度：按详情页实际内容宽（扣掉宽屏侧栏后）自适应，窄了就小、
+/// 宽了到顶 [playlistDetailInfoColumnMaxWidth]。内容 604 时约 242、
+/// 800 时 320、≥ 850 时 340。
+double playlistDetailInfoColumnWidth(double contentWidth) {
+  return (contentWidth * 0.4).clamp(
+    200.0,
+    playlistDetailInfoColumnMaxWidth,
+  );
+}
+
+/// 宽屏分栏骨架：顶栏横跨顶部，下方自适应左列（歌单信息，宽见
+/// [playlistDetailInfoColumnWidth]）+ 右列（歌曲列表）。本地/在线详情页的
+/// 数据、加载、错误态共用。
 class PlaylistWideBody extends StatelessWidget {
   const PlaylistWideBody({
     super.key,
     required this.topBar,
     required this.infoPane,
     required this.right,
+    required this.infoWidth,
   });
 
   final Widget topBar;
   final Widget infoPane;
   final Widget right;
+
+  /// 左列宽度，由调用方按内容宽自适应算出（[playlistDetailInfoColumnWidth]）。
+  final double infoWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +60,7 @@ class PlaylistWideBody extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(width: 340, child: infoPane),
+              SizedBox(width: infoWidth, child: infoPane),
               Expanded(child: right),
             ],
           ),

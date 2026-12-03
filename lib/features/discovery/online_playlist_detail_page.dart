@@ -352,7 +352,8 @@ class _OnlinePlaylistDetailPageState
     final detail = ref.watch(onlinePlaylistDetailProvider(_key));
     // 加载态与歌单共用同一棵树：数据到达时只换掉歌曲列表，头图 Hero、
     // 滚动视图和主题都原地保留，不整页重建。
-    Widget loading() => _buildPlaylist(context, _placeholderPlaylist(), placeholder: true);
+    Widget loading() =>
+        _buildPlaylist(context, _placeholderPlaylist(), placeholder: true);
     if (_holdSkeleton) return loading();
     final loaded = detail.asData?.value;
     if (loaded != null) {
@@ -462,7 +463,6 @@ class _OnlinePlaylistDetailPageState
       playlist.coverUrl,
       size: _summary == null ? 1200 : discoveryPlaylistArtworkSize,
     );
-    final wide = playlistDetailUsesWideLayout(context);
     // 排行榜名次按完整榜单顺序编号：分页追加的曲目延续累计序号，
     // 搜索过滤后仍显示其在榜单中的原始名次。
     final rankByTrackKey = widget.kind == OnlineCollectionKind.leaderboard
@@ -495,306 +495,326 @@ class _OnlinePlaylistDetailPageState
       widget.playlistId,
       kind: widget.kind,
     );
-    return PlaylistArtworkTheme(
-      artworkProvider: artworkProvider,
-      cacheKey: _onlineArtworkCacheKey(
-        widget.source,
-        widget.playlistId,
-        playlist.coverUrl,
-        kind: widget.kind,
-      ),
-      immersiveStatusBar: !wide,
-      child: Builder(
-        builder: (context) {
-          final scheme = Theme.of(context).colorScheme;
-          Future<void> refresh() async {
-            ref.invalidate(onlinePlaylistDetailProvider(_key));
-            await ref.read(onlinePlaylistDetailProvider(_key).future);
-          }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = playlistDetailUsesWideLayout(context);
+        return PlaylistArtworkTheme(
+          artworkProvider: artworkProvider,
+          cacheKey: _onlineArtworkCacheKey(
+            widget.source,
+            widget.playlistId,
+            playlist.coverUrl,
+            kind: widget.kind,
+          ),
+          immersiveStatusBar: !wide,
+          child: Builder(
+            builder: (context) {
+              final scheme = Theme.of(context).colorScheme;
+              Future<void> refresh() async {
+                ref.invalidate(onlinePlaylistDetailProvider(_key));
+                await ref.read(onlinePlaylistDetailProvider(_key).future);
+              }
 
-          PlaylistDetailActions actionsWith(EdgeInsetsGeometry padding) {
-            if (placeholder) {
-              return PlaylistDetailActions(loading: true, padding: padding);
-            }
-            return PlaylistDetailActions(
-              playLabel: searching ? '播放结果' : '播放全部',
-              onPlay: queue.isEmpty
-                  ? null
-                  : () => _playQueue(playbackPlaylist, queue.first),
-              onFavorite: _saving
-                  ? null
-                  : () => _toggleFavorite(playlist, local),
-              saving: _saving,
-              removingFavorite: _removingFavorite,
-              saved: local != null,
-              favoriteLabel: local != null
-                  ? '已收藏'
-                  : widget.kind == OnlineCollectionKind.artist
-                  ? '收藏歌曲'
-                  : '收藏${widget.kind.label}',
-              padding: padding,
-            );
-          }
+              PlaylistDetailActions actionsWith(EdgeInsetsGeometry padding) {
+                if (placeholder) {
+                  return PlaylistDetailActions(loading: true, padding: padding);
+                }
+                return PlaylistDetailActions(
+                  playLabel: searching ? '播放结果' : '播放全部',
+                  onPlay: queue.isEmpty
+                      ? null
+                      : () => _playQueue(playbackPlaylist, queue.first),
+                  onFavorite: _saving
+                      ? null
+                      : () => _toggleFavorite(playlist, local),
+                  saving: _saving,
+                  removingFavorite: _removingFavorite,
+                  saved: local != null,
+                  favoriteLabel: local != null
+                      ? '已收藏'
+                      : widget.kind == OnlineCollectionKind.artist
+                      ? '收藏歌曲'
+                      : '收藏${widget.kind.label}',
+                  padding: padding,
+                );
+              }
 
-          final hasTrackFooter =
-              loadingMore ||
-              (loadMoreError != null &&
-                  playlist.tracks.length < playlist.totalTracks);
-          final trackSlivers = placeholder
-              ? <Widget>[
-                  SliverToBoxAdapter(
-                    child: _PlaylistTracksHeading(count: playlist.trackCount),
-                  ),
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      12,
-                      0,
-                      12,
-                      ShellBottomArea.contentPadding(context, 150),
-                    ),
-                    sliver: prism.SliverPrismList(
-                      itemCount: wide ? 8 : 5,
-                      estimatedItemExtent: 76,
-                      gap: 1,
-                      itemBuilder: (_, _) => const _DetailTrackSkeleton(),
-                    ),
-                  ),
-                ]
-              : <Widget>[
-                  if (searching ||
-                      (_batchMode &&
-                          playlist.tracks.length < playlist.totalTracks))
-                    SliverToBoxAdapter(
-                      child: CollectionSearchStatus(
-                        caption: searching
-                            ? '找到 ${visibleTracks.length} 首${playlist.tracks.length < playlist.totalTracks ? ' · 已搜索 ${playlist.tracks.length} / ${playlist.totalTracks} 首' : ''}'
-                            : '当前可选 ${playlist.tracks.length} / ${playlist.totalTracks} 首',
-                        actionLabel: searching ? '搜索全部' : '加载全部',
-                        loading: loadingMore,
-                        onSearchAll:
-                            !_batchSubmitting &&
-                                playlist.tracks.length < playlist.totalTracks
-                            ? () {
-                                if (_trackLimit == playlist.totalTracks) {
-                                  ref.invalidate(
-                                    onlinePlaylistDetailProvider(_key),
-                                  );
-                                } else {
-                                  setState(
-                                    () => _trackLimit = playlist.totalTracks,
-                                  );
-                                }
+              final hasTrackFooter =
+                  loadingMore ||
+                  (loadMoreError != null &&
+                      playlist.tracks.length < playlist.totalTracks);
+              final trackSlivers = placeholder
+                  ? <Widget>[
+                      SliverToBoxAdapter(
+                        child: _PlaylistTracksHeading(
+                          count: playlist.trackCount,
+                        ),
+                      ),
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          12,
+                          0,
+                          12,
+                          ShellBottomArea.contentPadding(context, 150),
+                        ),
+                        sliver: prism.SliverPrismList(
+                          itemCount: wide ? 8 : 5,
+                          estimatedItemExtent: 76,
+                          gap: 1,
+                          itemBuilder: (_, _) => const _DetailTrackSkeleton(),
+                        ),
+                      ),
+                    ]
+                  : <Widget>[
+                      if (searching ||
+                          (_batchMode &&
+                              playlist.tracks.length < playlist.totalTracks))
+                        SliverToBoxAdapter(
+                          child: CollectionSearchStatus(
+                            caption: searching
+                                ? '找到 ${visibleTracks.length} 首${playlist.tracks.length < playlist.totalTracks ? ' · 已搜索 ${playlist.tracks.length} / ${playlist.totalTracks} 首' : ''}'
+                                : '当前可选 ${playlist.tracks.length} / ${playlist.totalTracks} 首',
+                            actionLabel: searching ? '搜索全部' : '加载全部',
+                            loading: loadingMore,
+                            onSearchAll:
+                                !_batchSubmitting &&
+                                    playlist.tracks.length <
+                                        playlist.totalTracks
+                                ? () {
+                                    if (_trackLimit == playlist.totalTracks) {
+                                      ref.invalidate(
+                                        onlinePlaylistDetailProvider(_key),
+                                      );
+                                    } else {
+                                      setState(
+                                        () =>
+                                            _trackLimit = playlist.totalTracks,
+                                      );
+                                    }
+                                  }
+                                : null,
+                          ),
+                        ),
+                      SliverToBoxAdapter(
+                        child: _PlaylistTracksHeading(
+                          count: visibleTracks.length,
+                          total: searching
+                              ? visibleTracks.length
+                              : playlist.totalTracks,
+                          title: widget.kind == OnlineCollectionKind.artist
+                              ? '热门歌曲'
+                              : '歌曲',
+                          onBatch: _batchMode || visibleTracks.isEmpty
+                              ? null
+                              : _openBatch,
+                        ),
+                      ),
+                      if (visibleTracks.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Center(
+                            child: Text(
+                              searching
+                                  ? '没有匹配的歌曲'
+                                  : '这个${widget.kind.label}暂时没有可用歌曲',
+                            ),
+                          ),
+                        )
+                      else
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            12,
+                            0,
+                            12,
+                            hasTrackFooter
+                                ? 0
+                                : _batchMode
+                                ? 12
+                                : 156,
+                          ),
+                          sliver: prism.SliverPrismList(
+                            itemCount: visibleTracks.length,
+                            estimatedItemExtent: 76,
+                            gap: 1,
+                            itemBuilder: (context, index) {
+                              if (!searching && !_batchMode) {
+                                _requestMoreTracksIfNeeded(playlist, index);
                               }
-                            : null,
-                      ),
-                    ),
-                  SliverToBoxAdapter(
-                    child: _PlaylistTracksHeading(
-                      count: visibleTracks.length,
-                      total: searching
-                          ? visibleTracks.length
-                          : playlist.totalTracks,
-                      title: widget.kind == OnlineCollectionKind.artist
-                          ? '热门歌曲'
-                          : '歌曲',
-                      onBatch: _batchMode || visibleTracks.isEmpty
-                          ? null
-                          : _openBatch,
-                    ),
-                  ),
-                  if (visibleTracks.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(
-                        child: Text(
-                          searching
-                              ? '没有匹配的歌曲'
-                              : '这个${widget.kind.label}暂时没有可用歌曲',
-                        ),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        0,
-                        12,
-                        hasTrackFooter
-                            ? 0
-                            : _batchMode
-                            ? 12
-                            : 156,
-                      ),
-                      sliver: prism.SliverPrismList(
-                        itemCount: visibleTracks.length,
-                        estimatedItemExtent: 76,
-                        gap: 1,
-                        itemBuilder: (context, index) {
-                          if (!searching && !_batchMode) {
-                            _requestMoreTracksIfNeeded(playlist, index);
-                          }
-                          final music = visibleTracks[index];
-                          final entry = queue.where((item) {
-                            final json = item.musicJson;
-                            return json != null && json['id'] == music.id;
-                          }).firstOrNull;
-                          final tile = _OnlinePlaylistTrackTile(
-                            key: ValueKey(_trackKey(music)),
-                            music: music,
-                            rank: rankByTrackKey[_trackKey(music)],
-                            batchMode: _batchMode,
-                            selected: _selectedTrackIds.contains(
-                              _trackKey(music),
-                            ),
-                            onToggleSelected: _batchSubmitting
-                                ? null
-                                : () => _toggleSelection(music),
-                            onPlay: entry == null
-                                ? null
-                                : () => _playQueue(
-                                    playbackPlaylist,
-                                    entry,
-                                    replaceQueue: false,
-                                  ),
-                          );
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              tile,
-                              if (index + 1 < visibleTracks.length)
-                                _trackListDivider(context, scheme),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                  if (loadingMore)
-                    const SliverToBoxAdapter(child: _LoadMoreTracksIndicator())
-                  else if (loadMoreError != null &&
-                      playlist.tracks.length < playlist.totalTracks)
-                    SliverToBoxAdapter(
-                      child: _LoadMoreTracksError(
-                        message: loadMoreError,
-                        onRetry: () =>
-                            ref.invalidate(onlinePlaylistDetailProvider(_key)),
-                      ),
-                    ),
-                ];
-
-          return Scaffold(
-            backgroundColor: scheme.surface,
-            bottomNavigationBar: _batchMode
-                ? OnlineCollectionBatchBar(
-                    title: playlist.name,
-                    selected: selectedTracks,
-                    onPlay: (selected) => _playSelected(playlist, selected),
-                    onFinished: _closeBatch,
-                    onSubmittingChanged: (value) {
-                      if (mounted) setState(() => _batchSubmitting = value);
-                    },
-                  )
-                : null,
-            body: wide
-                ? PlaylistWideBody(
-                    topBar: placeholder
-                        ? ImmersivePlaylistTopBar(title: title, onImage: false)
-                        : _buildSearchTopBar(playbackPlaylist, local),
-                    infoPane: PlaylistWideInfoPane(
-                      artworkProvider: artworkProvider,
-                      artworkLoading: artworkLoading,
-                      scrollStorageId: _identity,
-                      persistScrollOrigin: !placeholder,
-                      artworkHeroTag: heroTag,
-                      title: title,
-                      metadata: metadata,
-                      description: playlist.description,
-                      descriptionLoading: descriptionLoading,
-                      actions: actionsWith(const EdgeInsets.only(top: 4)),
-                    ),
-                    right: AppScrollbar(
-                      controller: _scrollController,
-                      child: AppRefreshIndicator(
-                        onRefresh: refresh,
-                        child: CustomScrollView(
-                          controller: _scrollController,
-                          key: PageStorageKey(
-                            'online-${widget.kind.name}-wide-${widget.source.code}-${widget.playlistId}',
-                          ),
-                          physics: const AlwaysScrollableScrollPhysics(
-                            parent: BouncingScrollPhysics(),
-                          ),
-                          slivers: trackSlivers,
-                        ),
-                      ),
-                    ),
-                  )
-                : ScrollingImmersivePlaylistBody(
-                    title: playlist.name.trim(),
-                    scrollStorageId: _identity,
-                    persistScrollOrigin: !placeholder,
-                    topBarBuilder: placeholder
-                        ? null
-                        : (context, onImage, statusBarOnImage, progress) =>
-                              _buildSearchTopBar(
-                                playbackPlaylist,
-                                local,
-                                onImage: onImage,
-                                statusBarOnImage: statusBarOnImage,
-                                progress: progress,
-                              ),
-                    child: AppScrollbar(
-                      controller: _scrollController,
-                      child: AppRefreshIndicator(
-                        onRefresh: refresh,
-                        child: CustomScrollView(
-                          controller: _scrollController,
-                          key: PageStorageKey(
-                            'online-${widget.kind.name}-${widget.source.code}-${widget.playlistId}',
-                          ),
-                          physics: const AlwaysScrollableScrollPhysics(
-                            parent: BouncingScrollPhysics(),
-                          ),
-                          slivers: [
-                            SliverToBoxAdapter(
-                              child: ImmersivePlaylistHeader(
-                                artworkProvider: artworkProvider,
-                                artworkLoading: artworkLoading,
-                                artworkHeroTag: heroTag,
-                                topBar: placeholder
-                                    ? const ImmersivePlaylistTopBar(title: '')
-                                    : _buildSearchTopBar(
+                              final music = visibleTracks[index];
+                              final entry = queue.where((item) {
+                                final json = item.musicJson;
+                                return json != null && json['id'] == music.id;
+                              }).firstOrNull;
+                              final tile = _OnlinePlaylistTrackTile(
+                                key: ValueKey(_trackKey(music)),
+                                music: music,
+                                rank: rankByTrackKey[_trackKey(music)],
+                                batchMode: _batchMode,
+                                selected: _selectedTrackIds.contains(
+                                  _trackKey(music),
+                                ),
+                                onToggleSelected: _batchSubmitting
+                                    ? null
+                                    : () => _toggleSelection(music),
+                                onPlay: entry == null
+                                    ? null
+                                    : () => _playQueue(
                                         playbackPlaylist,
-                                        local,
-                                        onImage: true,
-                                        statusBarOnImage: true,
-                                        progress: 0,
-                                        forHero: true,
+                                        entry,
+                                        replaceQueue: false,
                                       ),
-                                showTopBar: false,
-                              ),
+                              );
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  tile,
+                                  if (index + 1 < visibleTracks.length)
+                                    _trackListDivider(context, scheme),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      if (loadingMore)
+                        const SliverToBoxAdapter(
+                          child: _LoadMoreTracksIndicator(),
+                        )
+                      else if (loadMoreError != null &&
+                          playlist.tracks.length < playlist.totalTracks)
+                        SliverToBoxAdapter(
+                          child: _LoadMoreTracksError(
+                            message: loadMoreError,
+                            onRetry: () => ref.invalidate(
+                              onlinePlaylistDetailProvider(_key),
                             ),
-                            SliverToBoxAdapter(
-                              child: PlaylistDetailInfo(
+                          ),
+                        ),
+                    ];
+
+              return Scaffold(
+                backgroundColor: scheme.surface,
+                bottomNavigationBar: _batchMode
+                    ? OnlineCollectionBatchBar(
+                        title: playlist.name,
+                        selected: selectedTracks,
+                        onPlay: (selected) => _playSelected(playlist, selected),
+                        onFinished: _closeBatch,
+                        onSubmittingChanged: (value) {
+                          if (mounted) setState(() => _batchSubmitting = value);
+                        },
+                      )
+                    : null,
+                body: wide
+                    ? PlaylistWideBody(
+                        infoWidth: playlistDetailInfoColumnWidth(
+                          constraints.maxWidth,
+                        ),
+                        topBar: placeholder
+                            ? ImmersivePlaylistTopBar(
                                 title: title,
-                                metadata: metadata,
-                                description: playlist.description,
-                                descriptionLoading: descriptionLoading,
+                                onImage: false,
+                              )
+                            : _buildSearchTopBar(playbackPlaylist, local),
+                        infoPane: PlaylistWideInfoPane(
+                          artworkProvider: artworkProvider,
+                          artworkLoading: artworkLoading,
+                          scrollStorageId: _identity,
+                          persistScrollOrigin: !placeholder,
+                          artworkHeroTag: heroTag,
+                          title: title,
+                          metadata: metadata,
+                          description: playlist.description,
+                          descriptionLoading: descriptionLoading,
+                          actions: actionsWith(const EdgeInsets.only(top: 4)),
+                        ),
+                        right: AppScrollbar(
+                          controller: _scrollController,
+                          child: AppRefreshIndicator(
+                            onRefresh: refresh,
+                            child: CustomScrollView(
+                              controller: _scrollController,
+                              key: PageStorageKey(
+                                'online-${widget.kind.name}-wide-${widget.source.code}-${widget.playlistId}',
                               ),
-                            ),
-                            SliverToBoxAdapter(
-                              child: actionsWith(
-                                const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
                               ),
+                              slivers: trackSlivers,
                             ),
-                            ...trackSlivers,
-                          ],
+                          ),
+                        ),
+                      )
+                    : ScrollingImmersivePlaylistBody(
+                        title: playlist.name.trim(),
+                        scrollStorageId: _identity,
+                        persistScrollOrigin: !placeholder,
+                        topBarBuilder: placeholder
+                            ? null
+                            : (context, onImage, statusBarOnImage, progress) =>
+                                  _buildSearchTopBar(
+                                    playbackPlaylist,
+                                    local,
+                                    onImage: onImage,
+                                    statusBarOnImage: statusBarOnImage,
+                                    progress: progress,
+                                  ),
+                        child: AppScrollbar(
+                          controller: _scrollController,
+                          child: AppRefreshIndicator(
+                            onRefresh: refresh,
+                            child: CustomScrollView(
+                              controller: _scrollController,
+                              key: PageStorageKey(
+                                'online-${widget.kind.name}-${widget.source.code}-${widget.playlistId}',
+                              ),
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
+                              ),
+                              slivers: [
+                                SliverToBoxAdapter(
+                                  child: ImmersivePlaylistHeader(
+                                    artworkProvider: artworkProvider,
+                                    artworkLoading: artworkLoading,
+                                    artworkHeroTag: heroTag,
+                                    topBar: placeholder
+                                        ? const ImmersivePlaylistTopBar(
+                                            title: '',
+                                          )
+                                        : _buildSearchTopBar(
+                                            playbackPlaylist,
+                                            local,
+                                            onImage: true,
+                                            statusBarOnImage: true,
+                                            progress: 0,
+                                            forHero: true,
+                                          ),
+                                    showTopBar: false,
+                                  ),
+                                ),
+                                SliverToBoxAdapter(
+                                  child: PlaylistDetailInfo(
+                                    title: title,
+                                    metadata: metadata,
+                                    description: playlist.description,
+                                    descriptionLoading: descriptionLoading,
+                                  ),
+                                ),
+                                SliverToBoxAdapter(
+                                  child: actionsWith(
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                                  ),
+                                ),
+                                ...trackSlivers,
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-          );
-        },
-      ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -1032,7 +1052,6 @@ class _DetailError extends StatelessWidget {
       item?.coverUrl,
       size: discoveryPlaylistArtworkSize,
     );
-    final wide = playlistDetailUsesWideLayout(context);
     final detailLabel = '${kind.label}详情';
     final title = item?.name ?? detailLabel;
     final metadata = item == null ? source.label : _summaryMetadata(item);
@@ -1060,87 +1079,97 @@ class _DetailError extends StatelessWidget {
         ),
       ),
     );
-    return PlaylistArtworkTheme(
-      artworkProvider: artworkProvider,
-      cacheKey: _onlineArtworkCacheKey(
-        source,
-        playlistId,
-        item?.coverUrl,
-        kind: kind,
-      ),
-      immersiveStatusBar: !wide,
-      child: Builder(
-        builder: (context) {
-          final scheme = Theme.of(context).colorScheme;
-          return Scaffold(
-            backgroundColor: scheme.surface,
-            body: wide
-                ? PlaylistWideBody(
-                    topBar: ImmersivePlaylistTopBar(
-                      title: title,
-                      onImage: false,
-                    ),
-                    infoPane: PlaylistWideInfoPane(
-                      artworkProvider: artworkProvider,
-                      scrollStorageId: (
-                        source: source,
-                        id: playlistId,
-                        kind: kind,
-                      ),
-                      persistScrollOrigin: false,
-                      artworkHeroTag: onlinePlaylistArtworkHeroTag(
-                        source,
-                        playlistId,
-                        kind: kind,
-                      ),
-                      title: title,
-                      metadata: metadata,
-                      description: item?.description,
-                    ),
-                    right: errorContent,
-                  )
-                : ScrollingImmersivePlaylistBody(
-                    title: item?.name.trim() ?? '',
-                    scrollStorageId: (
-                      source: source,
-                      id: playlistId,
-                      kind: kind,
-                    ),
-                    persistScrollOrigin: false,
-                    child: CustomScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(
-                        parent: BouncingScrollPhysics(),
-                      ),
-                      slivers: [
-                        SliverToBoxAdapter(
-                          child: ImmersivePlaylistHeader(
-                            artworkProvider: artworkProvider,
-                            artworkHeroTag: onlinePlaylistArtworkHeroTag(
-                              source,
-                              playlistId,
-                              kind: kind,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = playlistDetailUsesWideLayout(context);
+        return PlaylistArtworkTheme(
+          artworkProvider: artworkProvider,
+          cacheKey: _onlineArtworkCacheKey(
+            source,
+            playlistId,
+            item?.coverUrl,
+            kind: kind,
+          ),
+          immersiveStatusBar: !wide,
+          child: Builder(
+            builder: (context) {
+              final scheme = Theme.of(context).colorScheme;
+              return Scaffold(
+                backgroundColor: scheme.surface,
+                body: wide
+                    ? PlaylistWideBody(
+                        infoWidth: playlistDetailInfoColumnWidth(
+                          constraints.maxWidth,
+                        ),
+                        topBar: ImmersivePlaylistTopBar(
+                          title: title,
+                          onImage: false,
+                        ),
+                        infoPane: PlaylistWideInfoPane(
+                          artworkProvider: artworkProvider,
+                          scrollStorageId: (
+                            source: source,
+                            id: playlistId,
+                            kind: kind,
+                          ),
+                          persistScrollOrigin: false,
+                          artworkHeroTag: onlinePlaylistArtworkHeroTag(
+                            source,
+                            playlistId,
+                            kind: kind,
+                          ),
+                          title: title,
+                          metadata: metadata,
+                          description: item?.description,
+                        ),
+                        right: errorContent,
+                      )
+                    : ScrollingImmersivePlaylistBody(
+                        title: item?.name.trim() ?? '',
+                        scrollStorageId: (
+                          source: source,
+                          id: playlistId,
+                          kind: kind,
+                        ),
+                        persistScrollOrigin: false,
+                        child: CustomScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: ImmersivePlaylistHeader(
+                                artworkProvider: artworkProvider,
+                                artworkHeroTag: onlinePlaylistArtworkHeroTag(
+                                  source,
+                                  playlistId,
+                                  kind: kind,
+                                ),
+                                topBar: const ImmersivePlaylistTopBar(
+                                  title: '',
+                                ),
+                                showTopBar: false,
+                              ),
                             ),
-                            topBar: const ImmersivePlaylistTopBar(title: ''),
-                            showTopBar: false,
-                          ),
+                            SliverToBoxAdapter(
+                              child: PlaylistDetailInfo(
+                                title: title,
+                                metadata: metadata,
+                                description: item?.description,
+                              ),
+                            ),
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: errorContent,
+                            ),
+                          ],
                         ),
-                        SliverToBoxAdapter(
-                          child: PlaylistDetailInfo(
-                            title: title,
-                            metadata: metadata,
-                            description: item?.description,
-                          ),
-                        ),
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: errorContent,
-                        ),
-                      ],
-                    ),
-                  ),
-          );
-        },
-      ),
+                      ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

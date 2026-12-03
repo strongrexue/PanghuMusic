@@ -170,56 +170,63 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
 
     final artworkProvider = _artworkProviderFor(playlist);
     final artworkIdentity = _artworkIdentityFor(playlist);
-    final wide = playlistDetailUsesWideLayout(context);
-    return PlaylistArtworkTheme(
-      artworkProvider: artworkProvider,
-      cacheKey: 'local:${playlist.id}:$artworkIdentity',
-      immersiveStatusBar: !wide,
-      child: Builder(
-        builder: (context) {
-          final scheme = Theme.of(context).colorScheme;
-          return Scaffold(
-            backgroundColor: scheme.surface,
-            bottomNavigationBar: _batchMode
-                ? PlaylistBatchDownloadBar(
-                    selectedCount: selectedCount,
-                    downloadableCount: downloadableSelectedCount,
-                    submitting: _batchSubmitting,
-                    onRemove: selectedCount == 0
-                        ? null
-                        : () => unawaited(
-                            _removeSelectedVisible(playlist, filtered),
-                          ),
-                    onDownload: selectedCount == 0
-                        ? null
-                        : () => unawaited(_downloadSelectedVisible()),
-                    onPlaySelected: selectedCount == 0
-                        ? null
-                        : () => unawaited(_playSelectedVisible(filtered)),
-                  )
-                : null,
-            body: wide
-                ? _buildWideBody(
-                    playlist: playlist,
-                    resolved: resolved,
-                    filtered: filtered,
-                    queue: queue,
-                    selectedCount: selectedCount,
-                    localCount: localCount,
-                    artworkProvider: artworkProvider,
-                  )
-                : _buildCompactBody(
-                    playlist: playlist,
-                    resolved: resolved,
-                    filtered: filtered,
-                    queue: queue,
-                    selectedCount: selectedCount,
-                    localCount: localCount,
-                    artworkProvider: artworkProvider,
-                  ),
-          );
-        },
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = playlistDetailUsesWideLayout(context);
+        return PlaylistArtworkTheme(
+          artworkProvider: artworkProvider,
+          cacheKey: 'local:${playlist.id}:$artworkIdentity',
+          immersiveStatusBar: !wide,
+          child: Builder(
+            builder: (context) {
+              final scheme = Theme.of(context).colorScheme;
+              return Scaffold(
+                backgroundColor: scheme.surface,
+                bottomNavigationBar: _batchMode
+                    ? PlaylistBatchDownloadBar(
+                        selectedCount: selectedCount,
+                        downloadableCount: downloadableSelectedCount,
+                        submitting: _batchSubmitting,
+                        onRemove: selectedCount == 0
+                            ? null
+                            : () => unawaited(
+                                _removeSelectedVisible(playlist, filtered),
+                              ),
+                        onDownload: selectedCount == 0
+                            ? null
+                            : () => unawaited(_downloadSelectedVisible()),
+                        onPlaySelected: selectedCount == 0
+                            ? null
+                            : () => unawaited(_playSelectedVisible(filtered)),
+                      )
+                    : null,
+                body: wide
+                    ? _buildWideBody(
+                        playlist: playlist,
+                        resolved: resolved,
+                        filtered: filtered,
+                        queue: queue,
+                        selectedCount: selectedCount,
+                        localCount: localCount,
+                        artworkProvider: artworkProvider,
+                        infoWidth: playlistDetailInfoColumnWidth(
+                          constraints.maxWidth,
+                        ),
+                      )
+                    : _buildCompactBody(
+                        playlist: playlist,
+                        resolved: resolved,
+                        filtered: filtered,
+                        queue: queue,
+                        selectedCount: selectedCount,
+                        localCount: localCount,
+                        artworkProvider: artworkProvider,
+                      ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -288,8 +295,10 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     required int selectedCount,
     required int localCount,
     required ImageProvider<Object>? artworkProvider,
+    required double infoWidth,
   }) {
     return PlaylistWideBody(
+      infoWidth: infoWidth,
       topBar: _buildImmersiveTopBar(
         title: playlist.name,
         queue: queue,
@@ -367,9 +376,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
               sortMode: _sortMode,
               ascending: _ascending,
               batchMode: _batchMode,
-              onOpenSort: _batchMode
-                  ? null
-                  : () => unawaited(_openSortSheet()),
+              onOpenSort: _batchMode ? null : () => unawaited(_openSortSheet()),
               onToggleBatch: filtered.isEmpty || _batchSubmitting
                   ? null
                   : _toggleBatchMode,
