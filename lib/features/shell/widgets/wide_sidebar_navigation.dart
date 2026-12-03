@@ -437,155 +437,168 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
     final scheme = Theme.of(context).colorScheme;
     final useGlass = prism.LiquidGlassScope.of(context);
     final prismColors = prism.Theme.of(context).colorScheme;
+    // The player open/close transition collapses into this capsule:
+    // hook the same surface anchor the portrait floating bar uses, so
+    // the return animation lands on the sidebar mini player instead of
+    // the portrait fallback rect. Only one of the two bars is ever in
+    // the tree (isWide is mutually exclusive), so the shared GlobalKey
+    // never collides. The key sits on the capsule itself, not the
+    // margin Container — the captured rect is the capsule's visible
+    // bounds, margins excluded.
+    final transition = PlayerTransitionScope.maybeOf(context);
     return Container(
       key: const ValueKey('wide-sidebar-mini-player'),
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Stack(
-        children: [
-          // Static capsule shell: live glass when the system switch is on
-          // (frosted/clear follows the user's GlassConfig through the
-          // scope's styleTransform), solid theme surface when off. The
-          // sliding contents float above it, so progress ticks and swipes
-          // never re-capture the glass.
-          Positioned.fill(
-            child: useGlass
-                ? prism.LiquidGlass(
-                    style: prism.LiquidGlassStyle.pill(prismColors),
-                    borderRadius: BorderRadius.circular(999),
-                    shadows: prism.dockShadows(prismColors),
-                    child: const SizedBox.expand(),
-                  )
-                : DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest,
+      child: RepaintBoundary(
+        key: transition?.surfaceKey,
+        child: Stack(
+          children: [
+            // Static capsule shell: live glass when the system switch is on
+            // (frosted/clear follows the user's GlassConfig through the
+            // scope's styleTransform), solid theme surface when off. The
+            // sliding contents float above it, so progress ticks and swipes
+            // never re-capture the glass.
+            Positioned.fill(
+              child: useGlass
+                  ? prism.LiquidGlass(
+                      style: prism.LiquidGlassStyle.pill(prismColors),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.32),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: scheme.shadow.withValues(
-                            alpha: scheme.brightness == Brightness.light
-                                ? 0.08
-                                : 0.18,
-                          ),
-                          blurRadius: 20,
-                          offset: const Offset(0, 6),
+                      shadows: prism.dockShadows(prismColors),
+                      child: const SizedBox.expand(),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: scheme.outlineVariant.withValues(alpha: 0.32),
                         ),
-                      ],
+                        boxShadow: [
+                          BoxShadow(
+                            color: scheme.shadow.withValues(
+                              alpha: scheme.brightness == Brightness.light
+                                  ? 0.08
+                                  : 0.18,
+                            ),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-          ),
-          // Progress border around the whole capsule, portrait
-          // ToolbarCapsule style: only this overlay watches position, so
-          // playback ticks repaint just the border — never the glass pane
-          // (it is a sibling, not a child of the LiquidGlass) and never
-          // the sliding contents above it.
-          Positioned.fill(
-            child: _SidebarProgressBorder(
-              color: scheme.primary.withValues(
-                alpha: scheme.brightness == Brightness.light ? 0.72 : 0.86,
+            ),
+            // Progress border around the whole capsule, portrait
+            // ToolbarCapsule style: only this overlay watches position, so
+            // playback ticks repaint just the border — never the glass pane
+            // (it is a sibling, not a child of the LiquidGlass) and never
+            // the sliding contents above it.
+            Positioned.fill(
+              child: _SidebarProgressBorder(
+                color: scheme.primary.withValues(
+                  alpha: scheme.brightness == Brightness.light ? 0.72 : 0.86,
+                ),
               ),
             ),
-          ),
-          // Keep the sliding contents inside the capsule's rounded ends.
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              child: AnimatedBuilder(
-                animation: _shift,
-                builder: (context, child) {
-                  final progress = (_shift.value.abs() / _swipeExitExtent)
-                      .clamp(0.0, 1.0)
-                      .toDouble();
-                  return Opacity(
-                    opacity: 1 - Curves.easeIn.transform(progress) * 0.9,
-                    child: Transform.translate(
-                      offset: Offset(_shift.value, 0),
-                      child: child,
-                    ),
-                  );
-                },
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragStart: _startHorizontalDrag,
-                  onHorizontalDragUpdate: _updateHorizontalDrag,
-                  onHorizontalDragEnd: _finishHorizontalDrag,
-                  onHorizontalDragCancel: _cancelHorizontalDrag,
-                  child: Row(
-                    children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => openPlayer(
-                          context,
-                          returnLocation: widget.routeLocation,
-                        ),
-                        child: SizedBox.square(
-                          dimension: coverSlotSize,
-                          child: Center(
-                            // Measure the artwork itself as the flight
-                            // endpoint; the outer slot only preserves
-                            // the text's alignment.
-                            child: PlayerCoverAnchor(
-                              expanded: false,
-                              child: SizedBox.square(
-                                dimension: coverSize,
-                                child: track == null
-                                    ? _SidebarIdleCover(
-                                        scheme: scheme,
-                                        size: coverSize,
-                                      )
-                                    : SpinningCoverArt(
-                                        track: track,
-                                        size: coverSize,
-                                        placeholder: ColoredBox(
-                                          color: scheme.surfaceContainerHighest,
-                                          child: Center(
-                                            child: Icon(
-                                              Icons.album_rounded,
-                                              size: 20,
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
+            // Keep the sliding contents inside the capsule's rounded ends.
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: AnimatedBuilder(
+                  animation: _shift,
+                  builder: (context, child) {
+                    final progress = (_shift.value.abs() / _swipeExitExtent)
+                        .clamp(0.0, 1.0)
+                        .toDouble();
+                    return Opacity(
+                      opacity: 1 - Curves.easeIn.transform(progress) * 0.9,
+                      child: Transform.translate(
+                        offset: Offset(_shift.value, 0),
+                        child: child,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: GestureDetector(
+                    );
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: _startHorizontalDrag,
+                    onHorizontalDragUpdate: _updateHorizontalDrag,
+                    onHorizontalDragEnd: _finishHorizontalDrag,
+                    onHorizontalDragCancel: _cancelHorizontalDrag,
+                    child: Row(
+                      children: [
+                        GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () => openPlayer(
                             context,
                             returnLocation: widget.routeLocation,
                           ),
-                          child: _SidebarTrackLabels(
-                            track: track,
-                            scheme: scheme,
-                            lyricLine: vm.lyricLine,
+                          child: SizedBox.square(
+                            dimension: coverSlotSize,
+                            child: Center(
+                              // Measure the artwork itself as the flight
+                              // endpoint; the outer slot only preserves
+                              // the text's alignment.
+                              child: PlayerCoverAnchor(
+                                expanded: false,
+                                child: SizedBox.square(
+                                  dimension: coverSize,
+                                  child: track == null
+                                      ? _SidebarIdleCover(
+                                          scheme: scheme,
+                                          size: coverSize,
+                                        )
+                                      : SpinningCoverArt(
+                                          track: track,
+                                          size: coverSize,
+                                          placeholder: ColoredBox(
+                                            color:
+                                                scheme.surfaceContainerHighest,
+                                            child: Center(
+                                              child: Icon(
+                                                Icons.album_rounded,
+                                                size: 20,
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                      _SidebarPlayButton(
-                        playing: vm.playing,
-                        showSpinner: vm.loading || vm.buffering,
-                        ended: vm.ended,
-                        canControl: canControl,
-                        onToggle: vm.ended
-                            ? controller.replay
-                            : controller.toggle,
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => openPlayer(
+                              context,
+                              returnLocation: widget.routeLocation,
+                            ),
+                            child: _SidebarTrackLabels(
+                              track: track,
+                              scheme: scheme,
+                              lyricLine: vm.lyricLine,
+                            ),
+                          ),
+                        ),
+                        _SidebarPlayButton(
+                          playing: vm.playing,
+                          showSpinner: vm.loading || vm.buffering,
+                          ended: vm.ended,
+                          canControl: canControl,
+                          onToggle: vm.ended
+                              ? controller.replay
+                              : controller.toggle,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
