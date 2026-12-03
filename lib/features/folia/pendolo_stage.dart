@@ -77,8 +77,8 @@ Color _mixColor(Color a, Color b, double t) {
 /// common 背景在浅色下底色是 #F5F5F4（亮度≈245），其 vignette 中心 40%
 /// 半径完全透明、四角压到 0.6 黑（亮度≈130）。这层「中心近白 + 四角重暗」
 /// 的反差被用户看成中央白斑。这里只作用于时计舞台、只在浅色主题生效：
-/// 轻微压暗中心 + 轻微提亮四角，把反差缩小而不遮住背景模式（common/
-/// monet/latent）。暗色主题蓝本本就是暗底，不受此问题影响，直接跳过。
+/// 轻微压暗中心 + 轻微提亮四角，把反差缩小而不遮住背景模式（common）。
+/// 暗色主题蓝本本就是暗底，不受此问题影响，直接跳过。
 void paintPendoloLightVignetteSoften(
   Canvas canvas,
   Size size,

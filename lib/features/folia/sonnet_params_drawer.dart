@@ -25,7 +25,7 @@ import 'sonnet_tuning.dart';
 // 结构：顶部「样式网格」切换 foliaStyleId，下方 5 个 tab：
 //   动画 / 背景 / 字体 / 字幕 / 全局。
 // 动画 tab 收纳随样式变的内容（动态与构图、后处理、显示内容、
-// 倍率乘子(11)、推镜裂光）；背景 tab 收纳背景选择网格与通用背景；
+// 倍率乘子(11)、推镜裂光）；背景 tab 收纳通用背景设置；
 // 字体 tab 收纳 FoliaLyricsFontSettings 控件（含 ttf/otf 自定义字体）；
 // 字幕 tab 收纳 FoliaSubtitleSettings 控件；全局 tab 收纳智能动感
 // （模式）与陀螺仪适配。
@@ -99,9 +99,6 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
     final bGroupTunings = ref.watch(foliaBGroupTuningsProvider);
     final foliaStyleId = ref.watch(
       settingsProvider.select((s) => s.foliaStyleId),
-    );
-    final foliaBackgroundId = ref.watch(
-      settingsProvider.select((s) => s.foliaBackgroundId),
     );
     // 随机模式下参数面板跟随当前实际生效的样式（标题、动画 tab、
     // 重置按钮都以它为准）；样式网格仍以 foliaStyleId 选中“随机”。
@@ -505,20 +502,6 @@ class _SonnetParamsSheetState extends ConsumerState<SonnetParamsSheet>
                         ListView(
                           padding: const EdgeInsets.fromLTRB(0, 4, 16, 24),
                           children: [
-                            _TileGrid(
-                              label: '背景',
-                              tiles: [
-                                for (final background
-                                    in foliaStageRegistry.backgrounds)
-                                  (background.id, background.label),
-                              ],
-                              selectedId: foliaBackgroundId,
-                              onSelected: (id) => unawaited(
-                                ref
-                                    .read(settingsProvider.notifier)
-                                    .setFoliaBackgroundId(id),
-                              ),
-                            ),
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,

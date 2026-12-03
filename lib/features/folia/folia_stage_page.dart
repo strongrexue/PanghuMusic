@@ -218,11 +218,12 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
         () => _analysis.latest?.bands ?? const AudioBands.zero(),
       ),
     );
-    // The folia background chosen in the params sheet's background
-    // tab: an opaque bottom layer that replaces the player page's
-    // background (the KTV photo) while in folia mode. Unregistered
-    // ids fall back to 'common'. KTV and portrait keep their own
-    // backgrounds — this layer only exists in this page.
+    // The folia background (only 'common' is registered): an opaque
+    // bottom layer that replaces the player page's background (the
+    // KTV photo) while in folia mode. Unregistered ids (e.g. a stored
+    // id of a removed background) fall back to 'common'. KTV and
+    // portrait keep their own backgrounds — this layer only exists
+    // in this page.
     final background = foliaStageRegistry.backgroundById(foliaBackgroundId) ??
         foliaStageRegistry.backgroundById('common');
     final backgroundLayer = background == null
