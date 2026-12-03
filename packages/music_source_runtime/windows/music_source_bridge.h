@@ -33,9 +33,12 @@ class MusicSourceBridge {
   using EncodableValue = flutter::EncodableValue;
   using EncodableMap = flutter::EncodableMap;
 
-  // |ui_task| posts a closure to Flutter's platform/UI thread. It must remain
-  // valid for the lifetime of this bridge. If it is empty, callbacks are
-  // invoked on the calling thread (the engine messenger is thread-safe).
+  // |ui_task| posts a closure to Flutter's platform/UI thread and must be
+  // provided (the Windows plugin posts through the top-level window).
+  // The engine messenger is NOT thread-safe: invoking MethodResult or
+  // MethodChannel calls from the script thread races the UI thread and
+  // crashes the process. If |ui_task| is empty, outbound callbacks are
+  // dropped instead of running inline on the script thread.
   MusicSourceBridge(flutter::BinaryMessenger* messenger,
                     const std::string& channel_name,
                     std::function<void(std::function<void()>)> ui_task);
@@ -84,6 +87,9 @@ class MusicSourceBridge {
   // magic = index into {"log","info","warn","error","debug"}.
   static JSValue JsConsoleLog(JSContext* ctx, JSValue self, int argc,
                               JSValue* argv, int magic);
+  // Returns 1 while the runtime is being torn down so QuickJS aborts any
+  // running script instead of letting it wedge the script thread.
+  static int JsInterruptHandler(JSRuntime* rt, void* opaque);
 
   // ---- Queue helpers ----
   void PostToScript(const std::string& action, const std::string& data);
@@ -128,6 +134,10 @@ class MusicSourceBridge {
   std::thread script_thread_;
   bool initialized_ = false;
   std::atomic<bool> disposed_{false};
+  // Set when the runtime is being torn down; the QuickJS interrupt handler
+  // aborts any running script so a pathological script cannot wedge the
+  // script thread (and therefore the thread joining it).
+  std::atomic<bool> interrupt_requested_{false};
   std::mutex dispose_mutex_;  // serializes DisposeRuntime calls
 };
 
