@@ -149,7 +149,11 @@ class _ChartRow extends StatelessWidget {
                 separatorBuilder: (_, _) => SizedBox(width: gap),
                 itemBuilder: (context, index) => SizedBox(
                   width: width,
-                  child: _ChartCard(item: items[index], rank: index + 1),
+                  child: _ChartCard(
+                    item: items[index],
+                    rank: index + 1,
+                    displayWidth: width,
+                  ),
                 ),
               );
             },
@@ -161,10 +165,15 @@ class _ChartRow extends StatelessWidget {
 }
 
 class _ChartCard extends StatelessWidget {
-  const _ChartCard({required this.item, required this.rank});
+  const _ChartCard({
+    required this.item,
+    required this.rank,
+    required this.displayWidth,
+  });
 
   final PlaylistSummary item;
   final int rank;
+  final double displayWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -215,6 +224,7 @@ class _ChartCard extends StatelessWidget {
                         child: DiscoveryPlaylistCover(
                           url: item.coverUrl,
                           size: 36,
+                          displayWidth: displayWidth,
                         ),
                       ),
                     ),

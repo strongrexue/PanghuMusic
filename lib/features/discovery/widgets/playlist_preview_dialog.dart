@@ -53,7 +53,11 @@ class PlaylistPreviewDialog extends ConsumerWidget {
                     borderRadius: BorderRadius.circular(8),
                     child: SizedBox.square(
                       dimension: 92,
-                      child: DiscoveryPlaylistCover(url: coverUrl, size: 30),
+                      child: DiscoveryPlaylistCover(
+                        url: coverUrl,
+                        size: 30,
+                        displayWidth: 92,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),

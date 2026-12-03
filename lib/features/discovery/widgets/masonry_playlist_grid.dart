@@ -120,7 +120,7 @@ class _SliverMasonryPlaylistGridState
                       left: index == 0 ? 0 : _gap / 2,
                       right: index == columnCount - 1 ? 0 : _gap / 2,
                     ),
-                    sliver: _buildColumn(columns[index]),
+                    sliver: _buildColumn(columns[index], width),
                   ),
                 ),
             ],
@@ -130,7 +130,7 @@ class _SliverMasonryPlaylistGridState
     );
   }
 
-  Widget _buildColumn(List<_MasonryEntry> entries) {
+  Widget _buildColumn(List<_MasonryEntry> entries, double columnWidth) {
     return SliverList.builder(
       itemCount: entries.length,
       findChildIndexCallback: (key) {
@@ -148,6 +148,7 @@ class _SliverMasonryPlaylistGridState
             summary: entry.summary,
             coverRatio: entry.coverRatio,
             reveal: _justArrived(entry.summary),
+            displayWidth: columnWidth,
           ),
         );
       },
@@ -176,11 +177,16 @@ class _PlaylistDiscoveryCard extends ConsumerStatefulWidget {
     required this.summary,
     required this.coverRatio,
     required this.reveal,
+    required this.displayWidth,
   });
 
   final PlaylistSummary summary;
   final double coverRatio;
   final bool reveal;
+
+  /// The column width the card is laid out at; the cover decode cache
+  /// follows it so the cover stays crisp when the grid widens.
+  final double displayWidth;
 
   @override
   ConsumerState<_PlaylistDiscoveryCard> createState() =>
@@ -271,6 +277,7 @@ class _PlaylistDiscoveryCardState
                           child: DiscoveryPlaylistCover(
                             url: summary.coverUrl,
                             size: 36,
+                            displayWidth: widget.displayWidth,
                           ),
                         ),
                       ),

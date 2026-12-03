@@ -73,7 +73,16 @@ void navigateToShellTab(
   final switchesTab = toolbarIndexFor(location) != targetIndex;
   final navigation = ShellTabNavigationScope.maybeOf(context);
   if (switchesTab && navigation != null) {
-    navigation.goBranch(shellBranchIndexFor(targetIndex));
+    final targetBranch = shellBranchIndexFor(targetIndex);
+    if (targetBranch == navigation.currentIndex) {
+      // The current page was pushed from this tab but its route belongs to
+      // another tab's branch (push never switches branches, so the page sits
+      // on this branch's stack). goBranch would only restore that same page;
+      // go to the tab root instead.
+      context.go(path, extra: const ShellTabSwitch());
+      return;
+    }
+    navigation.goBranch(targetBranch);
     return;
   }
   final target = switchesTab

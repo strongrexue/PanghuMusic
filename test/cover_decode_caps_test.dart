@@ -40,6 +40,7 @@ void main() {
             child: DiscoveryPlaylistCover(
               url: 'https://example.com/cover.jpg',
               size: 160,
+              displayWidth: 160,
             ),
           ),
         ),
