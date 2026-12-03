@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/storage/settings_store.dart';
 import '../../../theme/app_motion.dart';
 import '../lyric_parser.dart';
 import '../player_controller.dart';
@@ -83,10 +82,6 @@ class _MiniLyricsPanelState extends ConsumerState<MiniLyricsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = ref.watch(
-      settingsProvider.select((settings) => settings.showMiniLyrics),
-    );
-    if (!enabled) return const SizedBox.shrink();
     final vm = ref.watch(
       playerControllerProvider.select(
         (state) => (

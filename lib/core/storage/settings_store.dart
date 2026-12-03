@@ -76,7 +76,6 @@ const String _kOnlinePlaybackQualityCellularKey =
 const String _kOnlinePlaybackQualitySplitKey =
     'online_playback_quality_split_v1';
 const String _kBatchDownloadQualityKey = 'batch_download_quality';
-const String _kShowMiniLyricsKey = 'show_mini_lyrics';
 const String _kGrooveShiftEnabledKey = 'groove_shift_enabled';
 const String _kAllowMixWithOthersKey = 'allow_mix_with_others';
 const String _kPlayerVolumeKey = 'player_volume';
@@ -251,7 +250,6 @@ class AppSettings {
     required this.onlinePlaybackQualityWifi,
     required this.onlinePlaybackQualityCellular,
     required this.batchDownloadQuality,
-    required this.showMiniLyrics,
     this.grooveShiftEnabled = false,
     this.iosDynamicIslandEnabled = true,
     required this.allowMixWithOthers,
@@ -335,7 +333,6 @@ class AppSettings {
   /// 兼容旧引用：代表默认（WiFi）网络下的在线播放音质。
   /// 新代码应按当前网络类型选 wifi/cellular 字段，勿再依赖此 getter 做选档。
   OnlinePlaybackQuality get onlinePlaybackQuality => onlinePlaybackQualityWifi;
-  final bool showMiniLyrics;
 
   /// Whether playback should avoid taking exclusive audio focus so other apps
   /// can continue playing at the same time.
@@ -406,7 +403,6 @@ class AppSettings {
     OnlinePlaybackQuality? onlinePlaybackQualityWifi,
     OnlinePlaybackQuality? onlinePlaybackQualityCellular,
     OnlinePlaybackQuality? batchDownloadQuality,
-    bool? showMiniLyrics,
     bool? grooveShiftEnabled,
     bool? iosDynamicIslandEnabled,
     bool? allowMixWithOthers,
@@ -468,7 +464,6 @@ class AppSettings {
     onlinePlaybackQualityCellular:
         onlinePlaybackQualityCellular ?? this.onlinePlaybackQualityCellular,
     batchDownloadQuality: batchDownloadQuality ?? this.batchDownloadQuality,
-    showMiniLyrics: showMiniLyrics ?? this.showMiniLyrics,
     grooveShiftEnabled: grooveShiftEnabled ?? this.grooveShiftEnabled,
     iosDynamicIslandEnabled:
         iosDynamicIslandEnabled ?? this.iosDynamicIslandEnabled,
@@ -499,7 +494,6 @@ class AppSettings {
     onlinePlaybackQualityWifi: OnlinePlaybackQuality.highest,
     onlinePlaybackQualityCellular: OnlinePlaybackQuality.highest,
     batchDownloadQuality: OnlinePlaybackQuality.highest,
-    showMiniLyrics: true,
     allowMixWithOthers: false,
     bluetoothLyricEnabled: false,
     bluetoothFullLyricEnabled: false,
@@ -643,7 +637,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
       batchDownloadQuality: OnlinePlaybackQuality.fromCode(
         _prefs.getString(_kBatchDownloadQualityKey),
       ),
-      showMiniLyrics: _prefs.getBool(_kShowMiniLyricsKey) ?? true,
       grooveShiftEnabled: _prefs.getBool(_kGrooveShiftEnabledKey) ?? false,
       allowMixWithOthers: readAllowMixWithOthersPreference(_prefs),
       iosDynamicIslandEnabled:
@@ -1315,11 +1308,6 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setBatchDownloadQuality(OnlinePlaybackQuality quality) async {
     await _prefs.setString(_kBatchDownloadQualityKey, quality.code);
     state = state.copyWith(batchDownloadQuality: quality);
-  }
-
-  Future<void> setShowMiniLyrics(bool value) async {
-    await _prefs.setBool(_kShowMiniLyricsKey, value);
-    state = state.copyWith(showMiniLyrics: value);
   }
 
   Future<void> setGrooveShiftEnabled(bool value) async {

@@ -666,59 +666,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('lyric settings popup switch hides compact mini lyrics', (
-    tester,
-  ) async {
-    const lyrics = KaraokeLyrics([
-      KaraokeLyricLine(startMs: 0, endMs: 3000, text: '第一句歌词'),
-      KaraokeLyricLine(startMs: 3000, endMs: 6000, text: '第二句歌词'),
-      KaraokeLyricLine(startMs: 6000, endMs: 9000, text: '第三句歌词'),
-    ]);
-    await _pumpPlayer(
-      tester,
-      size: const Size(390, 844),
-      track: const PlayerTrack(
-        id: 'tx:toggle-mini-lyrics',
-        kind: PlayerTrackKind.remote,
-        title: '开关测试',
-        artist: '测试歌手',
-        album: '测试专辑',
-        sourceLabel: 'QQ',
-        qualityLabel: '320k',
-      ),
-      lyrics: lyrics,
-    );
-    expect(find.byKey(const ValueKey('player-mini-lyrics')), findsOneWidget);
-    final coverToggle = find.byKey(
-      const ValueKey('player-cover-toggle-button'),
-    );
-    final coverTopWithMiniLyrics = tester.getTopLeft(coverToggle);
+  testWidgets(
+    'mini lyrics are always shown and the lyric settings popup has no mini-lyrics toggle',
+    (tester) async {
+      const lyrics = KaraokeLyrics([
+        KaraokeLyricLine(startMs: 0, endMs: 3000, text: '第一句歌词'),
+        KaraokeLyricLine(startMs: 3000, endMs: 6000, text: '第二句歌词'),
+        KaraokeLyricLine(startMs: 6000, endMs: 9000, text: '第三句歌词'),
+      ]);
+      await _pumpPlayer(
+        tester,
+        size: const Size(390, 844),
+        track: const PlayerTrack(
+          id: 'tx:mini-lyrics-always-on',
+          kind: PlayerTrackKind.remote,
+          title: '开关测试',
+          artist: '测试歌手',
+          album: '测试专辑',
+          sourceLabel: 'QQ',
+          qualityLabel: '320k',
+        ),
+        lyrics: lyrics,
+      );
+      expect(find.byKey(const ValueKey('player-mini-lyrics')), findsOneWidget);
+      final coverToggle = find.byKey(
+        const ValueKey('player-cover-toggle-button'),
+      );
+      final coverTopBefore = tester.getTopLeft(coverToggle);
 
-    await tester.tap(
-      find.byKey(const ValueKey('player-action-lyric-settings')),
-    );
-    await _pumpUi(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('player-action-lyric-settings')),
+      );
+      await _pumpUi(tester);
 
-    // The anchored glass card stays open while its toggle applies live.
-    final popup = find.byKey(const ValueKey('lyric-settings-popup'));
-    expect(popup, findsOneWidget);
-    expect(find.text('迷你歌词'), findsOneWidget);
+      // The anchored glass card stays open; the mini-lyrics toggle is gone.
+      final popup = find.byKey(const ValueKey('lyric-settings-popup'));
+      expect(popup, findsOneWidget);
+      expect(find.text('迷你歌词'), findsNothing);
 
-    await tester.tap(find.text('迷你歌词'));
-    await tester.pumpAndSettle();
-
-    expect(popup, findsOneWidget);
-    expect(find.byKey(const ValueKey('player-mini-lyrics')), findsNothing);
-    final coverTopWithoutMiniLyrics = tester.getTopLeft(coverToggle);
-    // The compact cover is top-anchored, so toggling mini lyrics no longer
-    // shifts it (the old centered layout moved it by the 36dp lift).
-    expect(coverTopWithoutMiniLyrics.dy - coverTopWithMiniLyrics.dy, 0);
-
-    await tester.tapAt(const Offset(4, 4));
-    await _pumpUi(tester);
-    expect(popup, findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.tapAt(const Offset(4, 4));
+      await _pumpUi(tester);
+      expect(popup, findsNothing);
+      // Mini lyrics stay visible and the compact cover stays top-anchored.
+      expect(find.byKey(const ValueKey('player-mini-lyrics')), findsOneWidget);
+      expect(tester.getTopLeft(coverToggle).dy - coverTopBefore.dy, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('late audio readiness does not remount loaded lyrics', (
     tester,

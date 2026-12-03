@@ -53,9 +53,6 @@ class MiniPlayerBar extends ConsumerWidget {
     final square = ref.watch(
       settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
     );
-    final showMiniLyrics = ref.watch(
-      settingsProvider.select((settings) => settings.showMiniLyrics),
-    );
     final controller = ref.read(playerControllerProvider.notifier);
     final track = vm.track;
     final canControl = track != null && !vm.loading;
@@ -124,7 +121,7 @@ class MiniPlayerBar extends ConsumerWidget {
                       compact: compact,
                       scheme: scheme,
                       large: large,
-                      lyricLine: showMiniLyrics ? vm.lyricLine : null,
+                      lyricLine: vm.lyricLine,
                     ),
                   ),
                 ],

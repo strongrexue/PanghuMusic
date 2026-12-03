@@ -19,7 +19,6 @@ class LyricSettingsPopup extends ConsumerWidget {
     final options = ref.watch(
       settingsProvider.select(
         (settings) => (
-          miniLyrics: settings.showMiniLyrics,
           blurDisabled: settings.lyricViewBlurDisabled,
           alignMode: settings.lyricAlignMode,
           alignModeLandscape: settings.lyricAlignModeLandscape,
@@ -56,13 +55,6 @@ class LyricSettingsPopup extends ConsumerWidget {
                     ),
               icon: const Icon(Icons.restart_alt_rounded, size: 16),
               label: const Text('重置'),
-            ),
-          ),
-          PlayerPopupRow(
-            label: '迷你歌词',
-            selected: options.miniLyrics,
-            onTap: () => unawaited(
-              notifier.setShowMiniLyrics(!options.miniLyrics),
             ),
           ),
           PlayerPopupRow(

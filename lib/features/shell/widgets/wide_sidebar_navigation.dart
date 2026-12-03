@@ -429,9 +429,6 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
     final square = ref.watch(
       settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
     );
-    final showMiniLyrics = ref.watch(
-      settingsProvider.select((settings) => settings.showMiniLyrics),
-    );
     final controller = ref.read(playerControllerProvider.notifier);
     final track = vm.track;
     final canControl = track != null && !vm.loading;
@@ -569,7 +566,7 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
                           child: _SidebarTrackLabels(
                             track: track,
                             scheme: scheme,
-                            lyricLine: showMiniLyrics ? vm.lyricLine : null,
+                            lyricLine: vm.lyricLine,
                           ),
                         ),
                       ),

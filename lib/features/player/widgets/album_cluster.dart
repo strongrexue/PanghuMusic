@@ -87,18 +87,13 @@ class AlbumPage extends ConsumerWidget {
         ),
       ),
     );
-    final miniLyricsEnabled = ref.watch(
-      settingsProvider.select((settings) => settings.showMiniLyrics),
-    );
     final square = ref.watch(
       settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
     );
     final track = player.track;
     // The compact column is top-anchored with the cover first, so the
-    // cover never shifts when the lyrics finish loading or the
-    // mini-lyrics setting toggles.
-    final reserveMiniLyrics =
-        !wide && onOpenLyrics != null && miniLyricsEnabled;
+    // cover never shifts when the lyrics finish loading.
+    final reserveMiniLyrics = !wide && onOpenLyrics != null;
     final showMiniLyrics = reserveMiniLyrics && player.miniLyricsReady;
 
     return LayoutBuilder(

@@ -45,7 +45,6 @@ void main() {
         OnlinePlaybackQuality.highest,
       );
       expect(settings.batchDownloadQuality, OnlinePlaybackQuality.highest);
-      expect(settings.showMiniLyrics, isTrue);
       expect(settings.allowMixWithOthers, isFalse);
       expect(settings.autoPlayOnStartup, isFalse);
       expect(settings.grooveShiftEnabled, isFalse);
@@ -252,7 +251,6 @@ void main() {
     final container = _settingsContainer(prefs);
     final notifier = container.read(settingsProvider.notifier);
 
-    await notifier.setShowMiniLyrics(false);
     await notifier.setAllowMixWithOthers(true);
     await notifier.setBluetoothLyricEnabled(true);
     await notifier.setBluetoothFullLyricEnabled(true);
@@ -262,7 +260,6 @@ void main() {
     final restored = _settingsContainer(prefs);
     addTearDown(restored.dispose);
     final settings = restored.read(settingsProvider);
-    expect(settings.showMiniLyrics, isFalse);
     expect(settings.allowMixWithOthers, isTrue);
     expect(settings.bluetoothLyricEnabled, isTrue);
     expect(settings.bluetoothFullLyricEnabled, isTrue);
