@@ -181,9 +181,16 @@ class MusicSourceRuntime {
     _cancelHttpRequests('music source runtime disposed');
     _loadedSourceKey = null;
     try {
-      await _channel.invokeMethod<void>('dispose');
+      // The native side joins the script thread with a bound, but never let
+      // a wedged bridge stall Dart: a dispose that does not answer in time
+      // is abandoned and the runtime is treated as gone.
+      await _channel
+          .invokeMethod<void>('dispose')
+          .timeout(const Duration(seconds: 5));
     } on MissingPluginException {
       // Flutter tests and non-Android hosts do not install the native bridge.
+    } on TimeoutException {
+      await AppLogger.write('music-source', 'music source dispose timed out');
     }
   }
 
