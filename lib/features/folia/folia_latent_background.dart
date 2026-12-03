@@ -409,16 +409,17 @@ class _LatentMeshPainter extends CustomPainter {
         ..setFloat(0, size.width)
         ..setFloat(1, size.height)
         ..setFloat(2, time);
-      // uColors[10] occupies float slots 3..42 (each vec3 = three floats).
+      // uColors[10] occupies float slots 3..32 (each vec3 = three floats,
+      // tightly packed — Flutter does not pad vec3 to 4 floats).
       for (var i = 0; i < 10; i++) {
         _setColor3(shader, 3 + i * 3, i < colors.length ? colors[i] : colors.last);
       }
       shader
-        ..setFloat(43, colors.length.toDouble())
-        ..setFloat(44, distortion)
-        ..setFloat(45, swirl)
-        ..setFloat(46, 0.0) // grainMixer = 0 (blueprint)
-        ..setFloat(47, 0.01); // grainOverlay = 0.01 (blueprint)
+        ..setFloat(33, colors.length.toDouble())
+        ..setFloat(34, distortion)
+        ..setFloat(35, swirl)
+        ..setFloat(36, 0.0) // grainMixer = 0 (blueprint)
+        ..setFloat(37, 0.01); // grainOverlay = 0.01 (blueprint)
       canvas.drawRect(
         Offset.zero & size,
         Paint()

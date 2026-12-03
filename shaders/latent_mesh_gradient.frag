@@ -6,8 +6,8 @@
 // blueprint's recorded GLSL ES 100 algorithm. Flutter's FragmentProgram is
 // a GLSL ES 100 subset: no vertex stage, no reserved words such as
 // "active". Uniform float slots (uSize is engine-set at 0-1):
-//   uTime=2, uColors[10]=3..42, uColorsCount=43, uDistortion=44,
-//   uSwirl=45, uGrainMixer=46, uGrainOverlay=47.
+//   uTime=2, uColors[10]=3..32, uColorsCount=33, uDistortion=34,
+//   uSwirl=35, uGrainMixer=36, uGrainOverlay=37.
 uniform vec2 uSize;
 uniform float uTime;
 uniform vec3 uColors[10];
