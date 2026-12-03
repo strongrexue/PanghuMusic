@@ -347,12 +347,13 @@ void main() {
     );
     expect(lockButton, findsOneWidget);
     expect(find.byKey(const ValueKey('player-ktv-mode-button')), findsNothing);
-    expect(find.byTooltip('强制横屏'), findsOneWidget);
+    expect(find.bySemanticsLabel('强制横屏'), findsOneWidget);
     expect(container.read(landscapeLockProvider), isFalse);
 
     await tester.tap(lockButton);
     await _pumpUi(tester);
     expect(container.read(landscapeLockProvider), isTrue);
+    expect(find.bySemanticsLabel('返回竖屏'), findsOneWidget);
 
     await tester.tap(lockButton);
     await _pumpUi(tester);

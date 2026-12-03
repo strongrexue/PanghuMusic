@@ -24,7 +24,6 @@ import '../../core/services/network_type_service.dart';
 import '../../core/services/tagger.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/cover_image_source.dart';
-import '../../core/ui/widgets/quality_option_tile.dart';
 import '../downloads/download_history_store.dart';
 import '../equalizer/equalizer_store.dart';
 import '../home/recent_plays_store.dart';
@@ -828,13 +827,8 @@ class PlayerController extends StateNotifier<PlayerState>
       // song: the track, its source pill and the lyrics must follow it.
       final playedMusic = fallback.music ?? music;
       final switchedPlatform = playedMusic.source != music.source;
-      String? switchNotice;
       if (switchedPlatform) {
         _currentMusic = playedMusic;
-        switchNotice =
-            '${music.source.label}${qualityName(selectedQuality)}失败，'
-            '已切换到${playedMusic.source.label}'
-            '${qualityName(resolvedQuality, source: playedMusic.source)}';
         unawaited(
           _loadLyricsForMusic(
             playedMusic,
@@ -872,7 +866,6 @@ class PlayerController extends StateNotifier<PlayerState>
         duration: _audioHandler.duration ?? Duration.zero,
         processingState: _mapProcessingState(_audioHandler.processingState),
         error: null,
-        sourceSwitchNotice: switchNotice,
       );
       _logPlayback(
         'load_ready kind=remote music=${playedMusic.source.code}:${playedMusic.id} '

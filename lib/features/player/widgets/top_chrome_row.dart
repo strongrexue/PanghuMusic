@@ -277,15 +277,18 @@ class _LandscapeLockButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _ChromeIconButton(
-      key: const ValueKey('player-landscape-lock-button'),
-      tooltip: locked ? '返回竖屏' : '强制横屏',
-      onPressed: onPressed,
-      lightForeground: lightForeground,
-      accentIcon: locked,
-      iconBuilder: (color) => CustomPaint(
-        size: const Size.square(20),
-        painter: _OrientationLockGlyphPainter(color, landscape: locked),
+    return Semantics(
+      label: locked ? '返回竖屏' : '强制横屏',
+      button: true,
+      child: _ChromeIconButton(
+        key: const ValueKey('player-landscape-lock-button'),
+        onPressed: onPressed,
+        lightForeground: lightForeground,
+        accentIcon: locked,
+        iconBuilder: (color) => CustomPaint(
+          size: const Size.square(20),
+          painter: _OrientationLockGlyphPainter(color, landscape: locked),
+        ),
       ),
     );
   }
@@ -525,7 +528,7 @@ class _ChromeIconButton extends StatelessWidget {
     super.key,
     this.icon,
     this.iconBuilder,
-    required this.tooltip,
+    this.tooltip,
     required this.onPressed,
     this.lightForeground = false,
     this.accentIcon = false,
@@ -536,7 +539,9 @@ class _ChromeIconButton extends StatelessWidget {
   /// Builds the glyph for buttons whose icon is not a Material glyph;
   /// receives the same foreground color [icon] would have been tinted with.
   final Widget Function(Color color)? iconBuilder;
-  final String tooltip;
+
+  /// Long-press hint. Null means no tooltip is shown.
+  final String? tooltip;
   final VoidCallback onPressed;
   final bool lightForeground;
 
@@ -554,19 +559,19 @@ class _ChromeIconButton extends StatelessWidget {
         : playerInk(context);
     // Prism's button, not Material's: a popup can only anchor to a
     // PressSurface or PressRegion, and only the prism button is one.
-    return Tooltip(
-      message: tooltip,
-      child: prism.IconButton(
-        onPressed: onPressed,
-        style: prism.ButtonStyle.from(
-          fixedSize: const Size.square(36),
-          shape: const CircleBorder(),
-          backgroundColor: Colors.white.withValues(alpha: 0.28),
-        ),
-        icon: iconBuilder != null
-            ? iconBuilder!(iconColor)
-            : Icon(icon, color: iconColor, size: 20),
+    final button = prism.IconButton(
+      onPressed: onPressed,
+      style: prism.ButtonStyle.from(
+        fixedSize: const Size.square(36),
+        shape: const CircleBorder(),
+        backgroundColor: Colors.white.withValues(alpha: 0.28),
       ),
+      icon: iconBuilder != null
+          ? iconBuilder!(iconColor)
+          : Icon(icon, color: iconColor, size: 20),
     );
+    final tooltip = this.tooltip;
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip, child: button);
   }
 }

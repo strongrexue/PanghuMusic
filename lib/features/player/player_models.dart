@@ -253,7 +253,6 @@ class PlayerState {
     this.queueIndex = -1,
     this.playbackMode = PlayerPlaybackMode.sequence,
     this.error,
-    this.sourceSwitchNotice,
   });
 
   final PlayerTrack? track;
@@ -271,10 +270,6 @@ class PlayerState {
   final int queueIndex;
   final PlayerPlaybackMode playbackMode;
   final String? error;
-
-  /// One-shot notice shown when playback recovered by switching to another
-  /// platform's copy of the same song. Cleared when the next track loads.
-  final String? sourceSwitchNotice;
 
   bool get hasTrack => track != null;
   bool get buffering =>
@@ -297,7 +292,6 @@ class PlayerState {
     int? queueIndex,
     PlayerPlaybackMode? playbackMode,
     Object? error = _unset,
-    Object? sourceSwitchNotice = _unset,
   }) {
     return PlayerState(
       track: identical(track, _unset) ? this.track : track as PlayerTrack?,
@@ -317,9 +311,6 @@ class PlayerState {
       queueIndex: queueIndex ?? this.queueIndex,
       playbackMode: playbackMode ?? this.playbackMode,
       error: identical(error, _unset) ? this.error : error as String?,
-      sourceSwitchNotice: identical(sourceSwitchNotice, _unset)
-          ? this.sourceSwitchNotice
-          : sourceSwitchNotice as String?,
     );
   }
 
@@ -345,7 +336,6 @@ class PlayerState {
       queue: queue,
       queueIndex: queueIndex,
       error: null,
-      sourceSwitchNotice: null,
     );
   }
 
