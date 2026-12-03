@@ -131,6 +131,28 @@ int sonnetEditorialVariant(
   return variant;
 }
 
+/// Editorial variant for the current stage size. Portrait forces
+/// the vertical pillar (variant 0) so the lyric column fits the
+/// narrow width; landscape follows the blueprint's seed rule.
+/// PanghuMusic portrait adaptation — the blueprint picks the
+/// variant from the seed only. Both call sites (the stage's font
+/// scales and [sonnetLayoutShot]) must use this so the measured
+/// sizes and the placed layout agree on the variant.
+int sonnetEditorialVariantForSize(
+  int layoutVariantSeed,
+  int segmentCount,
+  int secondaryHeroIndex,
+  double width,
+  double height,
+) {
+  if (height > width) return 0;
+  return sonnetEditorialVariant(
+    layoutVariantSeed,
+    segmentCount,
+    secondaryHeroIndex,
+  );
+}
+
 /// Word-to-word gap and line/column gap shared by all branches
 /// (sonnetShotFlowLayouts.ts resolveSonnetFlowGaps).
 ({double flowGap, double stackGap}) sonnetFlowGaps(double baseFontSize) {
@@ -179,10 +201,12 @@ SonnetLayoutOutcome sonnetLayoutShot({
 }) {
   final gaps = sonnetFlowGaps(baseFontSize);
   final editorialVariant = kind == FoliaShotKind.editorial
-      ? sonnetEditorialVariant(
+      ? sonnetEditorialVariantForSize(
           layoutVariantSeed,
           boxes.length,
           secondaryHeroIndex,
+          width,
+          height,
         )
       : 0;
   final ribbonVariant = layoutVariantSeed % 3;

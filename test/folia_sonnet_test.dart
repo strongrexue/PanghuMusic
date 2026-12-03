@@ -612,13 +612,15 @@ void main() {
       int posterSeed = 0,
       int hero = 2,
       int secondary = 4,
+      double width = 800,
+      double height = 450,
     }) => sonnetLayoutShot(
       boxes: input,
       heroIndex: hero,
       secondaryHeroIndex: secondary,
       kind: kind,
-      width: 800,
-      height: 450,
+      width: width,
+      height: height,
       baseFontSize: 24,
       layoutVariantSeed: seed,
       posterSeed: posterSeed,
@@ -669,6 +671,75 @@ void main() {
       }
       // The hero pillar sits left of center.
       expect(outcome.boxes[2].x, lessThan(0));
+    });
+
+    test('portrait forces editorial variant 0 whatever the seed', () {
+      // Seeds 1-4 would give variants 1-4 in landscape; in
+      // portrait the stage is narrow, so every editorial shot
+      // uses the vertical pillar.
+      for (final seed in [1, 2, 3, 4]) {
+        final outcome = layout(
+          boxes(),
+          seed: seed,
+          width: 390,
+          height: 844,
+        );
+        expect(outcome.editorialVariant, 0, reason: 'seed $seed');
+        for (final box in outcome.boxes) {
+          expect(
+            box.layoutDirection,
+            SonnetLayoutDirection.vertical,
+            reason: 'seed $seed box ${box.index}',
+          );
+        }
+        expect(outcome.boxes[2].x, lessThan(0));
+      }
+    });
+
+    test('portrait editorial still lays out inside the safe area', () {
+      final outcome = layout(
+        boxes(),
+        seed: 3,
+        width: 390,
+        height: 844,
+      );
+      expect(outcome.editorialVariant, 0);
+      for (final box in outcome.boxes) {
+        expect(
+          box.x.abs() + box.measuredWidth / 2,
+          lessThanOrEqualTo(390 * 0.48 + 1),
+          reason: 'box ${box.index} x',
+        );
+        expect(
+          box.y.abs() + box.measuredHeight / 2,
+          lessThanOrEqualTo(844 * 0.46 + 1),
+          reason: 'box ${box.index} y',
+        );
+      }
+    });
+
+    test('every shot kind lays out inside the portrait safe area', () {
+      for (final kind in FoliaShotKind.values) {
+        final outcome = layout(
+          boxes(),
+          kind: kind,
+          seed: 7,
+          width: 390,
+          height: 844,
+        );
+        for (final box in outcome.boxes) {
+          expect(
+            box.x.abs() + box.measuredWidth / 2,
+            lessThanOrEqualTo(390 * 0.48 + 1),
+            reason: '$kind box ${box.index} x',
+          );
+          expect(
+            box.y.abs() + box.measuredHeight / 2,
+            lessThanOrEqualTo(844 * 0.46 + 1),
+            reason: '$kind box ${box.index} y',
+          );
+        }
+      }
     });
 
     test('editorial variant 3 keeps the two offset lines', () {

@@ -39,7 +39,7 @@ const Set<String> _kSubtitleStyleIds = <String>{
   'tempera',
 };
 
-/// The folia mode's full-screen landscape stage shell. It draws its
+/// The folia mode's full-screen stage shell. It draws its
 /// own background (Folia's built-in 'common': a dark cover-derived
 /// base + geometric layer) as an opaque bottom layer, so the player
 /// page's background (the KTV photo) does not show through; styles

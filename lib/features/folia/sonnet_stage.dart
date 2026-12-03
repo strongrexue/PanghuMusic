@@ -1142,10 +1142,12 @@ class _SonnetStageWidgetState extends State<SonnetStageWidget>
       for (final flowWord in words) flowWord.word.text.trim().length,
     ]);
     final editorialVariant = shot.kind == FoliaShotKind.editorial
-        ? sonnetEditorialVariant(
+        ? sonnetEditorialVariantForSize(
             layoutVariantSeed,
             words.length,
             secondaryHeroIndex,
+            size.width,
+            size.height,
           )
         : 0;
     final scales = sonnetFontScales(
