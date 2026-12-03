@@ -12,6 +12,11 @@ import 'music_source_models.dart';
 const String _recordsKey = 'music_source_records_v1';
 const String _activeIdKey = 'active_music_source_id_v1';
 const String _enabledIdsKey = 'enabled_music_source_ids_v2';
+// Set while a startup update sweep is running; cleared when it finishes.
+// A leftover flag means the previous sweep died mid-flight (e.g. the
+// process crashed while a script was executing).
+const String _updateCheckInProgressKey =
+    'music_source_update_check_in_progress_v1';
 
 class MusicSourceStore {
   MusicSourceStore(this._preferences);
@@ -99,6 +104,21 @@ class MusicSourceStore {
     final file = await scriptFile(id);
     if (await file.exists()) await file.delete();
   }
+
+  /// Whether the previous startup update sweep was interrupted before it
+  /// finished (e.g. the process died while a script was executing).
+  Future<bool> wasUpdateCheckInterrupted() async =>
+      _preferences.getBool(_updateCheckInProgressKey) ?? false;
+
+  /// Mark a startup update sweep as running. Must be called before the
+  /// sweep executes any script.
+  Future<void> markUpdateCheckStarted() async =>
+      _preferences.setBool(_updateCheckInProgressKey, true);
+
+  /// Clear the interrupted-sweep flag after a sweep finishes (or is
+  /// skipped because of a leftover flag).
+  Future<void> clearUpdateCheckFlag() async =>
+      _preferences.remove(_updateCheckInProgressKey);
 
   Future<void> replaceAll(
     MusicSourceState state,

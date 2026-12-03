@@ -73,18 +73,42 @@ class MusicSourceController extends AsyncNotifier<MusicSourceState> {
     if (_checkingAllUpdates) return;
     _checkingAllUpdates = true;
     try {
-      final records = (await future).records;
-      for (final record in records) {
-        try {
-          await checkForUpdate(record.id);
-        } catch (_) {
-          // An unreachable source must not stop checking the remaining ones.
-          // Avoid logging exception text that may contain credential URLs.
-          await AppLogger.write(
-            'music-source-update',
-            'check failed for source ${record.id}',
-          );
+      // Startup guard: if the previous sweep died mid-flight (e.g. the
+      // process crashed while a script was executing), skip this sweep
+      // once so the app can always open. The flag is cleared either way,
+      // so the skip never becomes permanent.
+      if (await _store.wasUpdateCheckInterrupted()) {
+        await _store.clearUpdateCheckFlag();
+        await AppLogger.write(
+          'music-source-update',
+          'skipped update check after interrupted sweep',
+        );
+        return;
+      }
+      // The flag must be set before the sweep executes any script.
+      await _store.markUpdateCheckStarted();
+      try {
+        final current = await future;
+        for (final record in current.records) {
+          // Only enabled, healthy sources are checked at startup. A record
+          // left behind by a crash during import (unenabled, no lastError)
+          // must never be executed again by a later launch.
+          if (!current.isEnabled(record.id) || record.lastError != null) {
+            continue;
+          }
+          try {
+            await checkForUpdate(record.id);
+          } catch (_) {
+            // An unreachable source must not stop checking the remaining ones.
+            // Avoid logging exception text that may contain credential URLs.
+            await AppLogger.write(
+              'music-source-update',
+              'check failed for source ${record.id}',
+            );
+          }
         }
+      } finally {
+        await _store.clearUpdateCheckFlag();
       }
     } catch (_) {
       await AppLogger.write('music-source-update', 'source list check failed');
@@ -191,11 +215,23 @@ class MusicSourceController extends AsyncNotifier<MusicSourceState> {
     final next = current.copyWith(records: List.unmodifiable(records));
     state = AsyncData(next);
     await _store.save(next);
-    if (current.isEnabled(id) ||
-        current.enabledIds.length < kMaxEnabledMusicSourceCount) {
-      await activate(id);
-    } else {
-      await _validateInactive(record);
+    try {
+      if (current.isEnabled(id) ||
+          current.enabledIds.length < kMaxEnabledMusicSourceCount) {
+        await activate(id);
+      } else {
+        await _validateInactive(record);
+      }
+    } catch (error) {
+      // Validation failed: drop the record and its script so a source that
+      // never ran is never executed again at startup. Cleanup failure must
+      // not mask the original validation error.
+      try {
+        await remove(id);
+      } catch (_) {
+        // Best-effort cleanup only.
+      }
+      rethrow;
     }
     return state.requireValue.records.firstWhere((item) => item.id == id);
   });

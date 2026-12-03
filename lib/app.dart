@@ -75,9 +75,19 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
       if (!mounted) return;
       ref.read(downloadHistoryProvider);
       ref.read(musicSourceControllerProvider);
-      unawaited(
-        ref.read(musicSourceControllerProvider.notifier).checkAllForUpdates(),
-      );
+      // Defer the startup update check out of the busy first-frame window:
+      // it runs a few seconds later, still unawaited, so it can never slow
+      // down playback restore or auto-play. A fixed delay (not idle
+      // tracking) guarantees it still runs under normal use, and auto-play
+      // is not user interaction so it cannot delay or block the check.
+      Future<void>.delayed(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        unawaited(
+          ref
+              .read(musicSourceControllerProvider.notifier)
+              .checkAllForUpdates(),
+        );
+      });
       ref.read(webDavSyncControllerProvider);
       ref.read(playerControllerProvider.notifier);
       if (Platform.isAndroid) ref.read(musicHomeWidgetSyncProvider);

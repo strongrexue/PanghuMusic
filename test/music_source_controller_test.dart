@@ -159,23 +159,24 @@ void main() {
   );
 
   test(
-    'startup checks enabled and disabled sources and continues after a failure',
+    'startup sweep only checks enabled sources without errors and continues after a failure',
     () async {
       final initial = MusicSourceState(
         records: [
           _record('enabled'),
+          _record('failing'),
+          _record('after'),
           _record('disabled'),
-          _record('broken'),
+          _record('errored').copyWith(lastError: '初始化失败'),
           _record('last'),
         ],
-        enabledIds: const ['enabled'],
+        enabledIds: const ['enabled', 'failing', 'after', 'errored'],
       );
       final harness = await _Harness.create(
         initial,
-        checkFailedIds: const {'broken'},
+        checkFailedIds: const {'failing'},
         checkUpdateUrls: const {
-          'disabled': 'https://example.invalid/disabled.js',
-          'last': 'https://example.invalid/last.js',
+          'enabled': 'https://example.invalid/enabled.js',
         },
       );
       addTearDown(harness.container.dispose);
@@ -187,12 +188,14 @@ void main() {
       final checker =
           harness.container.read(musicSourceUpdateRuntimeProvider)
               as _CheckingRuntime;
-      expect(checker.checkedIds, ['enabled', 'disabled', 'broken', 'last']);
+      // Unenabled records and records carrying a lastError are skipped;
+      // a failing enabled check does not stop the remaining ones.
+      expect(checker.checkedIds, ['enabled', 'failing', 'after']);
       expect(
         harness.container
             .read(musicSourceUpdatesProvider)
             .map((item) => item.sourceId),
-        ['disabled', 'last'],
+        ['enabled'],
       );
       expect(harness.store.current, same(initial));
       expect(
@@ -203,6 +206,68 @@ void main() {
       );
     },
   );
+
+  test(
+    'startup guard skips one sweep left interrupted and then runs normally',
+    () async {
+      final initial = MusicSourceState(
+        records: [_record('enabled')],
+        enabledIds: const ['enabled'],
+      );
+      final harness = await _Harness.create(initial);
+      addTearDown(harness.container.dispose);
+      final controller = harness.container.read(
+        musicSourceControllerProvider.notifier,
+      );
+
+      // Simulate a previous sweep that died mid-flight: the flag is left set.
+      await harness.store.markUpdateCheckStarted();
+      expect(await harness.store.wasUpdateCheckInterrupted(), isTrue);
+
+      await controller.checkAllForUpdates();
+
+      // The interrupted sweep is skipped once, and the flag is cleared.
+      final checker =
+          harness.container.read(musicSourceUpdateRuntimeProvider)
+              as _CheckingRuntime;
+      expect(checker.checkedIds, isEmpty);
+      expect(await harness.store.wasUpdateCheckInterrupted(), isFalse);
+
+      // The next sweep runs normally and clears the flag when it finishes.
+      await controller.checkAllForUpdates();
+      expect(checker.checkedIds, ['enabled']);
+      expect(await harness.store.wasUpdateCheckInterrupted(), isFalse);
+    },
+  );
+
+  test('import validation failure deletes the record and script', () async {
+    const script = '// @name Broken Source\n// @author tester\n';
+    final id = musicSourceId(parseMusicSourceMetadata(script));
+    final harness = await _Harness.create(
+      MusicSourceState.empty,
+      failingIds: {id},
+    );
+    addTearDown(harness.container.dispose);
+    final controller = harness.container.read(
+      musicSourceControllerProvider.notifier,
+    );
+
+    await expectLater(
+      controller.importScript(script: script, origin: 'test'),
+      throwsA(isA<MusicSourceRuntimeException>()),
+    );
+
+    // The original validation error is preserved, and no poisoned record
+    // or script is left behind for a later launch to execute.
+    expect(
+      harness.container
+          .read(musicSourceControllerProvider)
+          .requireValue
+          .records,
+      isEmpty,
+    );
+    expect(harness.store.scripts, isNot(contains(id)));
+  });
 
   test(
     'manual update reopens a dismissed notice for the same script',
@@ -633,6 +698,11 @@ class _MemoryStore extends MusicSourceStore {
 
   @override
   Future<String> readScript(String id) async => scripts[id] ?? 'script:$id';
+
+  @override
+  Future<void> deleteScript(String id) async {
+    scripts.remove(id);
+  }
 
   @override
   Future<void> replaceAll(
