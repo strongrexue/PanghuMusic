@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/icons/glyph.dart';
 import 'package:prism_ui/icons/icons.dart' as prism_glyph;
 import 'package:prism_ui/icons/prism_glyphs.dart' as prism_glyphs;
+import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../../core/ui/cover_image_source.dart';
 import '../../../core/ui/music_action_glyphs.dart';
@@ -19,11 +20,14 @@ import 'toolbar_metrics.dart';
 /// Wide-screen sidebar width (mock Option A).
 const double kWideSidebarWidth = 240;
 
-/// Sidebar colors come from the theme, not a hardcoded green: the rail uses
-/// [ColorScheme.surfaceContainer] (one depth step above the content
-/// [ColorScheme.surface], so it reads as a rail by depth in light and dark
-/// mode), labels use onSurface/onSurfaceVariant, and the selected row and the
-/// play button use the seed-derived primary roles.
+/// Sidebar styling follows the Prism dock, not a custom look: capsule rows
+/// (999px radius) whose selected one is a capsule indicator with primary
+/// text/icons and the rest fully transparent, and a capsule mini player.
+/// Glass follows the system switch (`LiquidGlassScope`): when on, the rail
+/// and the capsules are live `LiquidGlass` panes, so frosted/clear and the
+/// clarity/transmission/reflection sliders follow the user's `GlassConfig`;
+/// when off, the same shapes fall back to solid theme surfaces. Colors
+/// always come from the theme, never hardcoded values.
 
 /// Left navigation rail for wide screens (window width >= expanded, 780).
 /// Mirrors the bottom dock's four real entries one-to-one — Home, Discovery,
@@ -53,125 +57,151 @@ class WideSidebarNavigation extends ConsumerWidget {
     };
     const routes = ['/home', '/', '/songs', '/settings'];
     final scheme = Theme.of(context).colorScheme;
-    return Container(
+    final useGlass = prism.LiquidGlassScope.of(context);
+    return SizedBox(
       key: const ValueKey('wide-sidebar-navigation'),
       width: kWideSidebarWidth,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        border: Border(right: BorderSide(color: scheme.outlineVariant)),
-      ),
-      child: SafeArea(
-        top: true,
-        bottom: true,
-        left: false,
-        right: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '胖虎音乐',
-                    style: TextStyle(
-                      color: scheme.onSurface,
-                      fontSize: 19,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1,
+      child: Stack(
+        children: [
+          // Background layer only: a live glass pane when the system glass
+          // switch is on (its style passes through the scope's
+          // styleTransform, so frosted/clear follows the user's GlassConfig),
+          // solid theme surface when off. The scrolling nav list and the
+          // ticking mini player sit above it, not inside it.
+          Positioned.fill(
+            child: useGlass
+                ? prism.LiquidGlass(
+                    style: prism.LiquidGlassStyle.menu(
+                      prism.Theme.of(context).colorScheme,
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'PANGHU MUSIC',
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 11,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                ],
-              ),
+                    borderRadius: BorderRadius.zero,
+                    child: const SizedBox.expand(),
+                  )
+                : ColoredBox(color: scheme.surfaceContainer),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            child: SizedBox(
+              width: 1,
+              child: ColoredBox(color: scheme.outlineVariant),
             ),
-            // The nav list scrolls when the rail is short (e.g. a phone in
-            // landscape); the hint and the mini player below stay pinned so
-            // the mini player is never clipped off the bottom.
-            Expanded(
-              child: SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          SafeArea(
+            top: true,
+            bottom: true,
+            left: false,
+            right: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 14),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _SidebarNavItem(
-                        glyph: prism_glyphs.AppGlyphs.homeFilled,
-                        label: '首页',
-                        selected: selectedIndex == 0,
-                        onTap: () => navigateToShellTab(
-                          context,
-                          ref,
-                          location,
-                          routeLocation,
-                          routes[0],
+                      Text(
+                        '胖虎音乐',
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1,
                         ),
                       ),
-                      _SidebarNavItem(
-                        glyph: prism_glyphs.AppGlyphs.dashboard,
-                        label: '发现',
-                        selected: selectedIndex == 1,
-                        onTap: () => navigateToShellTab(
-                          context,
-                          ref,
-                          location,
-                          routeLocation,
-                          routes[1],
-                        ),
-                      ),
-                      _SidebarNavItem(
-                        glyph: MusicActionGlyphs.musicLibrary,
-                        label: '歌曲',
-                        selected: selectedIndex == 2,
-                        onTap: () => navigateToShellTab(
-                          context,
-                          ref,
-                          location,
-                          routeLocation,
-                          routes[2],
-                        ),
-                      ),
-                      _SidebarNavItem(
-                        glyph: prism_glyphs.AppGlyphs.settings,
-                        label: '设置',
-                        selected: selectedIndex == 3,
-                        onTap: () => navigateToShellTab(
-                          context,
-                          ref,
-                          location,
-                          routeLocation,
-                          routes[3],
+                      const SizedBox(height: 2),
+                      Text(
+                        'PANGHU MUSIC',
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 11,
+                          letterSpacing: 2,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-              child: Text(
-                '排行榜 / 我的歌单 / 下载仍在发现、歌曲内',
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 11.5,
-                  height: 1.6,
+                // The nav list scrolls when the rail is short (e.g. a phone in
+                // landscape); the hint and the mini player below stay pinned so
+                // the mini player is never clipped off the bottom.
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Column(
+                        children: [
+                          _SidebarNavItem(
+                            glyph: prism_glyphs.AppGlyphs.homeFilled,
+                            label: '首页',
+                            selected: selectedIndex == 0,
+                            onTap: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              routes[0],
+                            ),
+                          ),
+                          _SidebarNavItem(
+                            glyph: prism_glyphs.AppGlyphs.dashboard,
+                            label: '发现',
+                            selected: selectedIndex == 1,
+                            onTap: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              routes[1],
+                            ),
+                          ),
+                          _SidebarNavItem(
+                            glyph: MusicActionGlyphs.musicLibrary,
+                            label: '歌曲',
+                            selected: selectedIndex == 2,
+                            onTap: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              routes[2],
+                            ),
+                          ),
+                          _SidebarNavItem(
+                            glyph: prism_glyphs.AppGlyphs.settings,
+                            label: '设置',
+                            selected: selectedIndex == 3,
+                            onTap: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              routes[3],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Text(
+                    '排行榜 / 我的歌单 / 下载仍在发现、歌曲内',
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 11.5,
+                      height: 1.6,
+                    ),
+                  ),
+                ),
+                if (showPlayer)
+                  _SidebarMiniPlayer(routeLocation: routeLocation),
+                const SizedBox(height: 2),
+              ],
             ),
-            if (showPlayer)
-              _SidebarMiniPlayer(routeLocation: routeLocation),
-            const SizedBox(height: 2),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -193,35 +223,52 @@ class _SidebarNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color =
-        selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+    final useGlass = prism.LiquidGlassScope.of(context);
+    final color = selected ? scheme.primary : scheme.onSurfaceVariant;
+    final row = Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(
+        children: [
+          prism_glyph.GlyphIcon(glyph, size: 21, color: color),
+          const SizedBox(width: 14),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 16,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+    // Selected: one capsule indicator aligned to the row (44px, 999px
+    // radius) — live glass when the system switch is on, solid
+    // primaryContainer when off. Unselected: fully transparent, no fill.
+    final Widget indicator = selected
+        ? (useGlass
+              ? prism.LiquidGlass(
+                  style: prism.LiquidGlassStyle.pill(
+                    prism.Theme.of(context).colorScheme,
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                  child: row,
+                )
+              : Container(
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: row,
+                ))
+        : row;
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          height: 52,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: selected ? scheme.primaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              prism_glyph.GlyphIcon(glyph, size: 21, color: color),
-              const SizedBox(width: 14),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 16,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                ),
-              ),
-            ],
-          ),
-        ),
+        borderRadius: BorderRadius.circular(999),
+        child: indicator,
       ),
     );
   }
@@ -238,14 +285,17 @@ const double _swipeCommitOffset = 48 * _swipeDragResistance;
 const double _swipeFlingOffset = 12 * _swipeDragResistance;
 const Duration _swipeExitDuration = Duration(milliseconds: 130);
 
-/// Mini player pinned to the sidebar bottom (mock Option A): 46px cover,
-/// title/artist, a 34px round play button and a 3px progress bar. The cover
-/// stays wrapped in [PlayerCoverAnchor] so the shared-cover flight still has
-/// its mini destination now that the bottom mini player is gone on wide
-/// screens. Position ticks only rebuild the progress bar, not the rail.
-/// The row swipes sideways to skip tracks (same swipe-to-skip as the portrait
-/// floating bar: left for next, right for previous); the progress bar below
-/// it drags to seek.
+/// Mini player pinned to the sidebar bottom: a glass capsule (999px radius)
+/// with a circular cover, title/artist, a 34px round play button and a 3px
+/// progress bar. The cover stays wrapped in [PlayerCoverAnchor] so the
+/// shared-cover flight still has its mini destination now that the bottom
+/// mini player is gone on wide screens. Position ticks only rebuild the
+/// progress bar, not the rail. The row swipes sideways to skip tracks (same
+/// swipe-to-skip as the portrait floating bar: left for next, right for
+/// previous); the progress bar below it drags to seek. The capsule shell
+/// stays put while the contents slide inside it (ToolbarCapsule pattern),
+/// so progress ticks don't re-capture the glass; glass follows the system
+/// switch and falls back to a solid theme surface when off.
 class _SidebarMiniPlayer extends ConsumerStatefulWidget {
   const _SidebarMiniPlayer({required this.routeLocation});
 
@@ -367,137 +417,183 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
     final track = vm.track;
     final canControl = track != null && !vm.loading;
     final scheme = Theme.of(context).colorScheme;
+    final useGlass = prism.LiquidGlassScope.of(context);
+    final prismColors = prism.Theme.of(context).colorScheme;
     return Container(
       key: const ValueKey('wide-sidebar-mini-player'),
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      // Keep the sliding contents inside the card's rounded corners.
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: AnimatedBuilder(
-          animation: _shift,
-          builder: (context, child) {
-            final progress = (_shift.value.abs() / _swipeExitExtent)
-                .clamp(0.0, 1.0)
-                .toDouble();
-            return Opacity(
-              opacity: 1 - Curves.easeIn.transform(progress) * 0.9,
-              child: Transform.translate(
-                offset: Offset(_shift.value, 0),
-                child: child,
-              ),
-            );
-          },
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: _startHorizontalDrag,
-                onHorizontalDragUpdate: _updateHorizontalDrag,
-                onHorizontalDragEnd: _finishHorizontalDrag,
-                onHorizontalDragCancel: _cancelHorizontalDrag,
-                child: Row(
+      child: Stack(
+        children: [
+          // Static capsule shell: live glass when the system switch is on
+          // (frosted/clear follows the user's GlassConfig through the
+          // scope's styleTransform), solid theme surface when off. The
+          // sliding contents float above it, so progress ticks and swipes
+          // never re-capture the glass.
+          Positioned.fill(
+            child: useGlass
+                ? prism.LiquidGlass(
+                    style: prism.LiquidGlassStyle.pill(prismColors),
+                    borderRadius: BorderRadius.circular(999),
+                    shadows: prism.dockShadows(prismColors),
+                    child: const SizedBox.expand(),
+                  )
+                : DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.32),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: scheme.shadow.withValues(
+                            alpha: scheme.brightness == Brightness.light
+                                ? 0.08
+                                : 0.18,
+                          ),
+                          blurRadius: 20,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          // Keep the sliding contents inside the capsule's rounded ends.
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: AnimatedBuilder(
+                animation: _shift,
+                builder: (context, child) {
+                  final progress = (_shift.value.abs() / _swipeExitExtent)
+                      .clamp(0.0, 1.0)
+                      .toDouble();
+                  return Opacity(
+                    opacity: 1 - Curves.easeIn.transform(progress) * 0.9,
+                    child: Transform.translate(
+                      offset: Offset(_shift.value, 0),
+                      child: child,
+                    ),
+                  );
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () =>
-                          openPlayer(context, returnLocation: widget.routeLocation),
-                      child: PlayerCoverAnchor(
-                        expanded: false,
-                        child: SizedBox.square(
-                          dimension: 46,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: track == null
-                                ? ColoredBox(
-                                    color: scheme.surfaceContainerHighest,
-                                    child: Center(
-                                      child: Icon(
-                                        Icons.album_rounded,
-                                        size: 20,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  )
-                                : PlayerArtworkImage(
-                                    url: CoverImageSource.normalizeUrl(
-                                      track.coverUrl,
-                                      size: CoverImageSource.playerCoverSize,
-                                    ),
-                                    bytes: track.coverBytes,
-                                    placeholder: ColoredBox(
-                                      color: scheme.surfaceContainerHighest,
-                                      child: Center(
-                                        child: Icon(
-                                          Icons.album_rounded,
-                                          size: 20,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () =>
-                            openPlayer(context, returnLocation: widget.routeLocation),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              track?.title ?? '暂无播放',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: scheme.onSurface,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                height: 1.2,
-                              ),
+                      onHorizontalDragStart: _startHorizontalDrag,
+                      onHorizontalDragUpdate: _updateHorizontalDrag,
+                      onHorizontalDragEnd: _finishHorizontalDrag,
+                      onHorizontalDragCancel: _cancelHorizontalDrag,
+                      child: Row(
+                        children: [
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => openPlayer(
+                              context,
+                              returnLocation: widget.routeLocation,
                             ),
-                            if (track != null) ...[
-                              const SizedBox(height: 1),
-                              Text(
-                                track.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: scheme.onSurfaceVariant,
-                                  fontSize: 12,
-                                  height: 1.2,
+                            child: PlayerCoverAnchor(
+                              expanded: false,
+                              child: SizedBox.square(
+                                dimension: 46,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: track == null
+                                      ? ColoredBox(
+                                          color: scheme.surfaceContainerHighest,
+                                          child: Center(
+                                            child: Icon(
+                                              Icons.album_rounded,
+                                              size: 20,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        )
+                                      : PlayerArtworkImage(
+                                          url: CoverImageSource.normalizeUrl(
+                                            track.coverUrl,
+                                            size: CoverImageSource
+                                                .playerCoverSize,
+                                          ),
+                                          bytes: track.coverBytes,
+                                          placeholder: ColoredBox(
+                                            color:
+                                                scheme.surfaceContainerHighest,
+                                            child: Center(
+                                              child: Icon(
+                                                Icons.album_rounded,
+                                                size: 20,
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                 ),
                               ),
-                            ],
-                          ],
-                        ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => openPlayer(
+                                context,
+                                returnLocation: widget.routeLocation,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    track?.title ?? '暂无播放',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: scheme.onSurface,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  if (track != null) ...[
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      track.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: scheme.onSurfaceVariant,
+                                        fontSize: 12,
+                                        height: 1.2,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          _SidebarPlayButton(
+                            playing: vm.playing,
+                            showSpinner: vm.loading || vm.buffering,
+                            ended: vm.ended,
+                            canControl: canControl,
+                            onToggle: vm.ended
+                                ? controller.replay
+                                : controller.toggle,
+                          ),
+                        ],
                       ),
                     ),
-                    _SidebarPlayButton(
-                      playing: vm.playing,
-                      showSpinner: vm.loading || vm.buffering,
-                      ended: vm.ended,
-                      canControl: canControl,
-                      onToggle: vm.ended ? controller.replay : controller.toggle,
-                    ),
+                    const SizedBox(height: 10),
+                    const _SidebarProgressBar(),
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
-              const _SidebarProgressBar(),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
