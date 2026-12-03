@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -8,9 +9,10 @@ import 'package:prism_ui/icons/icons.dart' as prism_glyph;
 import 'package:prism_ui/icons/prism_glyphs.dart' as prism_glyphs;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
-import '../../../core/ui/cover_image_source.dart';
+import '../../../core/storage/settings_store.dart';
 import '../../../core/ui/music_action_glyphs.dart';
 import '../../../theme/app_motion.dart';
+import '../../player/lyric_parser.dart';
 import '../../player/player_controller.dart';
 import '../../player/widgets/spinning_cover_art.dart';
 import '../player_transition.dart';
@@ -285,14 +287,21 @@ const double _swipeCommitOffset = 48 * _swipeDragResistance;
 const double _swipeFlingOffset = 12 * _swipeDragResistance;
 const Duration _swipeExitDuration = Duration(milliseconds: 130);
 
+/// Portrait mini bar sizes, ported as-is: 40px filled-tonal play button
+/// with the progress ring drawn just outside it (46px outer).
+const double _kSidebarPlayButtonSize = 40;
+const double _kSidebarPlayRingSize = 46;
+
 /// Mini player pinned to the sidebar bottom: a glass capsule (999px radius)
-/// with a circular cover, title/artist, a 34px round play button and a 3px
-/// progress bar. The cover stays wrapped in [PlayerCoverAnchor] so the
+/// in the portrait mini bar's style — a spinning cover, title with a
+/// scrolling karaoke lyric subtitle, and a filled-tonal play button with a
+/// progress ring around it (primary). No bottom progress bar and no
+/// prev/next buttons: swiping the row sideways skips tracks (same
+/// swipe-to-skip as the portrait floating bar: left for next, right for
+/// previous). The cover stays wrapped in [PlayerCoverAnchor] so the
 /// shared-cover flight still has its mini destination now that the bottom
 /// mini player is gone on wide screens. Position ticks only rebuild the
-/// progress bar, not the rail. The row swipes sideways to skip tracks (same
-/// swipe-to-skip as the portrait floating bar: left for next, right for
-/// previous); the progress bar below it drags to seek. The capsule shell
+/// progress ring and the lyric line, not the rail. The capsule shell
 /// stays put while the contents slide inside it (ToolbarCapsule pattern),
 /// so progress ticks don't re-capture the glass; glass follows the system
 /// switch and falls back to a solid theme surface when off.
@@ -403,19 +412,34 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
   @override
   Widget build(BuildContext context) {
     final vm = ref.watch(
-      playerControllerProvider.select(
-        (s) => (
+      playerControllerProvider.select((s) {
+        final lyricIndex = s.lyricLoading || s.lyrics.isEmpty
+            ? -1
+            : s.lyrics.activeIndex(s.position);
+        return (
           track: s.track,
           playing: s.playing,
           loading: s.loading,
           buffering: s.buffering,
           ended: s.processingState == PlayerProcessingState.completed,
-        ),
-      ),
+          // 只投影当前行对象：同一行内 position 高频更新时行对象引用
+          // 不变，record 相等，迷你条不会重建；逐字染色由歌词 widget
+          // 自己 watch position，避免拖动整个迷你条。
+          lyricLine: lyricIndex >= 0 ? s.lyrics.lines[lyricIndex] : null,
+        );
+      }),
+    );
+    final square = ref.watch(
+      settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
+    );
+    final showMiniLyrics = ref.watch(
+      settingsProvider.select((settings) => settings.showMiniLyrics),
     );
     final controller = ref.read(playerControllerProvider.notifier);
     final track = vm.track;
     final canControl = track != null && !vm.loading;
+    const coverSlotSize = 40.0;
+    final coverSize = coverSlotSize * (square ? 0.82 : 1.0);
     final scheme = Theme.of(context).colorScheme;
     final useGlass = prism.LiquidGlassScope.of(context);
     final prismColors = prism.Theme.of(context).colorScheme;
@@ -477,31 +501,39 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
                     ),
                   );
                 },
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onHorizontalDragStart: _startHorizontalDrag,
-                      onHorizontalDragUpdate: _updateHorizontalDrag,
-                      onHorizontalDragEnd: _finishHorizontalDrag,
-                      onHorizontalDragCancel: _cancelHorizontalDrag,
-                      child: Row(
-                        children: [
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => openPlayer(
-                              context,
-                              returnLocation: widget.routeLocation,
-                            ),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragStart: _startHorizontalDrag,
+                  onHorizontalDragUpdate: _updateHorizontalDrag,
+                  onHorizontalDragEnd: _finishHorizontalDrag,
+                  onHorizontalDragCancel: _cancelHorizontalDrag,
+                  child: Row(
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => openPlayer(
+                          context,
+                          returnLocation: widget.routeLocation,
+                        ),
+                        child: SizedBox.square(
+                          dimension: coverSlotSize,
+                          child: Center(
+                            // Measure the artwork itself as the flight
+                            // endpoint; the outer slot only preserves
+                            // the text's alignment.
                             child: PlayerCoverAnchor(
                               expanded: false,
                               child: SizedBox.square(
-                                dimension: 46,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: track == null
-                                      ? ColoredBox(
+                                dimension: coverSize,
+                                child: track == null
+                                    ? _SidebarIdleCover(
+                                        scheme: scheme,
+                                        size: coverSize,
+                                      )
+                                    : SpinningCoverArt(
+                                        track: track,
+                                        size: coverSize,
+                                        placeholder: ColoredBox(
                                           color: scheme.surfaceContainerHighest,
                                           child: Center(
                                             child: Icon(
@@ -510,85 +542,39 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
                                               color: scheme.onSurfaceVariant,
                                             ),
                                           ),
-                                        )
-                                      : PlayerArtworkImage(
-                                          url: CoverImageSource.normalizeUrl(
-                                            track.coverUrl,
-                                            size: CoverImageSource
-                                                .playerCoverSize,
-                                          ),
-                                          bytes: track.coverBytes,
-                                          placeholder: ColoredBox(
-                                            color:
-                                                scheme.surfaceContainerHighest,
-                                            child: Center(
-                                              child: Icon(
-                                                Icons.album_rounded,
-                                                size: 20,
-                                                color: scheme.onSurfaceVariant,
-                                              ),
-                                            ),
-                                          ),
                                         ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => openPlayer(
-                                context,
-                                returnLocation: widget.routeLocation,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    track?.title ?? '暂无播放',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: scheme.onSurface,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.2,
-                                    ),
-                                  ),
-                                  if (track != null) ...[
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      track.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: scheme.onSurfaceVariant,
-                                        fontSize: 12,
-                                        height: 1.2,
                                       ),
-                                    ),
-                                  ],
-                                ],
                               ),
                             ),
                           ),
-                          _SidebarPlayButton(
-                            playing: vm.playing,
-                            showSpinner: vm.loading || vm.buffering,
-                            ended: vm.ended,
-                            canControl: canControl,
-                            onToggle: vm.ended
-                                ? controller.replay
-                                : controller.toggle,
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    const _SidebarProgressBar(),
-                  ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => openPlayer(
+                            context,
+                            returnLocation: widget.routeLocation,
+                          ),
+                          child: _SidebarTrackLabels(
+                            track: track,
+                            scheme: scheme,
+                            lyricLine: showMiniLyrics ? vm.lyricLine : null,
+                          ),
+                        ),
+                      ),
+                      _SidebarPlayProgressRing(
+                        playing: vm.playing,
+                        showSpinner: vm.loading || vm.buffering,
+                        ended: vm.ended,
+                        canControl: canControl,
+                        onToggle: vm.ended
+                            ? controller.replay
+                            : controller.toggle,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -597,6 +583,107 @@ class _SidebarMiniPlayerState extends ConsumerState<_SidebarMiniPlayer>
       ),
     );
   }
+}
+
+/// Play button in the portrait mini bar's filled-tonal style, with a
+/// progress ring around it (primary). The ring is the only widget that
+/// watches position, so playback ticks rebuild just this ring, never the
+/// whole mini player. Paused, the ring holds at the current progress.
+class _SidebarPlayProgressRing extends ConsumerWidget {
+  const _SidebarPlayProgressRing({
+    required this.playing,
+    required this.showSpinner,
+    required this.ended,
+    required this.canControl,
+    required this.onToggle,
+  });
+
+  final bool playing;
+  final bool showSpinner;
+  final bool ended;
+  final bool canControl;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final progress = ref.watch(
+      playerControllerProvider.select((s) {
+        final total = s.duration.inMilliseconds;
+        if (total <= 0) return 0.0;
+        return (s.position.inMilliseconds / total).clamp(0.0, 1.0).toDouble();
+      }),
+    );
+    return SizedBox.square(
+      dimension: _kSidebarPlayRingSize,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: const Size.square(_kSidebarPlayRingSize),
+            painter: _SidebarProgressRingPainter(
+              progress: progress,
+              trackColor: scheme.onSurface.withValues(alpha: 0.15),
+              progressColor: scheme.primary,
+            ),
+          ),
+          _SidebarPlayButton(
+            playing: playing,
+            showSpinner: showSpinner,
+            ended: ended,
+            canControl: canControl,
+            onToggle: onToggle,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarProgressRingPainter extends CustomPainter {
+  const _SidebarProgressRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.progressColor,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color progressColor;
+
+  static const _strokeWidth = 2.5;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect =
+        Offset(_strokeWidth / 2, _strokeWidth / 2) &
+        Size(size.width - _strokeWidth, size.height - _strokeWidth);
+    final trackPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth
+      ..color = trackColor;
+    canvas.drawOval(rect, trackPaint);
+    final clamped = progress.clamp(0.0, 1.0);
+    if (clamped <= 0) return;
+    final progressPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = progressColor;
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      math.pi * 2 * clamped,
+      false,
+      progressPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SidebarProgressRingPainter oldDelegate) =>
+      progress != oldDelegate.progress ||
+      trackColor != oldDelegate.trackColor ||
+      progressColor != oldDelegate.progressColor;
 }
 
 class _SidebarPlayButton extends StatelessWidget {
@@ -617,27 +704,30 @@ class _SidebarPlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final Widget icon;
+    final color = scheme.onPrimaryContainer.withValues(
+      alpha: canControl ? 1 : 0.35,
+    );
+    final Widget glyph;
     if (showSpinner) {
-      icon = SizedBox.square(
-        dimension: 15,
-        child: CircularProgressIndicator(
-          strokeWidth: 2.2,
-          color: scheme.onPrimary,
-        ),
+      glyph = SizedBox.square(
+        key: const ValueKey('sidebar-play:spinner'),
+        dimension: 16,
+        child: CircularProgressIndicator(strokeWidth: 2.4, color: color),
       );
     } else {
-      icon = Icon(
-        ended
-            ? Icons.replay_rounded
-            : playing
-            ? Icons.pause_rounded
-            : Icons.play_arrow_rounded,
-        size: 18,
-        color: scheme.onPrimary,
+      final icon = ended
+          ? Icons.replay_rounded
+          : playing
+          ? Icons.pause_rounded
+          : Icons.play_arrow_rounded;
+      glyph = Icon(
+        icon,
+        key: ValueKey('sidebar-play:${icon.codePoint}'),
+        size: 26,
+        color: color,
       );
     }
-    return IconButton(
+    return IconButton.filledTonal(
       tooltip: ended
           ? '重播'
           : playing
@@ -645,128 +735,185 @@ class _SidebarPlayButton extends StatelessWidget {
           : '播放',
       onPressed: canControl ? onToggle : null,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      constraints: const BoxConstraints.tightFor(
+        width: _kSidebarPlayButtonSize,
+        height: _kSidebarPlayButtonSize,
+      ),
       style: IconButton.styleFrom(
-        backgroundColor: scheme.primary,
-        disabledBackgroundColor: scheme.primary.withValues(alpha: 0.4),
+        backgroundColor: scheme.primaryContainer,
+        disabledBackgroundColor: scheme.onSurface.withValues(alpha: 0.05),
         shape: const CircleBorder(),
-        minimumSize: const Size.square(34),
+        minimumSize: const Size.square(_kSidebarPlayButtonSize),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      icon: icon,
+      icon: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : AppMotion.medium,
+        switchInCurve: AppMotion.emphasizedDecelerate,
+        switchOutCurve: AppMotion.emphasizedAccelerate,
+        transitionBuilder: (child, animation) {
+          return FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.82, end: 1).animate(animation),
+              child: child,
+            ),
+          );
+        },
+        child: glyph,
+      ),
     );
   }
 }
 
-/// The 3px progress bar under the mini player, tap- and drag-to-seek: the
-/// bar fills to the finger's position while scrubbing and seeks there on
-/// release. The bar itself stays 3px; the 20px hit strip only makes it
-/// tappable. No track or a zero duration disables seeking.
-class _SidebarProgressBar extends ConsumerStatefulWidget {
-  const _SidebarProgressBar();
+/// Title + subtitle in the portrait mini bar's style: the subtitle
+/// prefers the current lyric line (per-word karaoke coloring) and falls
+/// back to the artist when there is no lyric (switch off / loading / no
+/// valid line). Always at most two lines, so the capsule height is fixed.
+class _SidebarTrackLabels extends StatelessWidget {
+  const _SidebarTrackLabels({
+    required this.track,
+    required this.scheme,
+    required this.lyricLine,
+  });
 
-  @override
-  ConsumerState<_SidebarProgressBar> createState() =>
-      _SidebarProgressBarState();
-}
-
-class _SidebarProgressBarState extends ConsumerState<_SidebarProgressBar> {
-  bool _scrubbing = false;
-  double _scrubFraction = 0;
-
-  bool _canSeek() {
-    final state = ref.read(playerControllerProvider);
-    return state.track != null && state.duration.inMilliseconds > 0;
-  }
-
-  double _fractionFor(double dx) {
-    final width = context.size?.width ?? 0;
-    if (width <= 0) return 0;
-    return (dx / width).clamp(0.0, 1.0).toDouble();
-  }
-
-  void _seekToFraction(double fraction) {
-    final totalMs = ref.read(playerControllerProvider).duration.inMilliseconds;
-    if (totalMs <= 0) return;
-    final target = Duration(milliseconds: (fraction * totalMs).round());
-    unawaited(ref.read(playerControllerProvider.notifier).seek(target));
-  }
-
-  void _onTapDown(TapDownDetails details) {
-    if (!_canSeek()) return;
-    setState(() {
-      _scrubbing = true;
-      _scrubFraction = _fractionFor(details.localPosition.dx);
-    });
-  }
-
-  void _onTapUp(TapUpDetails details) {
-    if (!_scrubbing) return;
-    final fraction = _scrubFraction;
-    setState(() => _scrubbing = false);
-    _seekToFraction(fraction);
-  }
-
-  void _onTapCancel() {
-    if (_scrubbing) setState(() => _scrubbing = false);
-  }
-
-  void _onDragStart(DragStartDetails details) {
-    if (!_canSeek()) return;
-    setState(() {
-      _scrubbing = true;
-      _scrubFraction = _fractionFor(details.localPosition.dx);
-    });
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (!_scrubbing) return;
-    setState(() => _scrubFraction = _fractionFor(details.localPosition.dx));
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    if (!_scrubbing) return;
-    final fraction = _scrubFraction;
-    setState(() => _scrubbing = false);
-    _seekToFraction(fraction);
-  }
-
-  void _onDragCancel() {
-    if (_scrubbing) setState(() => _scrubbing = false);
-  }
+  final PlayerTrack? track;
+  final ColorScheme scheme;
+  final KaraokeLyricLine? lyricLine;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final progress = ref.watch(
-      playerControllerProvider.select((s) {
-        final total = s.duration.inMilliseconds;
-        if (total <= 0) return 0.0;
-        return (s.position.inMilliseconds / total).clamp(0.0, 1.0).toDouble();
-      }),
-    );
-    final shown = _scrubbing ? _scrubFraction : progress;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: _onTapDown,
-      onTapUp: _onTapUp,
-      onTapCancel: _onTapCancel,
-      onHorizontalDragStart: _onDragStart,
-      onHorizontalDragUpdate: _onDragUpdate,
-      onHorizontalDragEnd: _onDragEnd,
-      onHorizontalDragCancel: _onDragCancel,
-      child: SizedBox(
-        height: 20,
-        child: Center(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              value: shown,
-              minHeight: 3,
-              backgroundColor: scheme.onSurface.withValues(alpha: 0.15),
-              valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
-            ),
+    final track = this.track;
+    if (track == null) {
+      return Text(
+        '暂无播放',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+        ),
+      );
+    }
+    final artist = track.artist.trim();
+    final lyricLine = this.lyricLine;
+    final hasLyric = lyricLine != null && lyricLine.words.isNotEmpty;
+    final subtitle = hasLyric ? lyricLine.text : artist;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          track.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: scheme.onSurface,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
           ),
+        ),
+        if (subtitle.isNotEmpty) ...[
+          const SizedBox(height: 1),
+          if (hasLyric)
+            _SidebarMiniKaraokeText(
+              line: lyricLine,
+              base: scheme.onSurfaceVariant,
+              accent: scheme.primary,
+              fontSize: 11.5,
+            )
+          else
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: scheme.onSurfaceVariant,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                height: 1.2,
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Mini-player karaoke lyric: sung words use the accent color, unsung
+/// words keep the base color. Watches position itself, so only this line
+/// rebuilds on playback ticks, not the whole mini player.
+class _SidebarMiniKaraokeText extends ConsumerWidget {
+  const _SidebarMiniKaraokeText({
+    required this.line,
+    required this.base,
+    required this.accent,
+    required this.fontSize,
+  });
+
+  final KaraokeLyricLine line;
+  final Color base;
+  final Color accent;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final positionMs = ref.watch(
+      playerControllerProvider.select((s) => s.position.inMilliseconds),
+    );
+    final style = TextStyle(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w500,
+      height: 1.2,
+    );
+    final spans = <TextSpan>[];
+    for (final word in line.words) {
+      final sung = positionMs >= word.endMs;
+      spans.add(
+        TextSpan(
+          text: word.text,
+          style: style.copyWith(color: sung ? accent : base),
+        ),
+      );
+    }
+    return RichText(
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      text: TextSpan(
+        children: spans,
+        style: style.copyWith(color: base),
+      ),
+    );
+  }
+}
+
+class _SidebarIdleCover extends ConsumerWidget {
+  const _SidebarIdleCover({required this.scheme, required this.size});
+
+  final ColorScheme scheme;
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final square = ref.watch(
+      settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        shape: square ? BoxShape.rectangle : BoxShape.circle,
+        borderRadius: square
+            ? BorderRadius.circular(size * kSquareCoverRadiusFactor)
+            : null,
+        color: scheme.surfaceContainerHighest,
+      ),
+      child: Center(
+        child: Icon(
+          Icons.album_rounded,
+          size: 20,
+          color: scheme.onSurfaceVariant,
         ),
       ),
     );
