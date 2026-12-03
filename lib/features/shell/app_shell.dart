@@ -856,7 +856,16 @@ class _AppShellState extends ConsumerState<AppShell>
           ),
           builder: (context, child) {
             final p = _pull.value;
-            final visible = p > 0 || isPlayer;
+            // Hide the layer once the surface has shrunk to essentially
+            // the mini bar (p <= 0.02, surface ~241x73 vs the 216x56 bar).
+            // The spring's tail spends ~0.6s grinding p from 0.05 to 0,
+            // and while p > 0 the opaque capsule background above keeps
+            // covering the mini bar underneath, so only the flying cover
+            // shows. Hiding here hands over to the already-rendered mini
+            // bar (cover + title/lyrics + play button) instead of leaving
+            // a bare capsule until p hits exactly 0. Expand is unaffected:
+            // isPlayer keeps the layer visible while the route is open.
+            final visible = p > 0.02 || isPlayer;
             final interactive = visible && _settleTarget != 0;
             return IgnorePointer(
               ignoring: !interactive,
