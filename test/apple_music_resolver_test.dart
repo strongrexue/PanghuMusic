@@ -784,6 +784,64 @@ void main() {
   );
 
   test(
+    'parallel: slow Apple prepare loses to cross-platform after 1s',
+    () async {
+      if (Platform.isWindows) return;
+      final requested = <String>[];
+      final preparedIds = <String>[];
+      final released = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, (call) async {
+            if (call.method == 'release') {
+              released.add((call.arguments as Map)['id'] as String);
+              return null;
+            }
+            // The prepare would answer at 1.5s — after the 1s cutoff,
+            // so the switch must win before it.
+            final id = (call.arguments as Map)['id'] as String;
+            preparedIds.add(id);
+            await Future<void>.delayed(
+              const Duration(milliseconds: 1500),
+            );
+            return 'http://127.0.0.1:12345/$id.m4a';
+          });
+      final runtime = _FakeCrossPlatformRuntime({
+        'qq-plugin:hires': const MusicUrl(
+          url: 'https://qq.example.com/track-hires.flac',
+          type: Quality.hires,
+        ),
+      });
+      final ref = await container(
+        dio: _mediaDio(requested),
+        crossPlatformRecords: [_qqRecord()],
+        crossPlatformRuntime: runtime,
+        crossPlatformSearch: (_) async => [_qqMatch()],
+      );
+      final result = await ref
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<Quality>(
+            music: _song,
+            quality: Quality.flac,
+            allowCrossPlatform: true,
+            use: (source, url, music) async {
+              expect(source.id, 'qq-plugin');
+              expect(url.type, Quality.hires);
+              return url.type!;
+            },
+          );
+
+      expect(result.value, Quality.hires);
+      expect(result.music?.source, MusicSource.tx);
+      expect(runtime.calls, ['qq-plugin:hires']);
+      // The abandoned prepare landed at 1.5s (the result already came
+      // back at ~1s); its stream must be released instead of leaking.
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(preparedIds, hasLength(1));
+      expect(released, preparedIds);
+    },
+  );
+
+  test(
     'Apple flac prepare failure without a match falls back to 320k',
     () async {
       if (Platform.isWindows) return;

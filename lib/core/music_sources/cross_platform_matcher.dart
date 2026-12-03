@@ -23,6 +23,15 @@ const List<MusicSource> kCrossPlatformSourceOrder = [
 /// so the wall time is the slowest single platform, not the sum.
 const Duration kCrossPlatformSearchTimeout = Duration(seconds: 5);
 
+/// Wall-clock head start for the parallel cross-platform search: when a
+/// playback starts, the original platform's resolve and the cross-platform
+/// search run at the same time. If the original platform has not produced
+/// a playable URL within this long, the already-running search wins and
+/// its best match is resolved instead of waiting out the original
+/// platform's timeouts. If the original platform answers within this
+/// long, it wins and the search result is discarded.
+const Duration kParallelCrossPlatformCutoff = Duration(seconds: 1);
+
 /// One parallel search across the enabled platforms. Implementations fan out
 /// (MusicApi.searchMusic with source=all already does) and swallow
 /// per-platform failures, returning whatever candidates came back.

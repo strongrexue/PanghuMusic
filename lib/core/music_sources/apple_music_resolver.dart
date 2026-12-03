@@ -474,7 +474,7 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
           unawaited(release!());
         }
       });
-      final url = await Future.any([
+      final prepareFuture = Future.any([
         AppleMusicStream.prepare(
           id: id,
           url: media.url,
@@ -487,6 +487,53 @@ Future<MusicSourceFallbackResult<T>> useAppleMusic<T>(
         ),
         cancelled.future,
       ]).timeout(_prepareTimeout);
+      // At the requested quality the prepare races a 1s cutoff while the
+      // cross-platform search (already started in parallel above) runs:
+      // a URL within 1s wins; otherwise the search is tried first, and
+      // only if it has no match is the prepare awaited to the end.
+      final String url;
+      if (allowCrossPlatform &&
+          !crossPlatformAttempted &&
+          candidate == normalized) {
+        final raced = await Future.any<String?>([
+          prepareFuture,
+          Future<String?>.delayed(
+            kParallelCrossPlatformCutoff,
+            () => null,
+          ),
+        ]);
+        if (raced == null) {
+          crossPlatformAttempted = true;
+          final matched = await crossPlatformMatch();
+          if (matched != null && crossPlatformResolver != null) {
+            final switched = await _resolveAppleCrossPlatformMatch<T>(
+              crossPlatformResolver,
+              music: music,
+              quality: quality,
+              matched: matched,
+              use: use,
+              source: source,
+              isCancelled: isCancelled,
+              shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
+            );
+            if (switched != null) {
+              // The prepare is still pending (or just landed): release
+              // its stream when it completes so it does not leak.
+              unawaited(prepareFuture.then((_) async {
+                await release?.call();
+              }, onError: (_) async {
+                await release?.call();
+              }));
+              return switched;
+            }
+          }
+          url = await prepareFuture;
+        } else {
+          url = raced;
+        }
+      } else {
+        url = await prepareFuture;
+      }
       cancellation.cancel();
       if (isCancelled?.call() ?? false) {
         throw const MusicSourceFallbackCancelledException();

@@ -659,6 +659,217 @@ void main() {
     expect(searches, 1);
     expect(runtime.calls, ['qq-plugin:master', 'wy-plugin:master']);
   });
+  test(
+    'parallel: original wins when it answers within 1s',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.master, Quality.hires],
+      );
+      final runtime = _FakeRuntime({
+        'qq-plugin:master': const MusicUrl(
+          url: 'https://audio.test/qq-master.flac',
+          type: Quality.master,
+        ),
+        'wy-plugin:master': const MusicUrl(
+          url: 'https://audio.test/wy-master.flac',
+          type: Quality.master,
+        ),
+      });
+      final searched = <String>[];
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (keyword) async {
+          searched.add(keyword);
+          return [_wyMusic()];
+        },
+      );
+      addTearDown(container.dispose);
+      final consumed = <String>[];
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, resolvedMusic) async {
+              consumed.add('${resolvedMusic.source.code}:${url.url}');
+              return url.url;
+            },
+          );
+
+      // The QQ master URL was ready immediately, so it wins even though
+      // the cross-platform search already started in parallel.
+      expect(result.value, 'https://audio.test/qq-master.flac');
+      // The search's NetEase copy was discarded: the result still carries
+      // the requested QQ track, not the match.
+      expect(result.music?.source, MusicSource.tx);
+      expect(result.music?.name, 'Test Song');
+      expect(consumed, ['tx:https://audio.test/qq-master.flac']);
+      expect(searched, ['Test Song Test Singer']);
+      expect(runtime.calls, ['qq-plugin:master']);
+    },
+  );
+
+  test(
+    'parallel: slow original loses to cross-platform after 1s',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.master, Quality.hires],
+      );
+      final runtime = _FakeRuntime(
+        {
+          'qq-plugin:master': const MusicUrl(
+            url: 'https://audio.test/qq-master.flac',
+            type: Quality.master,
+          ),
+          'wy-plugin:master': const MusicUrl(
+            url: 'https://audio.test/wy-master.flac',
+            type: Quality.master,
+          ),
+        },
+        const {'qq-plugin:master': Duration(milliseconds: 1500)},
+      );
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (_) async => [_wyMusic()],
+      );
+      addTearDown(container.dispose);
+      final consumed = <String>[];
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, resolvedMusic) async {
+              consumed.add('${resolvedMusic.source.code}:${url.url}');
+              return url.url;
+            },
+          );
+
+      // QQ master would have answered at 1.5s, but the 1s cutoff fired
+      // first and the already-running search's NetEase copy won.
+      expect(result.value, 'https://audio.test/wy-master.flac');
+      expect(result.music?.source, MusicSource.wy);
+      expect(consumed, ['wy:https://audio.test/wy-master.flac']);
+      expect(runtime.calls, ['qq-plugin:master', 'wy-plugin:master']);
+    },
+  );
+
+  test(
+    'parallel: slow original with no match resumes and wins',
+    () async {
+      final qq = _record(
+        'qq-plugin',
+        source: MusicSource.tx,
+        qualities: const [Quality.master],
+      );
+      final wy = _record(
+        'wy-plugin',
+        source: MusicSource.wy,
+        qualities: const [Quality.master],
+      );
+      final runtime = _FakeRuntime(
+        {
+          'qq-plugin:master': const MusicUrl(
+            url: 'https://audio.test/qq-master.flac',
+            type: Quality.master,
+          ),
+        },
+        const {'qq-plugin:master': Duration(milliseconds: 1500)},
+      );
+      var searches = 0;
+      final container = await _container(
+        records: [qq, wy],
+        runtime: runtime,
+        crossPlatformSearch: (_) async {
+          searches++;
+          return const <MusicInfo>[];
+        },
+      );
+      addTearDown(container.dispose);
+
+      final result = await container
+          .read(musicUrlResolverProvider)
+          .useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+
+      // No cross-platform match: the cutoff fired at 1s, the switch had
+      // nothing to use, so the original resolve was awaited to the end
+      // and its (late) master URL still won instead of degrading.
+      expect(result.value, 'https://audio.test/qq-master.flac');
+      expect(result.music?.source, MusicSource.tx);
+      expect(searches, 1);
+      expect(runtime.calls, ['qq-plugin:master']);
+    },
+  );
+
+  test('parallel: both fail throws the original failure', () async {
+    final qq = _record(
+      'qq-plugin',
+      source: MusicSource.tx,
+      qualities: const [Quality.master],
+    );
+    final wy = _record(
+      'wy-plugin',
+      source: MusicSource.wy,
+      qualities: const [Quality.master],
+    );
+    final runtime = _FakeRuntime(
+      {'qq-plugin:master': StateError('qq master failed')},
+      const {'qq-plugin:master': Duration(milliseconds: 1500)},
+    );
+    var searches = 0;
+    final container = await _container(
+      records: [qq, wy],
+      runtime: runtime,
+      crossPlatformSearch: (_) async {
+        searches++;
+        return const <MusicInfo>[];
+      },
+    );
+    addTearDown(container.dispose);
+
+    Object? thrown;
+    try {
+      await container.read(musicUrlResolverProvider).useFirstAvailable<String>(
+            music: _txMusic(),
+            quality: Quality.master,
+            allowCrossPlatform: true,
+            use: (source, url, _) async => url.url,
+          );
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown, isA<MusicSourceFallbackException>());
+    final failure = thrown! as MusicSourceFallbackException;
+    expect(failure.failures.map((item) => item.source.id), ['qq-plugin']);
+    expect(searches, 1);
+    expect(runtime.calls, ['qq-plugin:master']);
+  });
 }
 
 Future<ProviderContainer> _container({
@@ -706,10 +917,15 @@ class _MemorySourceStore extends MusicSourceStore {
 }
 
 class _FakeRuntime extends MusicSourceRuntime {
-  _FakeRuntime(this.responses)
+  _FakeRuntime(this.responses, [this.delays = const {}])
     : super(Dio(), channel: const MethodChannel('test/fake-source-runtime'));
 
   final Map<String, Object> responses;
+
+  /// Simulated resolve latency per key (`recordId:quality` or record id),
+  /// for testing the 1s parallel cutoff: a slow original resolve must lose
+  /// to the cross-platform search, a fast one must win.
+  final Map<String, Duration> delays;
   final List<String> calls = [];
 
   @override
@@ -720,6 +936,9 @@ class _FakeRuntime extends MusicSourceRuntime {
     required Quality quality,
   }) async {
     calls.add('${record.id}:${quality.code}');
+    final delay =
+        delays['${record.id}:${quality.code}'] ?? delays[record.id];
+    if (delay != null) await Future<void>.delayed(delay);
     final response =
         responses['${record.id}:${quality.code}'] ?? responses[record.id];
     if (response is MusicUrl) return response;

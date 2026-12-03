@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/music_api.dart';
@@ -133,10 +135,37 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     // attempt (and a later late-playback retry) never re-tries one of them.
     final attemptedSourceIdsAcrossQualities = <String>{};
     var crossPlatformAttempted = false;
+    // The cross-platform search, started once and shared: the
+    // requested-quality attempt races it in parallel below, and the
+    // sequential fallback after the loop reuses the same search instead
+    // of running it twice.
+    Future<MusicInfo?>? pendingCrossPlatformMatch;
+    Future<MusicInfo?> crossPlatformMatch() {
+      return pendingCrossPlatformMatch ??= _searchCrossPlatformMatch(
+        music: music,
+        sourceState: sourceState,
+      );
+    }
     for (var qualityIndex = 0;
         qualityIndex < qualityCandidates.length;
         qualityIndex++) {
       final resolvedQuality = qualityCandidates[qualityIndex];
+      // Parallel head start: at the requested quality, the original
+      // platform's resolve and the cross-platform search run at the same
+      // time. The cutoff future fires 1s after this quality starts; a
+      // resolve still pending then yields to the search instead of
+      // waiting out the original platform's timeouts.
+      final parallel =
+          qualityIndex == 0 &&
+          allowCrossPlatform &&
+          _crossPlatformCandidates(music, sourceState).isNotEmpty;
+      final Future<MusicUrl?>? parallelCutoff = parallel
+          ? Future<MusicUrl?>.delayed(
+              kParallelCrossPlatformCutoff,
+              () => null,
+            )
+          : null;
+      if (parallel) unawaited(crossPlatformMatch());
       final attemptedSourceIds = <String>[];
       for (final source in sources) {
         // A late playback failure excludes this source only at the quality
@@ -165,14 +194,55 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
                 .readScript(source.id);
             scripts[source.id] = script;
           }
-          final url = await _ref
-              .read(musicSourceRuntimeProvider)
-              .resolveWithSource(
-                record: source,
-                script: script,
+          // At the requested quality the resolve races the 1s cutoff:
+          // a URL within 1s wins and the search result is discarded;
+          // otherwise the already-running cross-platform search is tried
+          // first, and only if it has no match (or the match cannot be
+          // resolved) does the original resolve get awaited to the end.
+          // The cutoff only applies while no switch has been attempted
+          // yet; after that the remaining sources just await normally.
+          final MusicUrl url;
+          if (parallelCutoff != null && !crossPlatformAttempted) {
+            final resolveFuture = _ref
+                .read(musicSourceRuntimeProvider)
+                .resolveWithSource(
+                  record: source,
+                  script: script,
+                  music: music,
+                  quality: resolvedQuality,
+                );
+            final raced = await Future.any<MusicUrl?>([
+              resolveFuture,
+              parallelCutoff,
+            ]);
+            if (raced == null) {
+              crossPlatformAttempted = true;
+              final switched = await _tryCrossPlatform<T>(
                 music: music,
-                quality: resolvedQuality,
+                quality: quality,
+                use: use,
+                sourceState: sourceState,
+                failures: failures,
+                attemptedSourceIds: attemptedSourceIdsAcrossQualities,
+                matchFuture: crossPlatformMatch(),
+                isCancelled: isCancelled,
+                shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
               );
+              if (switched != null) return switched;
+              url = await resolveFuture;
+            } else {
+              url = raced;
+            }
+          } else {
+            url = await _ref
+                .read(musicSourceRuntimeProvider)
+                .resolveWithSource(
+                  record: source,
+                  script: script,
+                  music: music,
+                  quality: resolvedQuality,
+                );
+          }
           if (isCancelled?.call() ?? false) {
             throw const MusicSourceFallbackCancelledException();
           }
@@ -227,6 +297,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
           sourceState: sourceState,
           failures: failures,
           attemptedSourceIds: attemptedSourceIdsAcrossQualities,
+          matchFuture: crossPlatformMatch(),
           isCancelled: isCancelled,
           shouldFallbackOnConsumerError: shouldFallbackOnConsumerError,
         );
@@ -236,29 +307,30 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     throw MusicSourceFallbackException(failures);
   }
 
-  /// Searches the other enabled platforms for the same song (in parallel)
-  /// and resolves the best match, starting at the matched track's highest
-  /// reported quality so the switch plays the best copy available (not
-  /// merely the originally requested one), then degrading on the new
-  /// platform's own ladder from there. Returns null when there is no
-  /// match or the match cannot be resolved; the caller's failures then
-  /// include both platforms' attempts.
-  Future<MusicSourceFallbackResult<T>?> _tryCrossPlatform<T>({
-    required MusicInfo music,
-    required Quality quality,
-    required MusicSourceUrlConsumer<T> use,
-    required MusicSourceState sourceState,
-    required List<MusicSourceAttemptFailure> failures,
-    required Set<String> attemptedSourceIds,
-    bool Function()? isCancelled,
-    bool Function(Object error)? shouldFallbackOnConsumerError,
-  }) async {
-    final candidates = [
+  /// The other enabled platforms that could carry the same song. Empty
+  /// when there is nothing to switch to.
+  List<MusicSource> _crossPlatformCandidates(
+    MusicInfo music,
+    MusicSourceState sourceState,
+  ) {
+    return [
       for (final source in kCrossPlatformSourceOrder)
         if (source != music.source &&
             sourceState.enabledFor(source).isNotEmpty)
           source,
     ];
+  }
+
+  /// Starts the cross-platform search (same song on the other enabled
+  /// platforms). The returned future is shared: starting it once here
+  /// lets the requested-quality attempt and the sequential fallback
+  /// below use the same search instead of running it twice. Never
+  /// throws; returns null when there is no match or the search fails.
+  Future<MusicInfo?> _searchCrossPlatformMatch({
+    required MusicInfo music,
+    required MusicSourceState sourceState,
+  }) async {
+    final candidates = _crossPlatformCandidates(music, sourceState);
     if (candidates.isEmpty) return null;
     final search =
         _crossPlatformSearch ??
@@ -271,11 +343,32 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
               );
           return response.list;
         };
-    final matched = await findCrossPlatformMatch(
+    return findCrossPlatformMatch(
       search: search,
       music: music,
       candidateSources: candidates,
     );
+  }
+
+  /// Resolves the best cross-platform match (from an already-running
+  /// [matchFuture]), starting at the matched track's highest
+  /// reported quality so the switch plays the best copy available (not
+  /// merely the originally requested one), then degrading on the new
+  /// platform's own ladder from there. Returns null when there is no
+  /// match or the match cannot be resolved; the caller's failures then
+  /// include both platforms' attempts.
+  Future<MusicSourceFallbackResult<T>?> _tryCrossPlatform<T>({
+    required MusicInfo music,
+    required Quality quality,
+    required MusicSourceUrlConsumer<T> use,
+    required MusicSourceState sourceState,
+    required List<MusicSourceAttemptFailure> failures,
+    required Set<String> attemptedSourceIds,
+    required Future<MusicInfo?> matchFuture,
+    bool Function()? isCancelled,
+    bool Function(Object error)? shouldFallbackOnConsumerError,
+  }) async {
+    final matched = await matchFuture;
     if (matched == null) return null;
     if (isCancelled?.call() ?? false) {
       throw const MusicSourceFallbackCancelledException();
