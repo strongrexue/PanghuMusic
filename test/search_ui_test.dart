@@ -18,6 +18,7 @@ import 'package:panghu_music/features/search/online_search_body.dart';
 import 'package:panghu_music/features/search/search_toolbar_state.dart';
 import 'package:panghu_music/features/search/widgets/search_result_tile.dart';
 import 'package:panghu_music/features/shell/widgets/dual_capsule_bottom_navigation.dart';
+import 'package:panghu_music/features/shell/widgets/wide_sidebar_navigation.dart';
 import 'package:panghu_music/router.dart';
 import 'package:panghu_music/theme/app_theme.dart';
 
@@ -200,7 +201,14 @@ void main() {
       );
       await _pumpUi(tester);
 
-      expect(tester.getSize(find.byType(FloatingCapsuleBottomNavigation)).width, 1280);
+      // Wide screens trade the bottom capsule for the 240px left sidebar,
+      // so there is no bottom navigation to measure here.
+      expect(find.byType(WideSidebarNavigation), findsOneWidget);
+      expect(find.byType(FloatingCapsuleBottomNavigation), findsNothing);
+      expect(
+        tester.getRect(find.byType(WideSidebarNavigation)).width,
+        240,
+      );
       final fabRect = tester.getRect(find.byType(FloatingActionButton));
       final actionsRect = tester.getRect(find.byTooltip('加入歌单').last);
       expect(fabRect.right, lessThan(actionsRect.left));

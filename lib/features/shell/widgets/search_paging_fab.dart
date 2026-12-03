@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/ui/app_breakpoints.dart';
 import '../../../theme/app_motion.dart';
 import '../../search/search_toolbar_state.dart';
 import '../shell_bottom_area.dart';
@@ -31,7 +32,13 @@ class _SearchPagingFabLayerState extends ConsumerState<SearchPagingFabLayer> {
   @override
   Widget build(BuildContext context) {
     final bottomArea = ShellBottomArea.maybeOf(context);
-    if (bottomArea != null && bottomArea.extent == 0) {
+    // No bottom chrome means nowhere sensible for the FAB to sit — except on
+    // wide screens, where the sidebar replaces the capsule and the FAB sits
+    // 16px above the bottom-right of the content area instead.
+    final isWide = AppBreakpoints.isExpanded(
+      MediaQuery.sizeOf(context).width,
+    );
+    if (bottomArea != null && bottomArea.extent == 0 && !isWide) {
       return const SizedBox.shrink();
     }
     final state = ref.watch(searchToolbarStateProvider);

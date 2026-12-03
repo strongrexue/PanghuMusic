@@ -18,6 +18,7 @@ import 'package:panghu_music/features/shell/app_shell.dart';
 import 'package:panghu_music/features/shell/player_transition.dart';
 import 'package:panghu_music/features/shell/widgets/dual_capsule_bottom_navigation.dart';
 import 'package:panghu_music/features/shell/widgets/mini_player_bar.dart';
+import 'package:panghu_music/features/shell/widgets/wide_sidebar_navigation.dart';
 import 'package:panghu_music/features/songs/songs_toolbar_state.dart';
 import 'package:panghu_music/router.dart';
 import 'package:panghu_music/theme/app_theme.dart';
@@ -473,6 +474,53 @@ void main() {
     },
   );
 
+  testWidgets(
+    'wide screens show the left sidebar instead of the bottom capsule',
+    (tester) async {
+      final harness = await _pumpApp(
+        tester,
+        initialLocation: '/settings',
+        size: const Size(1280, 800),
+      );
+      expect(find.byType(WideSidebarNavigation), findsOneWidget);
+      expect(find.byType(FloatingCapsuleBottomNavigation), findsNothing);
+      // Sidebar is 240px wide, pinned to the left edge.
+      final sidebarRect = tester.getRect(find.byType(WideSidebarNavigation));
+      expect(sidebarRect.left, 0);
+      expect(sidebarRect.width, 240);
+      // The mini player lives in the sidebar now, not the bottom capsule.
+      expect(
+        find.byKey(const ValueKey('wide-sidebar-mini-player')),
+        findsOneWidget,
+      );
+      expect(_miniPlayer, findsNothing);
+      expect(find.text('胖虎音乐'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(WideSidebarNavigation),
+          matching: find.text('发现'),
+        ),
+      );
+      await _pumpUi(tester);
+      expect(harness.location, '/');
+      expect(find.byType(WideSidebarNavigation), findsOneWidget);
+      expect(find.byType(FloatingCapsuleBottomNavigation), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
+
+  testWidgets('phones keep the bottom capsule and show no sidebar', (
+    tester,
+  ) async {
+    await _pumpApp(tester, initialLocation: '/settings');
+    expect(find.byType(FloatingCapsuleBottomNavigation), findsOneWidget);
+    expect(find.byType(WideSidebarNavigation), findsNothing);
+    expect(_miniPlayer.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 4));
+  });
 
 }
 

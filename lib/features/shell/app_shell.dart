@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models/enums.dart';
 import '../../core/storage/settings_store.dart';
+import '../../core/ui/app_breakpoints.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_image_source.dart';
 import '../../theme/app_motion.dart';
@@ -31,6 +32,7 @@ import 'widgets/player_surface_clipper.dart';
 import 'widgets/search_paging_fab.dart';
 import 'widgets/toolbar_capsule.dart';
 import 'widgets/toolbar_metrics.dart';
+import 'widgets/wide_sidebar_navigation.dart';
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({
@@ -630,6 +632,9 @@ class _AppShellState extends ConsumerState<AppShell>
         ? _playerReturnLocation
         : widget.routeLocation;
     final viewport = MediaQuery.sizeOf(context);
+    // Wide screens (tablet landscape, desktop, car) trade the floating
+    // bottom capsule for a 240px left sidebar; phones keep the capsule.
+    final isWide = AppBreakpoints.isExpanded(viewport.width);
     _transition.devicePixelRatio = View.of(context).devicePixelRatio;
     if (_transition.viewport != viewport) {
       _transition.viewport = viewport;
@@ -667,9 +672,14 @@ class _AppShellState extends ConsumerState<AppShell>
               ),
             ));
     final dualBottomExtent =
-        shellControlsVisible
-        ? floatingCapsuleBottomAreaHeight(context, showPlayer: showPlayerBar)
-        : 0.0;
+        isWide
+            ? 0.0
+            : shellControlsVisible
+            ? floatingCapsuleBottomAreaHeight(
+                context,
+                showPlayer: showPlayerBar,
+              )
+            : 0.0;
     final bottomBarBehavior = ref.watch(
       settingsProvider.select((settings) => settings.bottomBarBehavior),
     );
@@ -722,14 +732,35 @@ class _AppShellState extends ConsumerState<AppShell>
                   children: [
                     Positioned.fill(
                       key: const ValueKey('shell-content'),
-                      child: ColoredBox(
-                        color: pageBackground,
-                        // Keep the outer navigator mounted across tab changes;
-                        // its StatefulShellRoute owns the retained branch stacks.
-                        child: RepaintBoundary(
-                          child: ClipRect(child: widget.child),
-                        ),
-                      ),
+                      child: isWide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                WideSidebarNavigation(
+                                  location: contentLocation,
+                                  routeLocation: contentRoute,
+                                  showPlayer: showPlayerBar,
+                                ),
+                                Expanded(
+                                  child: ColoredBox(
+                                    color: pageBackground,
+                                    // Keep the outer navigator mounted across tab changes;
+                                    // its StatefulShellRoute owns the retained branch stacks.
+                                    child: RepaintBoundary(
+                                      child: ClipRect(child: widget.child),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : ColoredBox(
+                              color: pageBackground,
+                              // Keep the outer navigator mounted across tab changes;
+                              // its StatefulShellRoute owns the retained branch stacks.
+                              child: RepaintBoundary(
+                                child: ClipRect(child: widget.child),
+                              ),
+                            ),
                     ),
                     // The paging FAB belongs to the search surface only: its
                     // state is written by OnlineSearchBody and is never cleared
@@ -741,8 +772,9 @@ class _AppShellState extends ConsumerState<AppShell>
                         child: SearchPagingFabLayer(),
                       ),
                     _buildPlayerLayer(isPlayer),
-                    Positioned(
-                      key: const ValueKey('shell-toolbar'),
+                    if (!isWide)
+                      Positioned(
+                        key: const ValueKey('shell-toolbar'),
                       left: 0,
                       right: 0,
                       bottom: 0,
