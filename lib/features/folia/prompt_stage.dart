@@ -520,7 +520,12 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
     super.initState();
     _program = _recompile(widget.stage);
     _ticker = createTicker(_onTick);
-    if (widget.stage.playingNow()) _ticker.start();
+    // Ticker 始终运行（与 sonnet/classic/tilt/still/claddagh 一致），不跟
+    // playingNow() 走：暂停时 _nowMs() 用锚点冻结时间，画面不动；
+    // 只在 playing 时启动会在切歌时漏启动——歌词比音频先到，舞台在
+    // playing=false 时 remount，之后 playing 变 true 也不会再有人
+    // 启动它（playing 不在舞台页的 vm 里），舞台就冻在空白上。
+    _ticker.start();
   }
 
   @override
@@ -528,11 +533,6 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
     super.didUpdateWidget(old);
     final newProgram = _recompile(widget.stage);
     if (!_sameProgram(newProgram)) _program = newProgram;
-    if (widget.stage.playingNow()) {
-      if (!_ticker.isActive) _ticker.start();
-    } else if (_ticker.isActive) {
-      _ticker.stop();
-    }
   }
 
   List<_BoxPlan> _recompile(FoliaStageContext stage) =>

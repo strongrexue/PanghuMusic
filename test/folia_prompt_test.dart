@@ -251,6 +251,36 @@ void main() {
         reason: 'ghost must stay outside the window clip',
       );
     });
+
+    testWidgets('ticker keeps running when mounted while paused',
+        (tester) async {
+      // 回归：切歌时歌词比音频先到，舞台在 playing=false 时 remount，
+      // 旧代码只在 playing 时启动 ticker，之后 playing 变 true 也没人
+      // 再启动（playing 不在舞台页的 vm 里），舞台冻在空白上。首首
+      // 正常、切歌丢歌词、重启恢复、再切又丢；切样式重建 widget 后
+      // 歌词又出现，都是这个原因。ticker 应始终运行（与 sonnet/
+      // classic/tilt/still 一致），暂停时 _nowMs() 用锚点冻结画面。
+      var now = const Duration(milliseconds: 1500);
+      var playing = false;
+      await _pump(
+        tester,
+        FoliaStageContext(
+          lyrics: _lyrics(),
+          theme: FoliaTheme.fallback,
+          analysis: const Stream.empty(),
+          songId: 'prompt-test',
+          positionNow: () => now,
+          playingNow: () => playing,
+        ),
+      );
+      expect(find.text('第'), findsWidgets);
+
+      // 音频开始播放、位置走到第二句，父级不重建。
+      now = const Duration(milliseconds: 3500);
+      playing = true;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('second'), findsWidgets);
+    });
   });
 
   test('groupPromptWordsByRhythm joins continuous beats, splits on gaps', () {
