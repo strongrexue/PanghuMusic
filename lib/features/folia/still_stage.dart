@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../player/lyric_parser.dart';
 import '../player/widgets/player_palette.dart';
@@ -26,17 +27,46 @@ FoliaStageStyle stillStageStyle() => FoliaStageStyle(
   builder: (context, stage) => StillStageWidget(stage: stage),
 );
 
-class StillStageWidget extends StatelessWidget {
+class StillStageWidget extends StatefulWidget {
   const StillStageWidget({super.key, required this.stage});
 
   final FoliaStageContext stage;
 
   @override
+  State<StillStageWidget> createState() => _StillStageState();
+}
+
+class _StillStageState extends State<StillStageWidget>
+    with SingleTickerProviderStateMixin {
+  // The stage page never rebuilds on position ticks (its vm select
+  // carries lyrics/track only), so a stateless still froze on the line
+  // active at build time. Every other lyric style drives itself with a
+  // per-frame ticker (e.g. classic/tilt); still does the same so its
+  // three rows follow playback. The tree is three Text rows, so the
+  // rebuild is trivial.
+  late final Ticker _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker((_) {
+      if (mounted) setState(() {});
+    });
+    _ticker.start();
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final lyrics = stage.lyrics;
+    final lyrics = widget.stage.lyrics;
     if (lyrics.isEmpty) return const SizedBox.expand();
 
-    final active = lyrics.activeIndex(stage.positionNow());
+    final active = lyrics.activeIndex(widget.stage.positionNow());
     final rows = <Widget>[];
     for (final offset in const [-1, 0, 1]) {
       if (rows.isNotEmpty) rows.add(const SizedBox(height: 32)); // gap-8
@@ -63,7 +93,7 @@ class StillStageWidget extends StatelessWidget {
   }
 
   Widget _line(KaraokeLyricLine line, bool isCurrent) {
-    final theme = stage.theme;
+    final theme = widget.stage.theme;
     final children = <Widget>[];
 
     final text = line.text.trim();
@@ -129,7 +159,7 @@ class StillStageWidget extends StatelessWidget {
   /// and user weight override the blueprint defaults; lyricsOpacity rides
   /// on the colour alpha.
   TextStyle _applyLyricsFont(TextStyle base) {
-    final font = stage.lyricsFont;
+    final font = widget.stage.lyricsFont;
     final families = _foliaFontFamilies(
       font.fontStyle,
       font.customFontFamily,

@@ -102,6 +102,31 @@ void main() {
       expect(_styleOf(tester, '当前行').fontSize, 30);
     });
 
+    // Regression: the stage page never rebuilds on position ticks, so
+    // the widget must drive its own refresh — advancing time alone
+    // (no parent rebuild) has to move the current line.
+    testWidgets('advancing time alone switches the current line',
+        (tester) async {
+      var now = const Duration(milliseconds: 3000);
+      await _pump(
+        tester,
+        FoliaStageContext(
+          lyrics: _lyrics(),
+          theme: FoliaTheme.fallback,
+          analysis: const Stream.empty(),
+          songId: 'still-test',
+          positionNow: () => now,
+          playingNow: () => true,
+        ),
+      );
+      expect(_styleOf(tester, '当前行').fontSize, 40);
+
+      now = const Duration(milliseconds: 5000);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(_styleOf(tester, '下一行').fontSize, 40);
+      expect(_styleOf(tester, '当前行').fontSize, 30);
+    });
+
     testWidgets('lyricsFont settings apply scale and weight', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
