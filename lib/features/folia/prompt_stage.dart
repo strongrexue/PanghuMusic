@@ -662,8 +662,13 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
       ],
     );
 
-    final boxChildren = <Widget>[];
-    boxChildren.add(Positioned.fill(
+    // 正文层（装饰 + 逐词 + token id）裁在窗里，残影层不裁——蓝本
+    // promptBox.ts：contentLayer（textLayer + decoLayer）被 mask 裁在
+    // 窗里，ghostLayer 单独挂在 root 上、不进裁剪。超长行缩到 0.4 仍
+    // 装不下时，词不再溢出墨底框外。
+    final contentChildren = <Widget>[];
+    final ghostChildren = <Widget>[];
+    contentChildren.add(Positioned.fill(
       child: CustomPaint(
         painter: _PromptDecorationPainter(
           layout: layout,
@@ -691,7 +696,7 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
       final top = layout.textCenterY -
           layout.fontPx * 0.5 +
           (1 - appear) * layout.fontPx * 0.14;
-      boxChildren.add(Positioned(
+      contentChildren.add(Positioned(
         left: layout.contentLeft + layout.laid[i].left,
         top: top,
         child: Opacity(
@@ -705,7 +710,7 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
           layout.laid[i].width / 2;
       final typed = _progress(nowMs, word.startMs, word.endMs);
       final settled = 1 - 0.4 * _progress(nowMs, word.endMs, word.endMs + 1800);
-      boxChildren.add(Positioned(
+      contentChildren.add(Positioned(
         left: idLeft,
         top: layout.textCenterY + layout.underlineY + layout.hair * 2.6,
         child: Opacity(
@@ -739,7 +744,7 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
       final startX = layout.laid[i].left.clamp(0.0, layout.contentSpan);
       final vx = dir * (18 + (i % 3) * 14);
       final vy = -(58 + (i % 4) * 12);
-      boxChildren.add(Positioned(
+      ghostChildren.add(Positioned(
         left: layout.contentLeft + startX + vx * age,
         top: layout.textCenterY + vy * age * (1 - 0.35 * progress),
         child: Opacity(
@@ -767,7 +772,15 @@ class _PromptStageWidgetState extends State<PromptStageWidget>
             height: layout.windowHeight,
             child: Stack(
               clipBehavior: Clip.none,
-              children: boxChildren,
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(layout.radius),
+                    child: Stack(children: contentChildren),
+                  ),
+                ),
+                ...ghostChildren,
+              ],
             ),
           ),
         ),

@@ -210,6 +210,47 @@ void main() {
       expect(center.dx, greaterThanOrEqualTo(0));
       expect(center.dx, lessThanOrEqualTo(390));
     });
+
+    testWidgets('box text is clipped to the window but ghosts fly free',
+        (tester) async {
+      // 回归：超长行缩到 0.4 仍装不下时，正文/下划线溢出墨底框外。蓝本
+      // promptBox.ts：正文 + 装饰层被 mask 裁在窗里，残影层单独挂、
+      // 不进裁剪。词刚唱完 200ms 时，主词与残影各有一个同字 Text：
+      // 主词在 ClipRRect 里，残影在 ClipRRect 外。
+      final lyrics = KaraokeLyrics([
+        KaraokeLyricLine(
+          startMs: 0,
+          endMs: 2000,
+          text: 'first second',
+          words: const [
+            KaraokeWordTiming(text: 'first', startMs: 0, endMs: 1000),
+            KaraokeWordTiming(text: 'second', startMs: 1000, endMs: 2000),
+          ],
+        ),
+      ]);
+      await _pump(
+        tester,
+        _stage(const Duration(milliseconds: 1200), lyrics: lyrics),
+      );
+
+      expect(find.text('first'), findsNWidgets(2));
+      expect(
+        find.ancestor(
+          of: find.text('first').first,
+          matching: find.byType(ClipRRect),
+        ),
+        findsWidgets,
+        reason: 'main word must be inside the window clip',
+      );
+      expect(
+        find.ancestor(
+          of: find.text('first').last,
+          matching: find.byType(ClipRRect),
+        ),
+        findsNothing,
+        reason: 'ghost must stay outside the window clip',
+      );
+    });
   });
 
   test('groupPromptWordsByRhythm joins continuous beats, splits on gaps', () {
