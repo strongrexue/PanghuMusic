@@ -444,7 +444,7 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
     final foliaModeEnabled = ref.watch(
       settingsProvider.select((settings) => settings.foliaModeEnabled),
     );
-    if (foliaModeEnabled && mediaSize.width > mediaSize.height) {
+    if (foliaModeEnabled) {
       return const FoliaStagePage(key: ValueKey('player-folia-layout'));
     }
 
