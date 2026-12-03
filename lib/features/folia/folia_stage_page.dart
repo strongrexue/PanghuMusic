@@ -229,36 +229,19 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
     final backgroundLayer = background == null
         ? const SizedBox.shrink()
         : Positioned.fill(child: background.builder(context, stageContext));
-    if (vm.lyricLoading) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          backgroundLayer,
-          const _FoliaStatus(text: '歌词加载中'),
-        ],
-      );
-    }
-    if (vm.lyrics.isEmpty) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          backgroundLayer,
-          _FoliaStatus(text: vm.localWithoutLyrics ? '本地播放 · 未找到歌词' : '暂无歌词'),
-        ],
-      );
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        backgroundLayer,
-        // A tap on the empty stage toggles the chrome (top bar +
-        // bottom bar). Taps on the transport bar's own buttons win
-        // the gesture arena, so they keep working as controls.
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => ref.read(foliaChromeProvider.notifier).toggle(),
-            child: style != null
+    // The center content varies (loading / no lyrics / the stage),
+    // but the tap-to-toggle detector, the bottom transport bar and
+    // the progress line are the same in every case: without the
+    // detector the empty state has nothing to tap, so the chrome
+    // could never be shown, and without the bar there would be no
+    // controls to show.
+    final Widget center = vm.lyricLoading
+        ? const _FoliaStatus(text: '歌词加载中')
+        : vm.lyrics.isEmpty
+            ? _FoliaStatus(
+                text: vm.localWithoutLyrics ? '本地播放 · 未找到歌词' : '暂无歌词',
+              )
+            : style != null
                 ? AnimatedSwitcher(
                     duration: const Duration(milliseconds: 300),
                     child: KeyedSubtree(
@@ -266,14 +249,28 @@ class _FoliaStagePageState extends ConsumerState<FoliaStagePage> {
                       child: style.builder(context, stageContext),
                     ),
                   )
-                : const _FoliaStatus(text: 'Folia 模式 · 舞台效果即将到来'),
+                : const _FoliaStatus(text: 'Folia 模式 · 舞台效果即将到来');
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        backgroundLayer,
+        // A tap on the stage toggles the chrome (top bar +
+        // bottom bar). Taps on the transport bar's own buttons win
+        // the gesture arena, so they keep working as controls.
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => ref.read(foliaChromeProvider.notifier).toggle(),
+            child: center,
           ),
         ),
         // 底部字幕层挂在 stage 之上、chrome 之下；挂载集合按蓝本各
         // 样式的 VisualizerSubtitleOverlay 使用情况维护（见 _kSubtitleStyleIds）。
         // IgnorePointer 让点击穿透到底下的 stage（切换 chrome）。
         // 字幕层直接读 playerController.position：pause 冻结、seek 跟随。
-        if (style != null && _kSubtitleStyleIds.contains(style.id))
+        if (style != null &&
+            !vm.lyrics.isEmpty &&
+            _kSubtitleStyleIds.contains(style.id))
           IgnorePointer(
             child: FoliaSubtitleOverlay(
               lyrics: vm.lyrics,
