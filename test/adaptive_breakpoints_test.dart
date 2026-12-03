@@ -85,11 +85,11 @@ void main() {
   });
 
   group('masonry column count', () {
-    test('two columns below 700, three below expanded', () {
+    test('two columns below 500, three at 500, four at 720', () {
       expect(masonryColumnCount(390), 2);
-      expect(masonryColumnCount(699), 2);
+      expect(masonryColumnCount(699), 3);
       expect(masonryColumnCount(700), 3);
-      expect(masonryColumnCount(779), 3);
+      expect(masonryColumnCount(779), 4);
     });
 
     test('expanded uses the 240 target width formula clamped to 2..10', () {

@@ -18,13 +18,18 @@ import 'discovery_playlist_cover.dart';
 import 'discovery_prism_surface.dart';
 import 'playlist_preview_dialog.dart';
 
-/// 瀑布流列数按网格宽决定：小于 700 两列，700–779 三列，
+/// 瀑布流列数按网格宽决定：小于 500 两列，500–719 三列，720–779 四列，
+/// 与排行榜页（leaderboardGridColumnCount）同一套阈值；
 /// Expanded 起按目标格宽 240 动态加列，钳制在 2–10 列。
 int masonryColumnCount(double gridWidth) {
   if (AppBreakpoints.isExpanded(gridWidth)) {
     return (gridWidth / 240).floor().clamp(2, 10);
   }
-  return gridWidth >= 700 ? 3 : 2;
+  return switch (gridWidth) {
+    >= 720 => 4,
+    >= 500 => 3,
+    _ => 2,
+  };
 }
 
 /// 发现页瀑布流，按列懒加载：每列是一个 [SliverList]，并排放在
