@@ -30,7 +30,13 @@ set(CMAKE_C_FLAGS_PROFILE "${CMAKE_C_FLAGS_RELEASE}")
 set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 
 # Use Unicode for all projects.
-add_definitions(-DUNICODE -D_UNICODE)
+# Silence the MSVC deprecation error for <experimental/coroutine> (STL1011):
+# flutter_inappwebview_windows still includes the experimental header, and
+# newer MSVC (VS 18 / 14.52) turned the deprecation into a hard error.
+# Defined here at the top level (not just on the runner target) so it also
+# reaches the plugin targets added later via generated_plugins.cmake.
+add_definitions(-DUNICODE -D_UNICODE
+  -D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 # Compilation settings that should be applied to most targets.
 #
