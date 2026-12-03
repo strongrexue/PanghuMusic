@@ -73,14 +73,8 @@ class MusicSourceController extends AsyncNotifier<MusicSourceState> {
     if (_checkingAllUpdates) return;
     _checkingAllUpdates = true;
     try {
-      final current = await future;
-      for (final record in current.records) {
-        // Startup must never execute a script that is not in use: loading
-        // it runs its top-level code in the native QuickJS runtime, and a
-        // disabled or previously-failed script can crash the app on launch.
-        if (!current.isEnabled(record.id) || record.lastError != null) {
-          continue;
-        }
+      final records = (await future).records;
+      for (final record in records) {
         try {
           await checkForUpdate(record.id);
         } catch (_) {
@@ -197,23 +191,11 @@ class MusicSourceController extends AsyncNotifier<MusicSourceState> {
     final next = current.copyWith(records: List.unmodifiable(records));
     state = AsyncData(next);
     await _store.save(next);
-    try {
-      if (current.isEnabled(id) ||
-          current.enabledIds.length < kMaxEnabledMusicSourceCount) {
-        await activate(id);
-      } else {
-        await _validateInactive(record);
-      }
-    } catch (error) {
-      // A script that fails validation must not stay on disk: the startup
-      // update sweep would execute it on every launch. Remove the record
-      // and its file instead of keeping a poisoned entry.
-      try {
-        await remove(id);
-      } catch (_) {
-        // Best-effort cleanup; the validation error below is what matters.
-      }
-      rethrow;
+    if (current.isEnabled(id) ||
+        current.enabledIds.length < kMaxEnabledMusicSourceCount) {
+      await activate(id);
+    } else {
+      await _validateInactive(record);
     }
     return state.requireValue.records.firstWhere((item) => item.id == id);
   });

@@ -34,10 +34,6 @@ using EncodableList = flutter::EncodableList;
 
 constexpr size_t kMaxScriptBytes = 2 * 1024 * 1024;
 
-// Longest DisposeRuntime waits for the script thread before detaching it
-// instead of freezing the caller (usually the UI thread).
-constexpr int kDisposeJoinTimeoutMs = 2000;
-
 // ---------------- JSON helpers ----------------
 
 std::string JsonEscape(const std::string& s) {
@@ -221,7 +217,6 @@ void MusicSourceBridge::HandleLoad(const EncodableValue* args,
     pending_load_ = std::move(result);
     script_stop_ = false;
     disposed_ = false;
-    interrupt_requested_.store(false, std::memory_order_release);
   }
 
   EncodableMap args_copy = map;
@@ -305,13 +300,6 @@ void MusicSourceBridge::CreateRuntime(const EncodableMap& args,
     FailLoad("无法创建 JS 运行时");
     return;
   }
-  // Guard the JS runtime: the verified stack limit (stack_top - 1MB) can sit
-  // below the real thread-stack bottom, so QuickJS's own check fires too
-  // late. Cap the JS stack well inside the 1MB thread stack, abort
-  // long-running scripts on request (see DisposeRuntime), and bound memory.
-  JS_SetMaxStackSize(rt, 512 * 1024);
-  JS_SetMemoryLimit(rt, 64 * 1024 * 1024);
-  JS_SetInterruptHandler(rt, &MusicSourceBridge::JsInterruptHandler, this);
   JSContext* ctx = JS_NewContext(rt);
   if (!ctx) {
     JS_FreeRuntime(rt);
@@ -600,15 +588,6 @@ JSValue MusicSourceBridge::JsConsoleLog(JSContext* ctx, JSValue self,
   return JS_NULL;
 }
 
-int MusicSourceBridge::JsInterruptHandler(JSRuntime* rt, void* opaque) {
-  (void)rt;
-  auto* bridge = static_cast<MusicSourceBridge*>(opaque);
-  return (bridge &&
-          bridge->interrupt_requested_.load(std::memory_order_acquire))
-             ? 1
-             : 0;
-}
-
 JSValue MusicSourceBridge::JsMd5(JSContext* ctx, JSValue self,
                                  int argc, JSValue* argv) {
   (void)self;
@@ -747,13 +726,9 @@ void MusicSourceBridge::PostToScript(const std::string& action,
 void MusicSourceBridge::PostToUi(std::function<void()> task) {
   if (ui_task_) {
     ui_task_(std::move(task));
-    return;
+  } else {
+    task();
   }
-  // Never run engine calls inline on the script thread: MethodResult and
-  // MethodChannel are not thread-safe, and doing so crashes the process.
-  // Dropping the callback only delays the Dart-side timeout (12s load /
-  // 2s resolve), which fails gracefully. The Windows plugin always passes
-  // a real ui_task; this path is unreachable in production.
 }
 
 // ---------------- Main-thread result/event helpers ----------------
@@ -853,27 +828,8 @@ void MusicSourceBridge::DisposeRuntime(const std::string& reason) {
       to_join = std::move(script_thread_);
     }
   }
-  // Abort any running script first so the thread can exit promptly, then
-  // wait for it with a bound: joining forever on the calling thread (often
-  // the UI thread) freezes the app when a script never yields. If the
-  // thread still has not exited, detach it instead — the bridge is owned
-  // by the plugin for the application lifetime, so the detached thread can
-  // only outlive its bridge during process shutdown.
-  interrupt_requested_.store(true, std::memory_order_release);
   cv_.notify_all();
-  if (to_join.joinable()) {
-    auto joined = std::make_shared<std::atomic<bool>>(false);
-    std::thread([thread = std::move(to_join), joined]() mutable {
-      thread.join();
-      joined->store(true, std::memory_order_release);
-    }).detach();
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::milliseconds(kDisposeJoinTimeoutMs);
-    while (!joined->load(std::memory_order_acquire) &&
-           std::chrono::steady_clock::now() < deadline) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-  }
+  if (to_join.joinable()) to_join.join();
 }
 
 // ---------------- JSON bridges ----------------
