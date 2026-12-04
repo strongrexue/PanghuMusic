@@ -7,7 +7,7 @@ import '../api/dio_factory.dart';
 import '../storage/settings_store.dart';
 
 const _githubApiBaseUrl = 'https://api.github.com';
-const _releasesPath = '/repos/strongrexue/PanghuMusic/releases';
+const _releasesPath = '/repos/strongrexue/PanghuMusic-R/releases';
 
 class AppRelease {
   const AppRelease({
@@ -122,5 +122,5 @@ bool _isGithubReleaseUri(Uri? uri) {
   if (uri == null || uri.scheme != 'https' || uri.host != 'github.com') {
     return false;
   }
-  return uri.path.startsWith('/strongrexue/PanghuMusic/releases/');
+  return uri.path.startsWith('/strongrexue/PanghuMusic-R/releases/');
 }

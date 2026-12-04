@@ -32,7 +32,7 @@ void main() {
   });
 
   const releaseUri =
-      'https://github.com/strongrexue/PanghuMusic/releases/tag/v1.1.0';
+      'https://github.com/strongrexue/PanghuMusic-R/releases/tag/v1.1.0';
 
   testWidgets('newer release shows dialog and later does not open GitHub', (
     tester,
@@ -101,7 +101,7 @@ void main() {
       release: _release(
         version: '1.0.1',
         pageUri:
-            'https://github.com/strongrexue/PanghuMusic/releases/tag/v1.0.1',
+            'https://github.com/strongrexue/PanghuMusic-R/releases/tag/v1.0.1',
       ),
     );
     final launchedUris = <Uri>[];
@@ -248,7 +248,7 @@ void main() {
       release: _release(
         version: '1.2.0',
         pageUri:
-            'https://github.com/strongrexue/PanghuMusic/releases/tag/v1.2.0',
+            'https://github.com/strongrexue/PanghuMusic-R/releases/tag/v1.2.0',
       ),
     );
     AppUpdateCheckOutcome? outcome;
