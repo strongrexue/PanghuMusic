@@ -85,6 +85,10 @@ const String _kBluetoothFullLyricEnabledKey = 'bluetooth_full_lyric_enabled';
 const String _kBluetoothLyricLeadMsKey = 'bluetooth_lyric_lead_ms';
 const String _kBluetoothLyricNoticeSeenKey = 'bluetooth_lyric_notice_seen';
 const String _kDebugModeKey = 'debug_mode';
+const String _kMinimizeToTrayKey = 'minimize_to_tray';
+const String _kDesktopLyricsEnabledKey = 'desktop_lyrics_enabled';
+const String _kDesktopLyricsLockedKey = 'desktop_lyrics_locked';
+const String _kDesktopLyricsWindowRectKey = 'desktop_lyrics_window_rect';
 const String _kLegacyBaseUrlKey = 'base_url';
 
 const kLyricFontWeightMin = 100.0;
@@ -211,6 +215,50 @@ enum LyricAlignMode {
 }
 
 @immutable
+/// 桌面歌词窗口（Windows）的矩形：位置与尺寸落盘，下次打开恢复。
+/// 以 JSON 字符串存 SharedPreferences；left/top 为 null 表示未保存过。
+class DesktopLyricsWindowRect {
+  const DesktopLyricsWindowRect({
+    required this.width,
+    required this.height,
+    this.left,
+    this.top,
+  });
+
+  final double width;
+  final double height;
+  final double? left;
+  final double? top;
+
+  String encode() => jsonEncode({
+    'w': width,
+    'h': height,
+    if (left != null) 'x': left,
+    if (top != null) 'y': top,
+  });
+
+  static DesktopLyricsWindowRect? decode(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final map = jsonDecode(raw);
+      if (map is! Map) return null;
+      final width = (map['w'] as num?)?.toDouble();
+      final height = (map['h'] as num?)?.toDouble();
+      if (width == null || height == null || width <= 0 || height <= 0) {
+        return null;
+      }
+      return DesktopLyricsWindowRect(
+        width: width,
+        height: height,
+        left: (map['x'] as num?)?.toDouble(),
+        top: (map['y'] as num?)?.toDouble(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class AppSettings {
   const AppSettings({
     required this.downloadDir,
@@ -260,6 +308,10 @@ class AppSettings {
     required this.bluetoothFullLyricEnabled,
     required this.bluetoothLyricNoticeSeen,
     required this.debugMode,
+    this.minimizeToTray = true,
+    this.desktopLyricsEnabled = false,
+    this.desktopLyricsLocked = false,
+    this.desktopLyricsWindowRect,
   });
 
   final String downloadDir;
@@ -364,6 +416,18 @@ class AppSettings {
   final bool bluetoothLyricNoticeSeen;
   final bool debugMode;
 
+  /// 关闭窗口时最小化到托盘（Windows）。关掉则点 X 直接退出。
+  final bool minimizeToTray;
+
+  /// 桌面歌词窗口是否打开（Windows）。
+  final bool desktopLyricsEnabled;
+
+  /// 桌面歌词是否锁定（点透，只剩歌词行）。
+  final bool desktopLyricsLocked;
+
+  /// 桌面歌词窗口上次的矩形（落盘记住位置与尺寸）；null 表示未保存过。
+  final DesktopLyricsWindowRect? desktopLyricsWindowRect;
+
   AppSettings copyWith({
     String? downloadDir,
     DownloadFileNameFormat? downloadFileNameFormat,
@@ -413,6 +477,10 @@ class AppSettings {
     bool? bluetoothFullLyricEnabled,
     bool? bluetoothLyricNoticeSeen,
     bool? debugMode,
+    bool? minimizeToTray,
+    bool? desktopLyricsEnabled,
+    bool? desktopLyricsLocked,
+    DesktopLyricsWindowRect? desktopLyricsWindowRect,
   }) => AppSettings(
     downloadDir: downloadDir ?? this.downloadDir,
     downloadFileNameFormat:
@@ -477,6 +545,11 @@ class AppSettings {
     bluetoothLyricNoticeSeen:
         bluetoothLyricNoticeSeen ?? this.bluetoothLyricNoticeSeen,
     debugMode: debugMode ?? this.debugMode,
+    minimizeToTray: minimizeToTray ?? this.minimizeToTray,
+    desktopLyricsEnabled: desktopLyricsEnabled ?? this.desktopLyricsEnabled,
+    desktopLyricsLocked: desktopLyricsLocked ?? this.desktopLyricsLocked,
+    desktopLyricsWindowRect:
+        desktopLyricsWindowRect ?? this.desktopLyricsWindowRect,
   );
 
   static const AppSettings fallback = AppSettings(
@@ -499,6 +572,9 @@ class AppSettings {
     bluetoothFullLyricEnabled: false,
     bluetoothLyricNoticeSeen: false,
     debugMode: false,
+    minimizeToTray: true,
+    desktopLyricsEnabled: false,
+    desktopLyricsLocked: false,
   );
 }
 
@@ -659,6 +735,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
       bluetoothLyricNoticeSeen:
           _prefs.getBool(_kBluetoothLyricNoticeSeenKey) ?? false,
       debugMode: _prefs.getBool(_kDebugModeKey) ?? false,
+      minimizeToTray: _prefs.getBool(_kMinimizeToTrayKey) ?? true,
+      desktopLyricsEnabled:
+          _prefs.getBool(_kDesktopLyricsEnabledKey) ?? false,
+      desktopLyricsLocked: _prefs.getBool(_kDesktopLyricsLockedKey) ?? false,
+      desktopLyricsWindowRect: DesktopLyricsWindowRect.decode(
+        _prefs.getString(_kDesktopLyricsWindowRectKey),
+      ),
     );
   }
 
@@ -1357,6 +1440,28 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setDebugMode(bool value) async {
     await _prefs.setBool(_kDebugModeKey, value);
     state = state.copyWith(debugMode: value);
+  }
+
+  Future<void> setMinimizeToTray(bool value) async {
+    await _prefs.setBool(_kMinimizeToTrayKey, value);
+    state = state.copyWith(minimizeToTray: value);
+  }
+
+  Future<void> setDesktopLyricsEnabled(bool value) async {
+    await _prefs.setBool(_kDesktopLyricsEnabledKey, value);
+    state = state.copyWith(desktopLyricsEnabled: value);
+  }
+
+  Future<void> setDesktopLyricsLocked(bool value) async {
+    await _prefs.setBool(_kDesktopLyricsLockedKey, value);
+    state = state.copyWith(desktopLyricsLocked: value);
+  }
+
+  Future<void> setDesktopLyricsWindowRect(
+    DesktopLyricsWindowRect rect,
+  ) async {
+    await _prefs.setString(_kDesktopLyricsWindowRectKey, rect.encode());
+    state = state.copyWith(desktopLyricsWindowRect: rect);
   }
 }
 

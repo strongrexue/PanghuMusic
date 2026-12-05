@@ -40,6 +40,37 @@ class KaraokeLyricLine {
   final List<KaraokeWordTiming> words;
 
   bool get hasWordTiming => words.isNotEmpty;
+
+  /// 跨窗口同步用（桌面歌词窗口是独立引擎，歌词行经通道以 JSON 传过去）。
+  Map<String, dynamic> toJson() => {
+    'startMs': startMs,
+    'endMs': endMs,
+    'text': text,
+    if (translation != null) 'translation': translation,
+    if (roman != null) 'roman': roman,
+    'words': words.map((word) => word.toJson()).toList(),
+  };
+
+  factory KaraokeLyricLine.fromJson(Map<String, dynamic> json) {
+    final wordsJson = json['words'];
+    return KaraokeLyricLine(
+      startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (json['endMs'] as num?)?.toInt() ?? 0,
+      text: json['text'] as String? ?? '',
+      translation: json['translation'] as String?,
+      roman: json['roman'] as String?,
+      words: wordsJson is List
+          ? wordsJson
+                .whereType<Map>()
+                .map(
+                  (word) => KaraokeWordTiming.fromJson(
+                    word.cast<String, dynamic>(),
+                  ),
+                )
+                .toList()
+          : const [],
+    );
+  }
 }
 
 /// Fraction of a word-timing-less line that has elapsed at
@@ -251,6 +282,20 @@ class KaraokeWordTiming {
   final String text;
   final int startMs;
   final int endMs;
+
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'startMs': startMs,
+    'endMs': endMs,
+  };
+
+  factory KaraokeWordTiming.fromJson(Map<String, dynamic> json) {
+    return KaraokeWordTiming(
+      text: json['text'] as String? ?? '',
+      startMs: (json['startMs'] as num?)?.toInt() ?? 0,
+      endMs: (json['endMs'] as num?)?.toInt() ?? 0,
+    );
+  }
 
   double progressAt(int positionMs) {
     if (positionMs <= startMs) return 0;

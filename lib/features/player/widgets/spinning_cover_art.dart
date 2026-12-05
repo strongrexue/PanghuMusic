@@ -25,6 +25,8 @@ class SpinningCoverArt extends ConsumerStatefulWidget {
     required this.placeholder,
     this.boxShadow,
     this.poster = false,
+    this.playingOverride,
+    this.squareOverride,
   });
 
   final PlayerTrack track;
@@ -35,6 +37,13 @@ class SpinningCoverArt extends ConsumerStatefulWidget {
   /// Full-bleed poster rendering (portrait square covers): no corner
   /// radius and no shadow, the artwork reaches the widget's edges.
   final bool poster;
+
+  /// Non-null 时代替 provider 读取：桌面歌词窗口是独立引擎，没有
+  /// playerControllerProvider，用通道推过来的播放状态 / 方封面设置。
+  final bool? playingOverride;
+
+  /// Non-null 时代替 settingsProvider 的 squareAlbumCoverEnabled 读取。
+  final bool? squareOverride;
 
   @override
   ConsumerState<SpinningCoverArt> createState() => _SpinningCoverArtState();
@@ -53,14 +62,29 @@ class _SpinningCoverArtState extends ConsumerState<SpinningCoverArt>
       duration: const Duration(seconds: 24),
     );
     _syncRotation();
-    ref.listenManual(
-      playerControllerProvider.select((s) => s.playing),
-      (_, _) => _syncRotation(),
-    );
-    ref.listenManual(
-      settingsProvider.select((s) => s.squareAlbumCoverEnabled),
-      (_, _) => _syncRotation(),
-    );
+    // 有 override 时不碰 provider：歌词窗口的引擎里没有
+    // playerControllerProvider，读它会实例化一个无用的播放控制器。
+    if (widget.playingOverride == null) {
+      ref.listenManual(
+        playerControllerProvider.select((s) => s.playing),
+        (_, _) => _syncRotation(),
+      );
+    }
+    if (widget.squareOverride == null) {
+      ref.listenManual(
+        settingsProvider.select((s) => s.squareAlbumCoverEnabled),
+        (_, _) => _syncRotation(),
+      );
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SpinningCoverArt oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playingOverride != oldWidget.playingOverride ||
+        widget.squareOverride != oldWidget.squareOverride) {
+      _syncRotation();
+    }
   }
 
   @override
@@ -71,10 +95,12 @@ class _SpinningCoverArtState extends ConsumerState<SpinningCoverArt>
   }
 
   void _syncRotation() {
-    final rotate =
-        !_sharedRotation &&
-        !ref.read(settingsProvider).squareAlbumCoverEnabled &&
-        ref.read(playerControllerProvider).playing;
+    final square =
+        widget.squareOverride ??
+        ref.read(settingsProvider).squareAlbumCoverEnabled;
+    final playing =
+        widget.playingOverride ?? ref.read(playerControllerProvider).playing;
+    final rotate = !_sharedRotation && !square && playing;
     if (rotate) {
       if (!_rotationController.isAnimating) _rotationController.repeat();
     } else {
@@ -90,9 +116,13 @@ class _SpinningCoverArtState extends ConsumerState<SpinningCoverArt>
 
   @override
   Widget build(BuildContext context) {
-    final square = ref.watch(
-      settingsProvider.select((settings) => settings.squareAlbumCoverEnabled),
-    );
+    final bool square =
+        widget.squareOverride ??
+        ref.watch(
+          settingsProvider.select(
+            (settings) => settings.squareAlbumCoverEnabled,
+          ),
+        );
     final normalized = CoverImageSource.normalizeUrl(
       widget.track.coverUrl,
       size: CoverImageSource.playerCoverSize,

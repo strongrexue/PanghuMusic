@@ -3,6 +3,7 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  desktop_multi_window
   flutter_inappwebview_windows
   flutter_secure_storage_windows
   music_source_runtime

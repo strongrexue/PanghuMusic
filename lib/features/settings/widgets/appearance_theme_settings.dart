@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -60,6 +62,37 @@ class AppearanceThemeSettings extends ConsumerWidget {
               ),
           ],
         ),
+        // Windows 专属：托盘 + 桌面歌词（仅 Windows 显示）。
+        if (Platform.isWindows)
+          SettingsCard(
+            title: 'Windows',
+            children: [
+              SettingsSwitchAction(
+                icon: Icons.minimize_rounded,
+                title: '关闭时最小化到托盘',
+                value: settings.minimizeToTray,
+                onChanged: notifier.setMinimizeToTray,
+              ),
+              SettingsSwitchAction(
+                icon: Icons.lyrics_outlined,
+                title: '桌面歌词',
+                value: settings.desktopLyricsEnabled,
+                onChanged: notifier.setDesktopLyricsEnabled,
+              ),
+              Opacity(
+                opacity: settings.desktopLyricsEnabled ? 1 : 0.45,
+                child: IgnorePointer(
+                  ignoring: !settings.desktopLyricsEnabled,
+                  child: SettingsSwitchAction(
+                    icon: Icons.lock_outline_rounded,
+                    title: '锁定桌面歌词',
+                    value: settings.desktopLyricsLocked,
+                    onChanged: notifier.setDesktopLyricsLocked,
+                  ),
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }
