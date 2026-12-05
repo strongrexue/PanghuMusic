@@ -2,6 +2,8 @@
 
 #include <windowsx.h>
 
+#include "debug_log.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -32,9 +34,10 @@ Gdiplus::Color SeedInk(std::uint32_t seed_argb) {
   const int r = static_cast<int>((seed_argb >> 16) & 0xFF);
   const int g = static_cast<int>((seed_argb >> 8) & 0xFF);
   const int b = static_cast<int>(seed_argb & 0xFF);
-  // Blend the seed toward white so the text stays legible on any wallpaper.
+  // Over a dark backing panel the ink should be near-white with a hint of the
+  // theme seed, so it stays legible against the translucent background.
   const auto lift = [](int channel) {
-    return static_cast<BYTE>(channel + (255 - channel) * 0.55);
+    return static_cast<BYTE>(channel + (255 - channel) * 0.85);
   };
   return Gdiplus::Color(255, lift(r), lift(g), lift(b));
 }
@@ -96,6 +99,8 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   }
   ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, width_, height_,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+  DebugLog("Create ok hwnd=%p origin=(%d,%d) size=(%d,%d)", hwnd_, origin_x_,
+           origin_y_, width_, height_);
   return true;
 }
 
@@ -141,10 +146,13 @@ void DesktopLyricWindow::SavePosition() const {
 
 void DesktopLyricWindow::Show() {
   visible_ = true;
+  DebugLog("Show called hwnd=%p", hwnd_);
   if (hwnd_ == nullptr) return;
   // UpdateLayeredWindow only paints the layered bitmap; the window itself must
   // be WS_VISIBLE to actually appear on screen.
-  ::ShowWindow(hwnd_, SW_SHOWNA);
+  const BOOL shown = ::ShowWindow(hwnd_, SW_SHOWNA);
+  DebugLog("ShowWindow(SW_SHOWNA) prevVisible=%d IsWindowVisible=%d", shown,
+           ::IsWindowVisible(hwnd_) ? 1 : 0);
   Render();
 }
 
@@ -181,6 +189,14 @@ void DesktopLyricWindow::Render() {
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
   graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+
+  // Dark backing panel so the lyric text stays legible on any wallpaper.
+  {
+    Gdiplus::SolidBrush backdrop(Gdiplus::Color(215, 16, 16, 20));
+    Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
+                      static_cast<Gdiplus::REAL>(height_));
+    graphics.FillRectangle(&backdrop, bg);
+  }
 
   const std::wstring& text =
       has_snapshot_ && !snapshot_.text.empty() ? snapshot_.text : L" PanghuMusic";
@@ -289,8 +305,18 @@ void DesktopLyricWindow::Render() {
   blend.BlendOp = AC_SRC_OVER;
   blend.SourceConstantAlpha = 255;
   blend.AlphaFormat = AC_SRC_ALPHA;
-  ::UpdateLayeredWindow(hwnd_, screen_dc, &origin, &size, memory_dc, nullptr,
-                        0, &blend, ULW_ALPHA);
+  const BOOL ulw_ok = ::UpdateLayeredWindow(
+      hwnd_, screen_dc, &origin, &size, memory_dc, nullptr, 0, &blend,
+      ULW_ALPHA);
+  {
+    static int log_count = 0;
+    if (log_count < 6 || !ulw_ok) {
+      DebugLog("UpdateLayeredWindow ok=%d origin=(%d,%d) size=(%d,%d) err=%lu",
+               ulw_ok, origin.x, origin.y, size.cx, size.cy,
+               ::GetLastError());
+      ++log_count;
+    }
+  }
 
   ::SelectObject(memory_dc, old_bitmap);
   ::DeleteDC(memory_dc);

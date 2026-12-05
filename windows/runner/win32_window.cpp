@@ -5,6 +5,7 @@
 
 #include <cwchar>
 
+#include "debug_log.h"
 #include "resource.h"
 
 namespace {
@@ -16,6 +17,12 @@ namespace {
 /// See: https://docs.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
@@ -277,10 +284,27 @@ void Win32Window::OnDestroy() {
 void Win32Window::ApplyDarkMode(bool dark) {
   app_dark_mode_ = dark;
   HWND window = window_handle_;
+  DebugLog("ApplyDarkMode(dark=%d) window=%p", dark ? 1 : 0, window);
   if (window == nullptr) return;
   BOOL enable_dark_mode = dark ? TRUE : FALSE;
-  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                        &enable_dark_mode, sizeof(enable_dark_mode));
+  const HRESULT hr = DwmSetWindowAttribute(
+      window, DWMWA_USE_IMMERSIVE_DARK_MODE, &enable_dark_mode,
+      sizeof(enable_dark_mode));
+  DebugLog("DwmSetWindowAttribute hr=0x%08X value=%d", hr,
+           static_cast<int>(enable_dark_mode));
+
+  // Windows 11 paints the title bar with the wallpaper-derived accent colour
+  // by default (the "beige" the user sees). Explicitly set the caption and text
+  // colours so light mode is a clean light bar and dark mode a clean dark bar.
+  // COLORREF is 0x00BBGGRR.
+  COLORREF caption = dark ? RGB(32, 32, 34) : RGB(250, 250, 250);
+  COLORREF caption_text = dark ? RGB(240, 240, 240) : RGB(20, 20, 20);
+  const HRESULT caption_hr = DwmSetWindowAttribute(
+      window, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+  const HRESULT text_hr = DwmSetWindowAttribute(
+      window, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
+  DebugLog("DwmSetWindowAttribute caption hr=0x%08X text hr=0x%08X",
+           caption_hr, text_hr);
 }
 
 void Win32Window::UpdateTheme(HWND const window) {

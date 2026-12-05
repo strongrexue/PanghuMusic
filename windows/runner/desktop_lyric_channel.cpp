@@ -8,6 +8,7 @@
 #include <utility>
 #include <variant>
 
+#include "debug_log.h"
 #include "desktop_lyric_window.h"
 
 namespace {
@@ -76,6 +77,7 @@ DesktopLyricChannel::DesktopLyricChannel(flutter::BinaryMessenger* messenger)
     : channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
           messenger, "panghu_music/desktop_lyric",
           &flutter::StandardMethodCodec::GetInstance())) {
+  DebugLog("DesktopLyricChannel constructed");
   channel_->SetMethodCallHandler(
       [this](const MethodCall& call, std::unique_ptr<MethodResult> result) {
         HandleMethodCall(call, std::move(result));
@@ -99,12 +101,15 @@ void DesktopLyricChannel::SendEvent(const std::string& event) {
 void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
                                            std::unique_ptr<MethodResult> result) {
   const std::string& method = call.method_name();
+  DebugLog("HandleMethodCall: %s", method.c_str());
   if (method == "initialize") {
     result->Success(EncodableValue(true));
     return;
   }
   if (method == "show") {
     DesktopLyricWindow::Instance().Show();
+    DebugLog("show handled, IsVisible=%d",
+             DesktopLyricWindow::Instance().IsVisible() ? 1 : 0);
     result->Success(EncodableValue(true));
     return;
   }
@@ -117,6 +122,8 @@ void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
     const bool dark = call.arguments() != nullptr &&
                       std::holds_alternative<bool>(*call.arguments()) &&
                       std::get<bool>(*call.arguments());
+    DebugLog("setWindowDark dark=%d callback=%d", dark ? 1 : 0,
+             window_dark_callback_ ? 1 : 0);
     if (window_dark_callback_) {
       window_dark_callback_(dark);
     }
@@ -154,9 +161,13 @@ void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
         if (!word.text.empty()) snapshot.words.push_back(std::move(word));
       }
     }
+    DebugLog("update text_wide_len=%zu words=%zu playing=%d pos=%d",
+             snapshot.text.size(), snapshot.words.size(),
+             snapshot.playing ? 1 : 0, snapshot.position_ms);
     DesktopLyricWindow::Instance().SetSnapshot(snapshot);
     result->Success(EncodableValue(true));
     return;
   }
+  DebugLog("NotImplemented: %s", method.c_str());
   result->NotImplemented();
 }

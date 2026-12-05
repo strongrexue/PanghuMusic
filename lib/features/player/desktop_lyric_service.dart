@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -9,17 +10,51 @@ import 'player_controller.dart';
 
 const _channel = MethodChannel('panghu_music/desktop_lyric');
 
+// Runtime diagnostics for the Windows desktop-lyric overlay. Kept behind a
+// Platform.isWindows guard so non-Windows builds never touch the file.
+Future<File?> _debugFile() async {
+  if (!Platform.isWindows) return null;
+  final temp = Platform.environment['TEMP'];
+  if (temp == null || temp.isEmpty) return null;
+  try {
+    return File('$temp${Platform.pathSeparator}panghu_lyric_debug.log');
+  } catch (_) {
+    return null;
+  }
+}
+
+void _log(String message) {
+  if (!Platform.isWindows) return;
+  unawaited(() async {
+    final file = await _debugFile();
+    if (file == null) return;
+    try {
+      final now = DateTime.now();
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mm = now.minute.toString().padLeft(2, '0');
+      final ss = now.second.toString().padLeft(2, '0');
+      final ms = now.millisecond.toString().padLeft(3, '0');
+      await file.writeAsString('[DART $hh:$mm:$ss.$ms] $message\n',
+          mode: FileMode.append, flush: true);
+    } catch (_) {}
+  }());
+}
+
 bool? _lastWindowDark;
 
 /// Pushes the resolved app brightness to the native host so the Windows title
 /// bar matches the in-app theme. Deduped; safe to call on every build.
 Future<void> syncWindowTheme(bool dark) async {
+  _log('syncWindowTheme(dark=$dark) last=$_lastWindowDark');
   if (_lastWindowDark == dark) return;
   _lastWindowDark = dark;
   try {
-    await _channel.invokeMethod<bool>('setWindowDark', dark);
-  } on MissingPluginException {
-    // Non-Windows platforms do not implement this channel.
+    final ok = await _channel.invokeMethod<bool>('setWindowDark', dark);
+    _log('setWindowDark result=$ok');
+  } on MissingPluginException catch (e) {
+    _log('setWindowDark MissingPluginException: $e');
+  } catch (e) {
+    _log('setWindowDark ERROR: $e');
   }
 }
 
@@ -28,6 +63,7 @@ Future<void> syncWindowTheme(bool dark) async {
 /// liveActivitySyncProvider: a `Provider<void>` that owns a ref.listen.
 final desktopLyricSyncProvider = Provider<void>((ref) {
   if (!Platform.isWindows) return;
+  _log('desktopLyricSyncProvider created');
 
   final service = DesktopLyricService();
   ref.onDispose(service.dispose);
@@ -71,13 +107,21 @@ class DesktopLyricService {
 
   Future<void> _ensureReady() {
     if (_ready) return _pending;
+    _log('_ensureReady start');
     _pending = _pending.then((_) async {
       if (_ready) return;
       try {
-        await _channel.invokeMethod<bool>('initialize');
-        await _channel.invokeMethod<bool>('show');
+        final init = await _channel.invokeMethod<bool>('initialize');
+        _log('initialize result=$init');
+        final shown = await _channel.invokeMethod<bool>('show');
+        _log('show result=$shown');
         _ready = true;
-      } on MissingPluginException {
+        _log('_ready=true');
+      } on MissingPluginException catch (e) {
+        _log('ensureReady MissingPluginException: $e');
+        _ready = false;
+      } catch (e) {
+        _log('ensureReady ERROR: $e');
         _ready = false;
       }
     });
@@ -135,13 +179,25 @@ class DesktopLyricService {
       'fontSize': fontSize,
     };
 
+    _log('_pushSnapshot changed -> update text=${payload['text']} words=${(payload['words'] as List).length} position=${payload['positionMs']}');
     _pending = _ensureReady().then((_) async {
-      if (!_ready) return;
-      await _channel.invokeMethod<bool>('update', payload);
-    }).catchError((Object _) {});
+      if (!_ready) {
+        _log('update skipped: not ready');
+        return;
+      }
+      try {
+        final ok = await _channel.invokeMethod<bool>('update', payload);
+        _log('update result=$ok');
+      } catch (e) {
+        _log('update ERROR: $e');
+      }
+    }).catchError((Object e) {
+      _log('update chain ERROR: $e');
+    });
   }
 
   void dispose() {
+    _log('dispose');
     _channel.setMethodCallHandler(null);
     if (_ready) _channel.invokeMethod<bool>('hide');
   }
