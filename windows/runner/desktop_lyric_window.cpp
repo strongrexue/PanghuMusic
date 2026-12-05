@@ -184,7 +184,29 @@ int DesktopLyricWindow::CurrentPositionMs() const {
 void DesktopLyricWindow::Render() {
   if (hwnd_ == nullptr || !visible_) return;
 
-  Gdiplus::Bitmap bitmap(width_, height_, PixelFormat32bppARGB);
+  // UpdateLayeredWindow with AC_SRC_ALPHA needs a real 32bpp DIB whose pixels
+  // are premultiplied. GDI+'s Bitmap::GetHBITMAP flattens the alpha channel,
+  // which makes the whole layered window invisible. Draw straight into a
+  // DIB section we own so the alpha survives.
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = width_;
+  bmi.bmiHeader.biHeight = -height_;  // top-down rows
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HDC screen_dc = ::GetDC(nullptr);
+  HBITMAP hbitmap = ::CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &bits,
+                                       nullptr, 0);
+  if (hbitmap == nullptr || bits == nullptr) {
+    DebugLog("CreateDIBSection FAILED err=%lu", ::GetLastError());
+    ::ReleaseDC(nullptr, screen_dc);
+    return;
+  }
+  const int stride = width_ * 4;
+  Gdiplus::Bitmap bitmap(width_, height_, stride, PixelFormat32bppARGB,
+                         static_cast<BYTE*>(bits));
   Gdiplus::Graphics graphics(&bitmap);
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
@@ -291,11 +313,27 @@ void DesktopLyricWindow::Render() {
                         sub_rect, &format, &sub_brush);
   }
 
-  HBITMAP hbitmap = nullptr;
-  bitmap.GetHBITMAP(Gdiplus::Color(0, 0, 0, 0), &hbitmap);
-  if (hbitmap == nullptr) return;
+  // GDI+ writes straight (un-premultiplied) ARGB. AC_SRC_ALPHA requires the
+  // colour channels to be premultiplied by alpha, otherwise the compositor
+  // discards them. Premultiply in place before handing the DIB to the DC.
+  auto* px = static_cast<BYTE*>(bits);
+  for (int i = 0; i < width_ * height_; ++i) {
+    BYTE a = px[i * 4 + 3];
+    px[i * 4 + 0] = static_cast<BYTE>(px[i * 4 + 0] * a / 255);
+    px[i * 4 + 1] = static_cast<BYTE>(px[i * 4 + 1] * a / 255);
+    px[i * 4 + 2] = static_cast<BYTE>(px[i * 4 + 2] * a / 255);
+  }
 
-  HDC screen_dc = ::GetDC(nullptr);
+  {
+    static int sample_count = 0;
+    if (sample_count < 3) {
+      const int idx = (height_ / 2) * stride + (width_ / 2) * 4 + 3;
+      DebugLog("bitmap center alpha=%d (expect ~215 for backdrop)",
+               px[idx]);
+      ++sample_count;
+    }
+  }
+
   HDC memory_dc = ::CreateCompatibleDC(screen_dc);
   HGDIOBJ old_bitmap = ::SelectObject(memory_dc, hbitmap);
 
