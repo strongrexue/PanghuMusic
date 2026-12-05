@@ -41,12 +41,16 @@ class DesktopLyricWindow {
   bool Create(HINSTANCE instance);
   void Show();
   void Hide();
+  bool IsVisible() const { return visible_; }
 
   // Replaces the rendered snapshot and anchors interpolation at "now".
   void SetSnapshot(const Snapshot& snapshot);
 
   // Redraws the layered window. Safe to call every message-loop turn.
   void Render();
+
+  // While Ctrl is held the overlay drops click-through so it can be dragged.
+  void SetCtrlDraggable(bool enabled);
 
   void Destroy();
 
@@ -60,6 +64,10 @@ class DesktopLyricWindow {
   // Current playback position in ms, interpolated from the last snapshot.
   int CurrentPositionMs() const;
 
+  // Persist the overlay origin under HKCU so it stays where the user placed it.
+  void LoadPosition();
+  void SavePosition() const;
+
   HWND hwnd_ = nullptr;
   HINSTANCE instance_ = nullptr;
   ULONG_PTR gdiplus_token_ = 0;
@@ -72,6 +80,10 @@ class DesktopLyricWindow {
   int origin_y_ = 0;
   int width_ = 0;
   int height_ = 0;
+  bool ctrl_draggable_ = false;
+  bool dragging_ = false;
+  int drag_dx_ = 0;
+  int drag_dy_ = 0;
 };
 
 #endif  // RUNNER_DESKTOP_LYRIC_WINDOW_H_

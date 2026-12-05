@@ -18,6 +18,9 @@ class DesktopLyricChannel {
   explicit DesktopLyricChannel(flutter::BinaryMessenger* messenger);
   ~DesktopLyricChannel();
 
+  // Sends an unsolicited event (e.g. tray toggle) back to Dart.
+  void SendEvent(const std::string& event);
+
  private:
   void HandleMethodCall(const MethodCall& call,
                         std::unique_ptr<MethodResult> result);

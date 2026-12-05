@@ -84,6 +84,11 @@ DesktopLyricChannel::~DesktopLyricChannel() {
   channel_->SetMethodCallHandler(nullptr);
 }
 
+void DesktopLyricChannel::SendEvent(const std::string& event) {
+  channel_->InvokeMethod(
+      event, std::make_unique<flutter::EncodableValue>(flutter::EncodableMap()));
+}
+
 void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
                                            std::unique_ptr<MethodResult> result) {
   const std::string& method = call.method_name();

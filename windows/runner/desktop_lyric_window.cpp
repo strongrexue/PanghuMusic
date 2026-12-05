@@ -1,11 +1,15 @@
 #include "desktop_lyric_window.h"
 
+#include <windowsx.h>
+
 #include <algorithm>
 #include <cmath>
 
 namespace {
 
 constexpr wchar_t kWindowClassName[] = L"PanghuDesktopLyric";
+constexpr wchar_t kRegistryPath[] =
+    L"Software\\PanghuMusic\\DesktopLyric";
 constexpr int kDefaultWidth = 1100;
 constexpr int kDefaultHeight = 132;
 constexpr int kPaddingX = 24;
@@ -79,31 +83,75 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   width_ = kDefaultWidth;
   height_ = kDefaultHeight;
 
-  HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
-  MONITORINFO info{};
-  info.cbSize = sizeof(info);
-  if (::GetMonitorInfo(monitor, &info)) {
-    const RECT& work = info.rcWork;
-    origin_x_ = work.left + (work.right - work.left - width_) / 2;
-    origin_y_ = work.bottom - height_ - 48;
-  } else {
-    origin_x_ = 0;
-    origin_y_ = 0;
+  LoadPosition();
+  if (origin_x_ == 0 && origin_y_ == 0) {
+    HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (::GetMonitorInfo(monitor, &info)) {
+      const RECT& work = info.rcWork;
+      origin_x_ = work.left + (work.right - work.left - width_) / 2;
+      origin_y_ = work.bottom - height_ - 48;
+    }
   }
+  ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, width_, height_,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
   return true;
+}
+
+void DesktopLyricWindow::LoadPosition() {
+  HKEY key = nullptr;
+  if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, KEY_READ, &key) !=
+      ERROR_SUCCESS) {
+    return;
+  }
+  DWORD x = 0;
+  DWORD y = 0;
+  DWORD type = REG_DWORD;
+  DWORD size = sizeof(DWORD);
+  const bool ok =
+      ::RegQueryValueExW(key, L"OriginX", nullptr, &type,
+                         reinterpret_cast<LPBYTE>(&x), &size) == ERROR_SUCCESS &&
+      type == REG_DWORD &&
+      ::RegQueryValueExW(key, L"OriginY", nullptr, &type,
+                         reinterpret_cast<LPBYTE>(&y), &size) == ERROR_SUCCESS &&
+      type == REG_DWORD;
+  ::RegCloseKey(key);
+  if (ok) {
+    origin_x_ = static_cast<int>(x);
+    origin_y_ = static_cast<int>(y);
+  }
+}
+
+void DesktopLyricWindow::SavePosition() const {
+  HKEY key = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, nullptr,
+                        REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key,
+                        nullptr) != ERROR_SUCCESS) {
+    return;
+  }
+  const DWORD x = static_cast<DWORD>(origin_x_);
+  const DWORD y = static_cast<DWORD>(origin_y_);
+  ::RegSetValueExW(key, L"OriginX", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&x), sizeof(x));
+  ::RegSetValueExW(key, L"OriginY", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&y), sizeof(y));
+  ::RegCloseKey(key);
 }
 
 void DesktopLyricWindow::Show() {
   visible_ = true;
+  if (hwnd_ == nullptr) return;
+  // UpdateLayeredWindow only paints the layered bitmap; the window itself must
+  // be WS_VISIBLE to actually appear on screen.
+  ::ShowWindow(hwnd_, SW_SHOWNA);
   Render();
 }
 
 void DesktopLyricWindow::Hide() {
   visible_ = false;
   if (hwnd_ == nullptr) return;
-  ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
-                 SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                     SWP_NOACTIVATE);
+  ::ShowWindow(hwnd_, SW_HIDE);
 }
 
 void DesktopLyricWindow::SetSnapshot(const Snapshot& snapshot) {
@@ -250,6 +298,23 @@ void DesktopLyricWindow::Render() {
   ::DeleteObject(hbitmap);
 }
 
+void DesktopLyricWindow::SetCtrlDraggable(bool enabled) {
+  if (ctrl_draggable_ == enabled) return;
+  ctrl_draggable_ = enabled;
+  if (hwnd_ == nullptr) return;
+  if (enabled) {
+    // Temporarily drop click-through so the window can receive mouse input.
+    ::SetWindowLongPtrW(hwnd_, GWL_EXSTYLE,
+                        ::GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) &
+                            ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT));
+  } else {
+    dragging_ = false;
+    ::SetWindowLongPtrW(hwnd_, GWL_EXSTYLE,
+                        ::GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) |
+                            WS_EX_TRANSPARENT);
+  }
+}
+
 void DesktopLyricWindow::Destroy() {
   if (hwnd_ != nullptr) {
     ::DestroyWindow(hwnd_);
@@ -263,12 +328,40 @@ void DesktopLyricWindow::Destroy() {
 
 LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
                                      LPARAM lparam) {
+  auto& self = Instance();
   switch (message) {
     case WM_NCHITTEST:
-      return HTTRANSPARENT;
+      // Click-through unless Ctrl is held for dragging.
+      return self.ctrl_draggable_ ? HTCLIENT : HTTRANSPARENT;
+    case WM_LBUTTONDOWN:
+      if (!self.ctrl_draggable_) break;
+      self.dragging_ = true;
+      self.drag_dx_ = GET_X_LPARAM(lparam);
+      self.drag_dy_ = GET_Y_LPARAM(lparam);
+      ::SetCapture(hwnd);
+      return 0;
+    case WM_MOUSEMOVE:
+      if (!self.dragging_) break;
+      {
+        POINT cursor;
+        ::GetCursorPos(&cursor);
+        self.origin_x_ = cursor.x - self.drag_dx_;
+        self.origin_y_ = cursor.y - self.drag_dy_;
+        ::SetWindowPos(hwnd, nullptr, self.origin_x_, self.origin_y_, 0, 0,
+                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        self.Render();
+      }
+      return 0;
+    case WM_LBUTTONUP:
+      if (!self.dragging_) break;
+      self.dragging_ = false;
+      ::ReleaseCapture();
+      self.SavePosition();
+      return 0;
     case WM_DESTROY:
       return 0;
     default:
-      return ::DefWindowProcW(hwnd, message, wparam, lparam);
+      break;
   }
+  return ::DefWindowProcW(hwnd, message, wparam, lparam);
 }

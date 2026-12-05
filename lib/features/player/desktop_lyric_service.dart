@@ -24,13 +24,36 @@ final desktopLyricSyncProvider = Provider<void>((ref) {
 });
 
 class DesktopLyricService {
+  DesktopLyricService() {
+    _channel.setMethodCallHandler(_onNativeCall);
+  }
+
   bool _ready = false;
+  bool _enabled = true;
   Future<void> _pending = Future<void>.value();
+  PlayerState? _lastState;
+  AppSettings? _lastSettings;
   String? _lastTrackId;
   int? _lastLineIndex;
   bool? _lastPlaying;
   int? _lastSeedArgb;
   double? _lastFontSize;
+
+  Future<dynamic> _onNativeCall(MethodCall call) async {
+    switch (call.method) {
+      case 'lyricsShown':
+        _enabled = true;
+        // Native just re-showed with its last snapshot; refresh from the most
+        // recent player state so a line change while hidden is not stale.
+        _lastTrackId = null;
+        _lastLineIndex = null;
+        _pushSnapshot();
+        break;
+      case 'lyricsHidden':
+        _enabled = false;
+        break;
+    }
+  }
 
   Future<void> _ensureReady() {
     if (_ready) return _pending;
@@ -48,6 +71,17 @@ class DesktopLyricService {
   }
 
   void publish(PlayerState state, AppSettings settings) {
+    _lastState = state;
+    _lastSettings = settings;
+    if (!_enabled) return;
+    _pushSnapshot();
+  }
+
+  void _pushSnapshot() {
+    final state = _lastState;
+    final settings = _lastSettings;
+    if (state == null || settings == null) return;
+
     final trackId = state.track?.id;
     final seedArgb = settings.themeSeed.toARGB32();
     final fontSize = settings.lyricFontSize;
@@ -94,6 +128,7 @@ class DesktopLyricService {
   }
 
   void dispose() {
+    _channel.setMethodCallHandler(null);
     if (_ready) _channel.invokeMethod<bool>('hide');
   }
 }

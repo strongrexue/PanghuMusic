@@ -1,0 +1,136 @@
+#include "system_tray.h"
+
+#include <shellapi.h>
+
+#include <cstring>
+
+#include "desktop_lyric_window.h"
+#include "resource.h"
+
+namespace {
+
+constexpr wchar_t kHelperClassName[] = L"PanghuSystemTrayHelper";
+constexpr UINT kTrayMessage = WM_APP + 1;
+constexpr UINT kMenuRestore = 1;
+constexpr UINT kMenuToggleLyrics = 2;
+constexpr UINT kMenuExit = 3;
+
+}  // namespace
+
+SystemTray& SystemTray::Instance() {
+  static SystemTray instance;
+  return instance;
+}
+
+SystemTray::~SystemTray() { Destroy(); }
+
+bool SystemTray::Create(HINSTANCE instance, const Callbacks& callbacks) {
+  if (helper_hwnd_ != nullptr) return true;
+  instance_ = instance;
+  callbacks_ = callbacks;
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.hInstance = instance_;
+  wc.lpszClassName = kHelperClassName;
+  wc.lpfnWndProc = &SystemTray::HelperWndProc;
+  if (::RegisterClassExW(&wc) == 0 && ::GetLastError() != ERROR_ALREADY_EXISTS) {
+    return false;
+  }
+
+  helper_hwnd_ = ::CreateWindowExW(0, kHelperClassName, L"", WS_OVERLAPPEDWINDOW,
+                                   CW_USEDEFAULT, CW_USEDEFAULT, 0, 0, nullptr,
+                                   nullptr, instance_, nullptr);
+  if (helper_hwnd_ == nullptr) return false;
+
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = helper_hwnd_;
+  nid.uID = 1;
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  nid.uCallbackMessage = kTrayMessage;
+  nid.hIcon = static_cast<HICON>(::LoadImageW(
+      instance_, MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON, 16, 16, 0));
+  ::wcscpy_s(nid.szTip, L"\u80d6\u864e\u97f3\u4e50");
+  icon_added_ = ::Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+  return icon_added_;
+}
+
+void SystemTray::Destroy() {
+  if (icon_added_) {
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = helper_hwnd_;
+    nid.uID = 1;
+    ::Shell_NotifyIconW(NIM_DELETE, &nid);
+    icon_added_ = false;
+  }
+  if (helper_hwnd_ != nullptr) {
+    ::DestroyWindow(helper_hwnd_);
+    helper_hwnd_ = nullptr;
+  }
+}
+
+void SystemTray::Restore() {
+  if (callbacks_.on_restore) callbacks_.on_restore();
+}
+
+void SystemTray::ShowMenu() {
+  POINT cursor{};
+  if (!::GetCursorPos(&cursor)) return;
+  HMENU menu = ::CreatePopupMenu();
+  ::AppendMenuW(menu, MF_STRING, kMenuRestore, L"\u663e\u793a\u4e3b\u7a97\u53e3");
+  ::AppendMenuW(menu, MF_STRING | (DesktopLyricWindow::Instance().IsVisible()
+                                       ? MF_CHECKED
+                                       : MF_UNCHECKED),
+                kMenuToggleLyrics, L"\u684c\u9762\u6b4c\u8bcd");
+  ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  ::AppendMenuW(menu, MF_STRING, kMenuExit, L"\u9000\u51fa");
+
+  // Make the helper the foreground window so the menu dismisses on outside click.
+  ::SetForegroundWindow(helper_hwnd_);
+  UINT selected = ::TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NOANIMATION, cursor.x,
+      cursor.y, 0, helper_hwnd_, nullptr);
+  ::DestroyMenu(menu);
+  ::PostMessageW(helper_hwnd_, WM_NULL, 0, 0);
+
+  switch (selected) {
+    case kMenuRestore:
+      Restore();
+      break;
+    case kMenuToggleLyrics: {
+      auto& lyric = DesktopLyricWindow::Instance();
+      if (lyric.IsVisible()) {
+        lyric.Hide();
+      } else {
+        lyric.Show();
+      }
+      if (callbacks_.on_toggle_lyrics) {
+        callbacks_.on_toggle_lyrics(lyric.IsVisible());
+      }
+      break;
+    }
+    case kMenuExit:
+      if (callbacks_.on_exit) callbacks_.on_exit();
+      break;
+    default:
+      break;
+  }
+}
+
+LRESULT SystemTray::HelperWndProc(HWND hwnd, UINT message, WPARAM wparam,
+                                   LPARAM lparam) {
+  auto& tray = Instance();
+  switch (message) {
+    case kTrayMessage:
+      if (wparam == 1 && lparam == WM_RBUTTONUP) {
+        tray.ShowMenu();
+      }
+      return 0;
+    case WM_DESTROY:
+      return 0;
+    default:
+      return ::DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+}

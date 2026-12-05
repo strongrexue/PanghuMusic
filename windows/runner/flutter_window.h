@@ -17,6 +17,11 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  // Called by the system tray "show main window" action.
+  void RestoreFromTray();
+  // Called by the system tray "exit" action.
+  void QuitFromTray();
+
  protected:
   // Win32Window:
   bool OnCreate() override;

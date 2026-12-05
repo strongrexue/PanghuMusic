@@ -4,7 +4,9 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+#include "desktop_lyric_channel.h"
 #include "desktop_lyric_window.h"
+#include "system_tray.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -33,6 +35,19 @@ bool FlutterWindow::OnCreate() {
   desktop_lyric_channel_ = std::make_unique<DesktopLyricChannel>(
       flutter_controller_->engine()->messenger());
   DesktopLyricWindow::Instance().Create(::GetModuleHandle(nullptr));
+
+  // System tray: closing the main window hides it; the tray menu restores it
+  // or exits. Desktop lyric toggle lives in the same menu.
+  SystemTray::Callbacks callbacks;
+  callbacks.on_restore = [this]() { RestoreFromTray(); };
+  callbacks.on_exit = [this]() { QuitFromTray(); };
+  callbacks.on_toggle_lyrics = [this](bool visible) {
+    if (desktop_lyric_channel_) {
+      desktop_lyric_channel_->SendEvent(visible ? "lyricsShown" : "lyricsHidden");
+    }
+  };
+  SystemTray::Instance().Create(::GetModuleHandle(nullptr), callbacks);
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -48,6 +63,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  SystemTray::Instance().Destroy();
   desktop_lyric_channel_.reset();
   DesktopLyricWindow::Instance().Destroy();
   if (flutter_controller_) {
@@ -55,6 +71,21 @@ void FlutterWindow::OnDestroy() {
   }
 
   Win32Window::OnDestroy();
+}
+
+void FlutterWindow::RestoreFromTray() {
+  HWND hwnd = GetHandle();
+  if (hwnd != nullptr) {
+    ::ShowWindow(hwnd, SW_SHOW);
+    ::SetForegroundWindow(hwnd);
+  }
+}
+
+void FlutterWindow::QuitFromTray() {
+  HWND hwnd = GetHandle();
+  if (hwnd != nullptr) {
+    ::PostMessageW(hwnd, WM_CLOSE, 0x5048, 0);
+  }
 }
 
 LRESULT
@@ -72,6 +103,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_CLOSE:
+      // Hide to tray instead of closing the app. WM_CLOSE from QuitFromTray
+      // carries a marker so the exit action can still tear the app down.
+      if (wparam == 0x5048) {
+        return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      }
+      ::ShowWindow(hwnd, SW_HIDE);
+      return 0;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
