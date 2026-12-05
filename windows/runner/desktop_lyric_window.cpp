@@ -73,9 +73,12 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
     return false;
   }
 
+  // Plain top-most window. We deliberately avoid WS_EX_LAYERED /
+  // UpdateLayeredWindow: its per-pixel alpha compositing kept producing an
+  // invisible window. A normal window painted with GDI into its own DC is
+  // reliable and can be verified by a plain screen capture.
   hwnd_ = ::CreateWindowExW(
-      WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE |
-          WS_EX_TOOLWINDOW,
+      WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
       kWindowClassName, L"", WS_POPUP, 0, 0, kDefaultWidth, kDefaultHeight,
       nullptr, nullptr, instance_, nullptr);
   if (hwnd_ == nullptr) {
@@ -184,37 +187,19 @@ int DesktopLyricWindow::CurrentPositionMs() const {
 void DesktopLyricWindow::Render() {
   if (hwnd_ == nullptr || !visible_) return;
 
-  // UpdateLayeredWindow with AC_SRC_ALPHA needs a real 32bpp DIB whose pixels
-  // are premultiplied. GDI+'s Bitmap::GetHBITMAP flattens the alpha channel,
-  // which makes the whole layered window invisible. Draw straight into a
-  // DIB section we own so the alpha survives.
-  BITMAPINFO bmi{};
-  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-  bmi.bmiHeader.biWidth = width_;
-  bmi.bmiHeader.biHeight = -height_;  // top-down rows
-  bmi.bmiHeader.biPlanes = 1;
-  bmi.bmiHeader.biBitCount = 32;
-  bmi.bmiHeader.biCompression = BI_RGB;
-  void* bits = nullptr;
-  HDC screen_dc = ::GetDC(nullptr);
-  HBITMAP hbitmap = ::CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &bits,
-                                       nullptr, 0);
-  if (hbitmap == nullptr || bits == nullptr) {
-    DebugLog("CreateDIBSection FAILED err=%lu", ::GetLastError());
-    ::ReleaseDC(nullptr, screen_dc);
-    return;
-  }
-  const int stride = width_ * 4;
-  Gdiplus::Bitmap bitmap(width_, height_, stride, PixelFormat32bppARGB,
-                         static_cast<BYTE*>(bits));
-  Gdiplus::Graphics graphics(&bitmap);
+  // Paint straight into the window's own device context. No layered window,
+  // no per-pixel alpha, no UpdateLayeredWindow -- those silently produced an
+  // invisible surface. This is a plain top-most window, so whatever we draw
+  // into its DC is what the user sees (and what a screen capture shows).
+  HDC window_dc = ::GetDC(hwnd_);
+  if (window_dc == nullptr) return;
+  Gdiplus::Graphics graphics(window_dc);
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-  graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
 
-  // Dark backing panel so the lyric text stays legible on any wallpaper.
+  // Solid dark backing panel, fully opaque, so the overlay is unmistakable.
   {
-    Gdiplus::SolidBrush backdrop(Gdiplus::Color(215, 16, 16, 20));
+    Gdiplus::SolidBrush backdrop(Gdiplus::Color(255, 24, 24, 28));
     Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
                       static_cast<Gdiplus::REAL>(height_));
     graphics.FillRectangle(&backdrop, bg);
@@ -313,53 +298,7 @@ void DesktopLyricWindow::Render() {
                         sub_rect, &format, &sub_brush);
   }
 
-  // GDI+ writes straight (un-premultiplied) ARGB. AC_SRC_ALPHA requires the
-  // colour channels to be premultiplied by alpha, otherwise the compositor
-  // discards them. Premultiply in place before handing the DIB to the DC.
-  auto* px = static_cast<BYTE*>(bits);
-  for (int i = 0; i < width_ * height_; ++i) {
-    BYTE a = px[i * 4 + 3];
-    px[i * 4 + 0] = static_cast<BYTE>(px[i * 4 + 0] * a / 255);
-    px[i * 4 + 1] = static_cast<BYTE>(px[i * 4 + 1] * a / 255);
-    px[i * 4 + 2] = static_cast<BYTE>(px[i * 4 + 2] * a / 255);
-  }
-
-  {
-    static int sample_count = 0;
-    if (sample_count < 3) {
-      const int idx = (height_ / 2) * stride + (width_ / 2) * 4 + 3;
-      DebugLog("bitmap center alpha=%d (expect ~215 for backdrop)",
-               px[idx]);
-      ++sample_count;
-    }
-  }
-
-  HDC memory_dc = ::CreateCompatibleDC(screen_dc);
-  HGDIOBJ old_bitmap = ::SelectObject(memory_dc, hbitmap);
-
-  POINT origin{origin_x_, origin_y_};
-  SIZE size{width_, height_};
-  BLENDFUNCTION blend{};
-  blend.BlendOp = AC_SRC_OVER;
-  blend.SourceConstantAlpha = 255;
-  blend.AlphaFormat = AC_SRC_ALPHA;
-  const BOOL ulw_ok = ::UpdateLayeredWindow(
-      hwnd_, screen_dc, &origin, &size, memory_dc, nullptr, 0, &blend,
-      ULW_ALPHA);
-  {
-    static int log_count = 0;
-    if (log_count < 6 || !ulw_ok) {
-      DebugLog("UpdateLayeredWindow ok=%d origin=(%d,%d) size=(%d,%d) err=%lu",
-               ulw_ok, origin.x, origin.y, size.cx, size.cy,
-               ::GetLastError());
-      ++log_count;
-    }
-  }
-
-  ::SelectObject(memory_dc, old_bitmap);
-  ::DeleteDC(memory_dc);
-  ::ReleaseDC(nullptr, screen_dc);
-  ::DeleteObject(hbitmap);
+  ::ReleaseDC(hwnd_, window_dc);
 }
 
 void DesktopLyricWindow::SetCtrlDraggable(bool enabled) {
@@ -394,6 +333,17 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
                                      LPARAM lparam) {
   auto& self = Instance();
   switch (message) {
+    case WM_ERASEBKGND:
+      // We repaint the whole surface in Render(); don't let DefWindowProc
+      // wipe it with the default background brush.
+      return 1;
+    case WM_PAINT: {
+      PAINTSTRUCT ps;
+      ::BeginPaint(hwnd, &ps);
+      ::EndPaint(hwnd, &ps);
+      self.Render();
+      return 0;
+    }
     case WM_NCHITTEST:
       // Click-through unless Ctrl is held for dragging.
       return self.ctrl_draggable_ ? HTCLIENT : HTTRANSPARENT;
