@@ -1,0 +1,274 @@
+#include "desktop_lyric_window.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr wchar_t kWindowClassName[] = L"PanghuDesktopLyric";
+constexpr int kDefaultWidth = 1100;
+constexpr int kDefaultHeight = 132;
+constexpr int kPaddingX = 24;
+constexpr int kPaddingY = 8;
+constexpr int kTranslationFontSize = 18;
+
+std::wstring Utf8ToWide(const std::string& utf8) {
+  if (utf8.empty()) return std::wstring();
+  const int size = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                         static_cast<int>(utf8.size()), nullptr,
+                                         0);
+  if (size <= 0) return std::wstring();
+  std::wstring result(static_cast<size_t>(size), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                        result.data(), size);
+  return result;
+}
+
+Gdiplus::Color SeedInk(std::uint32_t seed_argb) {
+  const int r = static_cast<int>((seed_argb >> 16) & 0xFF);
+  const int g = static_cast<int>((seed_argb >> 8) & 0xFF);
+  const int b = static_cast<int>(seed_argb & 0xFF);
+  // Blend the seed toward white so the text stays legible on any wallpaper.
+  const auto lift = [](int channel) {
+    return static_cast<BYTE>(channel + (255 - channel) * 0.55);
+  };
+  return Gdiplus::Color(255, lift(r), lift(g), lift(b));
+}
+
+}  // namespace
+
+DesktopLyricWindow& DesktopLyricWindow::Instance() {
+  static DesktopLyricWindow instance;
+  return instance;
+}
+
+DesktopLyricWindow::~DesktopLyricWindow() { Destroy(); }
+
+bool DesktopLyricWindow::Create(HINSTANCE instance) {
+  if (hwnd_ != nullptr) return true;
+
+  instance_ = instance;
+
+  Gdiplus::GdiplusStartupInput startup_input;
+  const Gdiplus::Status status =
+      Gdiplus::GdiplusStartup(&gdiplus_token_, &startup_input, nullptr);
+  if (status != Gdiplus::Ok) return false;
+  ::QueryPerformanceFrequency(&qpc_frequency_);
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = &DesktopLyricWindow::WndProc;
+  wc.hInstance = instance_;
+  wc.lpszClassName = kWindowClassName;
+  if (::RegisterClassExW(&wc) == 0 && ::GetLastError() != ERROR_ALREADY_EXISTS) {
+    Gdiplus::GdiplusShutdown(gdiplus_token_);
+    gdiplus_token_ = 0;
+    return false;
+  }
+
+  hwnd_ = ::CreateWindowExW(
+      WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE |
+          WS_EX_TOOLWINDOW,
+      kWindowClassName, L"", WS_POPUP, 0, 0, kDefaultWidth, kDefaultHeight,
+      nullptr, nullptr, instance_, nullptr);
+  if (hwnd_ == nullptr) {
+    Gdiplus::GdiplusShutdown(gdiplus_token_);
+    gdiplus_token_ = 0;
+    return false;
+  }
+  width_ = kDefaultWidth;
+  height_ = kDefaultHeight;
+
+  HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (::GetMonitorInfo(monitor, &info)) {
+    const RECT& work = info.rcWork;
+    origin_x_ = work.left + (work.right - work.left - width_) / 2;
+    origin_y_ = work.bottom - height_ - 48;
+  } else {
+    origin_x_ = 0;
+    origin_y_ = 0;
+  }
+  return true;
+}
+
+void DesktopLyricWindow::Show() {
+  visible_ = true;
+  Render();
+}
+
+void DesktopLyricWindow::Hide() {
+  visible_ = false;
+  if (hwnd_ == nullptr) return;
+  ::SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
+                 SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOACTIVATE);
+}
+
+void DesktopLyricWindow::SetSnapshot(const Snapshot& snapshot) {
+  snapshot_ = snapshot;
+  has_snapshot_ = true;
+  ::QueryPerformanceCounter(&anchor_qpc_);
+  if (visible_) Render();
+}
+
+int DesktopLyricWindow::CurrentPositionMs() const {
+  if (!has_snapshot_ || !snapshot_.playing || qpc_frequency_.QuadPart == 0) {
+    return snapshot_.position_ms;
+  }
+  LARGE_INTEGER now{};
+  ::QueryPerformanceCounter(&now);
+  const double elapsed_ms =
+      static_cast<double>(now.QuadPart - anchor_qpc_.QuadPart) * 1000.0 /
+      static_cast<double>(qpc_frequency_.QuadPart);
+  return snapshot_.position_ms + static_cast<int>(elapsed_ms);
+}
+
+void DesktopLyricWindow::Render() {
+  if (hwnd_ == nullptr || !visible_) return;
+
+  Gdiplus::Bitmap bitmap(width_, height_, PixelFormat32bppARGB);
+  Gdiplus::Graphics graphics(&bitmap);
+  graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+  graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+  graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+
+  const std::wstring& text =
+      has_snapshot_ && !snapshot_.text.empty() ? snapshot_.text : L" PanghuMusic";
+  const float font_size = has_snapshot_ && snapshot_.font_size > 0
+                              ? snapshot_.font_size
+                              : 32.0f;
+  const Gdiplus::Color ink =
+      has_snapshot_ ? SeedInk(snapshot_.seed_argb) : Gdiplus::Color(255, 255, 255, 255);
+
+  Gdiplus::FontFamily family(L"Microsoft YaHei");
+  Gdiplus::Font font(&family, font_size, Gdiplus::FontStyleBold,
+                     Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush base_brush(Gdiplus::Color(
+      120, ink.GetR(), ink.GetG(), ink.GetB()));
+  Gdiplus::SolidBrush ink_brush(ink);
+  Gdiplus::StringFormat format;
+  format.SetAlignment(Gdiplus::StringAlignmentCenter);
+  format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+  Gdiplus::RectF rect(static_cast<Gdiplus::REAL>(kPaddingX),
+                      static_cast<Gdiplus::REAL>(kPaddingY),
+                      static_cast<Gdiplus::REAL>(width_ - 2 * kPaddingX),
+                      static_cast<Gdiplus::REAL>(height_ - 2 * kPaddingY));
+
+  const int position_ms = CurrentPositionMs();
+  if (!has_snapshot_ || snapshot_.words.empty()) {
+    // Whole-line progress sweep for lyrics without per-word timestamps.
+    double progress = 0.0;
+    if (has_snapshot_ && snapshot_.line_start_ms > 0) {
+      const int span = std::max(1, snapshot_.position_ms - snapshot_.line_start_ms);
+      progress = std::clamp(
+          static_cast<double>(position_ms - snapshot_.line_start_ms) / span,
+          0.0, 1.0);
+    }
+    const int rune_count = static_cast<int>(text.size());
+    const int lit = static_cast<int>(std::floor(progress * rune_count));
+    if (lit > 0) {
+      graphics.DrawString(text.substr(0, lit).c_str(), lit, &font, rect,
+                          &format, &ink_brush);
+    }
+    if (lit < rune_count) {
+      const std::wstring tail = text.substr(lit);
+      graphics.DrawString(tail.c_str(), static_cast<int>(tail.size()), &font,
+                          rect, &format, &base_brush);
+    }
+  } else {
+    // Per-word sweep: highlight words whose time has been reached, dim the
+    // rest. Words are laid out left-to-right with a simple measuring pass.
+    float x = (width_ - static_cast<float>(kPaddingX)) * 0.5f;
+    // Measure total width so the row is centred.
+    float total = 0.0f;
+    for (const Word& word : snapshot_.words) {
+      Gdiplus::RectF bounds;
+      graphics.MeasureString(word.text.c_str(),
+                             static_cast<int>(word.text.size()), &font,
+                             Gdiplus::PointF(0, 0), &format, &bounds);
+      total += bounds.Width;
+    }
+    x = static_cast<float>(width_ - total) * 0.5f;
+    for (const Word& word : snapshot_.words) {
+      Gdiplus::RectF bounds;
+      graphics.MeasureString(word.text.c_str(),
+                             static_cast<int>(word.text.size()), &font,
+                             Gdiplus::PointF(0, 0), &format, &bounds);
+      const bool lit = position_ms >= word.start_ms;
+      Gdiplus::SolidBrush brush(lit ? ink : Gdiplus::Color(120, ink.GetR(),
+                                                           ink.GetG(),
+                                                           ink.GetB()));
+      Gdiplus::RectF word_rect(x, static_cast<Gdiplus::REAL>(kPaddingY),
+                               bounds.Width,
+                               static_cast<Gdiplus::REAL>(height_ - 2 * kPaddingY));
+      graphics.DrawString(word.text.c_str(),
+                          static_cast<int>(word.text.size()), &font, word_rect,
+                          &format, &brush);
+      x += bounds.Width;
+    }
+  }
+
+  // Translation / romanization line beneath the main lyric.
+  const std::wstring& sub = has_snapshot_ && !snapshot_.translation.empty()
+                                ? snapshot_.translation
+                                : snapshot_.roman;
+  if (!sub.empty()) {
+    Gdiplus::Font sub_font(&family, static_cast<Gdiplus::REAL>(kTranslationFontSize),
+                           Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::SolidBrush sub_brush(Gdiplus::Color(150, ink.GetR(), ink.GetG(),
+                                                 ink.GetB()));
+    Gdiplus::RectF sub_rect(static_cast<Gdiplus::REAL>(kPaddingX),
+                            static_cast<Gdiplus::REAL>(height_ - 34),
+                            static_cast<Gdiplus::REAL>(width_ - 2 * kPaddingX),
+                            28.0f);
+    graphics.DrawString(sub.c_str(), static_cast<int>(sub.size()), &sub_font,
+                        sub_rect, &format, &sub_brush);
+  }
+
+  HBITMAP hbitmap = nullptr;
+  bitmap.GetHBITMAP(Gdiplus::Color(0, 0, 0, 0), &hbitmap);
+  if (hbitmap == nullptr) return;
+
+  HDC screen_dc = ::GetDC(nullptr);
+  HDC memory_dc = ::CreateCompatibleDC(screen_dc);
+  HGDIOBJ old_bitmap = ::SelectObject(memory_dc, hbitmap);
+
+  POINT origin{origin_x_, origin_y_};
+  SIZE size{width_, height_};
+  BLENDFUNCTION blend{};
+  blend.BlendOp = AC_SRC_OVER;
+  blend.SourceConstantAlpha = 255;
+  blend.AlphaFormat = AC_SRC_ALPHA;
+  ::UpdateLayeredWindow(hwnd_, screen_dc, &origin, &size, memory_dc, nullptr,
+                        0, &blend, ULW_ALPHA);
+
+  ::SelectObject(memory_dc, old_bitmap);
+  ::DeleteDC(memory_dc);
+  ::ReleaseDC(nullptr, screen_dc);
+  ::DeleteObject(hbitmap);
+}
+
+void DesktopLyricWindow::Destroy() {
+  if (hwnd_ != nullptr) {
+    ::DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+  }
+  if (gdiplus_token_ != 0) {
+    Gdiplus::GdiplusShutdown(gdiplus_token_);
+    gdiplus_token_ = 0;
+  }
+}
+
+LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
+                                     LPARAM lparam) {
+  switch (message) {
+    case WM_NCHITTEST:
+      return HTTRANSPARENT;
+    case WM_DESTROY:
+      return 0;
+    default:
+      return ::DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+}

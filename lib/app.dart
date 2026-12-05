@@ -21,6 +21,8 @@ import 'features/downloads/download_history_store.dart';
 import 'core/music_sources/music_source_controller.dart';
 import 'features/music_sources/music_source_update_prompt.dart';
 import 'features/player/player_controller.dart';
+import 'features/player/desktop_lyric_service.dart'
+    show desktopLyricSyncProvider;
 import 'features/player/live_activity_service.dart'
     show liveActivitySyncProvider;
 import 'features/playlists/playlist_store.dart';
@@ -91,6 +93,7 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
       ref.read(webDavSyncControllerProvider);
       ref.read(playerControllerProvider.notifier);
       if (Platform.isAndroid) ref.read(musicHomeWidgetSyncProvider);
+      if (Platform.isWindows) ref.read(desktopLyricSyncProvider);
       // iOS（尤其巨魔/无 Live Activity 权限）：必须主动接上播放状态监听，
       // 否则 nowPlayingInfo 降级通道不会随播放刷新，系统媒体卡片
       // （灵动岛 / 锁屏）始终为空。与 Android 小组件监听对称。

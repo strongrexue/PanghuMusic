@@ -4,6 +4,8 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+#include "desktop_lyric_window.h"
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -25,6 +27,12 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  // Native desktop-lyric overlay: register our method channel on the same
+  // engine (like the other Panghu channels) and bring up the layered window.
+  desktop_lyric_channel_ = std::make_unique<DesktopLyricChannel>(
+      flutter_controller_->engine()->messenger());
+  DesktopLyricWindow::Instance().Create(::GetModuleHandle(nullptr));
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +48,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  desktop_lyric_channel_.reset();
+  DesktopLyricWindow::Instance().Destroy();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

@@ -8,6 +8,8 @@
 
 #include "win32_window.h"
 
+#include "desktop_lyric_channel.h"
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -28,6 +30,9 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Native desktop-lyric overlay and its method channel.
+  std::unique_ptr<DesktopLyricChannel> desktop_lyric_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

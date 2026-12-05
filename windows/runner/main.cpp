@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include "desktop_lyric_window.h"
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -53,8 +54,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   window.SetQuitOnClose(true);
 
+  // Drive the desktop-lyric overlay's local sweep interpolation at ~60fps.
+  // Render() is a no-op while the overlay is hidden (or before the first
+  // lyric snapshot), so this adds no work when desktop lyrics are inactive.
+  if (hwnd != nullptr) {
+    ::SetTimer(hwnd, 1, 16, nullptr);
+  }
+
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_TIMER && msg.wParam == 1) {
+      DesktopLyricWindow::Instance().Render();
+    }
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }
