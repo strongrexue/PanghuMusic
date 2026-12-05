@@ -34,6 +34,9 @@ bool FlutterWindow::OnCreate() {
   // engine (like the other Panghu channels) and bring up the layered window.
   desktop_lyric_channel_ = std::make_unique<DesktopLyricChannel>(
       flutter_controller_->engine()->messenger());
+  // Let Dart drive the title bar's dark/light mode to match the in-app theme.
+  desktop_lyric_channel_->SetWindowDarkCallback(
+      [this](bool dark) { ApplyDarkMode(dark); });
   DesktopLyricWindow::Instance().Create(::GetModuleHandle(nullptr));
 
   // System tray: closing the main window hides it; the tray menu restores it
@@ -76,7 +79,9 @@ void FlutterWindow::OnDestroy() {
 void FlutterWindow::RestoreFromTray() {
   HWND hwnd = GetHandle();
   if (hwnd != nullptr) {
-    ::ShowWindow(hwnd, SW_SHOW);
+    // SW_RESTORE also un-minimizes a window that was minimized to the taskbar;
+    // SW_SHOW does not. It still reveals a window hidden to the tray.
+    ::ShowWindow(hwnd, SW_RESTORE);
     ::SetForegroundWindow(hwnd);
   }
 }

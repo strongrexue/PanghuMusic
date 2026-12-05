@@ -3,6 +3,8 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <cwchar>
+
 #include "resource.h"
 
 namespace {
@@ -272,7 +274,19 @@ void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
 }
 
+void Win32Window::ApplyDarkMode(bool dark) {
+  app_dark_mode_ = dark;
+  HWND window = window_handle_;
+  if (window == nullptr) return;
+  BOOL enable_dark_mode = dark ? TRUE : FALSE;
+  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &enable_dark_mode, sizeof(enable_dark_mode));
+}
+
 void Win32Window::UpdateTheme(HWND const window) {
+  // The in-app theme is authoritative; ignore OS colorization changes once
+  // Dart has pushed an explicit preference.
+  if (app_dark_mode_.has_value()) return;
   DWORD light_mode;
   DWORD light_mode_size = sizeof(light_mode);
   LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
@@ -281,8 +295,6 @@ void Win32Window::UpdateTheme(HWND const window) {
                                &light_mode_size);
 
   if (result == ERROR_SUCCESS) {
-    BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
+    ApplyDarkMode(light_mode == 0);
   }
 }

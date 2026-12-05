@@ -22,7 +22,7 @@ import 'core/music_sources/music_source_controller.dart';
 import 'features/music_sources/music_source_update_prompt.dart';
 import 'features/player/player_controller.dart';
 import 'features/player/desktop_lyric_service.dart'
-    show desktopLyricSyncProvider;
+    show desktopLyricSyncProvider, syncWindowTheme;
 import 'features/player/live_activity_service.dart'
     show liveActivitySyncProvider;
 import 'features/playlists/playlist_store.dart';
@@ -332,6 +332,7 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
         MediaQuery.platformBrightnessOf(context) == Brightness.dark,
     };
     _logColorSchemeOnce(isDark ? darkTheme.colorScheme : lightTheme.colorScheme);
+    if (Platform.isWindows) unawaited(syncWindowTheme(isDark));
     final overlayIsDark = isDark;
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,

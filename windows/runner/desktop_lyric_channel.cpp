@@ -3,7 +3,9 @@
 #include <flutter/encodable_value.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <utility>
 #include <variant>
 
 #include "desktop_lyric_window.h"
@@ -84,6 +86,11 @@ DesktopLyricChannel::~DesktopLyricChannel() {
   channel_->SetMethodCallHandler(nullptr);
 }
 
+void DesktopLyricChannel::SetWindowDarkCallback(
+    std::function<void(bool dark)> callback) {
+  window_dark_callback_ = std::move(callback);
+}
+
 void DesktopLyricChannel::SendEvent(const std::string& event) {
   channel_->InvokeMethod(
       event, std::make_unique<flutter::EncodableValue>(flutter::EncodableMap()));
@@ -103,6 +110,16 @@ void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
   }
   if (method == "hide") {
     DesktopLyricWindow::Instance().Hide();
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "setWindowDark") {
+    const bool dark = call.arguments() != nullptr &&
+                      std::holds_alternative<bool>(*call.arguments()) &&
+                      std::get<bool>(*call.arguments());
+    if (window_dark_callback_) {
+      window_dark_callback_(dark);
+    }
     result->Success(EncodableValue(true));
     return;
   }

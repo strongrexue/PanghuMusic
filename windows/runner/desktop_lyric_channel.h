@@ -5,6 +5,7 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -21,11 +22,16 @@ class DesktopLyricChannel {
   // Sends an unsolicited event (e.g. tray toggle) back to Dart.
   void SendEvent(const std::string& event);
 
+  // Called when Dart asks the host window to switch its title bar between
+  // dark and light. The owner (FlutterWindow) injects the actual DWM call.
+  void SetWindowDarkCallback(std::function<void(bool dark)> callback);
+
  private:
   void HandleMethodCall(const MethodCall& call,
                         std::unique_ptr<MethodResult> result);
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+  std::function<void(bool dark)> window_dark_callback_;
 };
 
 #endif  // RUNNER_DESKTOP_LYRIC_CHANNEL_H_

@@ -31,6 +31,7 @@ bool SystemTray::Create(HINSTANCE instance, const Callbacks& callbacks) {
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
+  wc.style = CS_DBLCLKS;  // deliver WM_LBUTTONDBLCLK for double-click restore
   wc.hInstance = instance_;
   wc.lpszClassName = kHelperClassName;
   wc.lpfnWndProc = &SystemTray::HelperWndProc;
@@ -126,6 +127,10 @@ LRESULT SystemTray::HelperWndProc(HWND hwnd, UINT message, WPARAM wparam,
     case kTrayMessage:
       if (wparam == 1 && lparam == WM_RBUTTONUP) {
         tray.ShowMenu();
+      } else if (wparam == 1 &&
+                 (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK)) {
+        // Single or double click on the tray icon restores the main window.
+        tray.Restore();
       }
       return 0;
     case WM_DESTROY:

@@ -9,6 +9,20 @@ import 'player_controller.dart';
 
 const _channel = MethodChannel('panghu_music/desktop_lyric');
 
+bool? _lastWindowDark;
+
+/// Pushes the resolved app brightness to the native host so the Windows title
+/// bar matches the in-app theme. Deduped; safe to call on every build.
+Future<void> syncWindowTheme(bool dark) async {
+  if (_lastWindowDark == dark) return;
+  _lastWindowDark = dark;
+  try {
+    await _channel.invokeMethod<bool>('setWindowDark', dark);
+  } on MissingPluginException {
+    // Non-Windows platforms do not implement this channel.
+  }
+}
+
 /// Activates the native desktop-lyric overlay on Windows and keeps it in sync
 /// with the authoritative player state. Mirrors musicHomeWidgetSyncProvider /
 /// liveActivitySyncProvider: a `Provider<void>` that owns a ref.listen.
@@ -61,8 +75,8 @@ class DesktopLyricService {
       if (_ready) return;
       try {
         await _channel.invokeMethod<bool>('initialize');
-        _ready = true;
         await _channel.invokeMethod<bool>('show');
+        _ready = true;
       } on MissingPluginException {
         _ready = false;
       }

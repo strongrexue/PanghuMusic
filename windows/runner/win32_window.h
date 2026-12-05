@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 // A class abstraction for a high DPI-aware Win32 Window. Intended to be
@@ -55,6 +56,10 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // Apply a dark/light title bar to this window explicitly (driven by the
+  // in-app theme rather than the OS preference).
+  void ApplyDarkMode(bool dark);
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
@@ -88,9 +93,12 @@ class Win32Window {
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
   // Update the window frame's theme to match the system theme.
-  static void UpdateTheme(HWND const window);
+  void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+
+  // When set by the app, this overrides the OS preference for the title bar.
+  std::optional<bool> app_dark_mode_;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;
