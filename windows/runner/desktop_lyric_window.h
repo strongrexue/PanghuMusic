@@ -13,6 +13,12 @@
 // instance to update text and drive frames. Dart pushes a snapshot on
 // track/line/play/theme changes; this class interpolates the sweep locally with
 // QueryPerformanceCounter and redraws every message-loop turn.
+//
+// Transparency uses a colour key (LWA_COLORKEY), NOT per-pixel alpha. The
+// background is cleared to one rare colour that Windows composites as fully
+// transparent. In click-through mode only the word-by-word lyric text is
+// painted (everything else transparent); while Ctrl is held a mini-player
+// style capsule with a theme-coloured progress sweep appears for dragging.
 class DesktopLyricWindow {
  public:
   struct Word {
@@ -52,6 +58,9 @@ class DesktopLyricWindow {
   // While Ctrl is held the overlay drops click-through so it can be dragged.
   void SetCtrlDraggable(bool enabled);
 
+  // Tracks the app's light/dark theme so the capsule can pick matching colours.
+  void SetDarkMode(bool dark);
+
   void Destroy();
 
  private:
@@ -81,6 +90,7 @@ class DesktopLyricWindow {
   int width_ = 0;
   int height_ = 0;
   bool ctrl_draggable_ = false;
+  bool dark_mode_ = false;
   bool dragging_ = false;
   int drag_dx_ = 0;
   int drag_dy_ = 0;
