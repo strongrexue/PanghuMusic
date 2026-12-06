@@ -14,6 +14,9 @@ constexpr wchar_t kRegistryPath[] =
     L"Software\\PanghuMusic\\DesktopLyric";
 constexpr int kDefaultWidth = 1100;
 constexpr int kDefaultHeight = 132;
+// Position is persisted as a fraction (0..kRatioScale) of the monitor work
+// area so it adapts to any screen resolution instead of going off-screen.
+constexpr int kRatioScale = 10000;
 constexpr int kPaddingX = 24;
 constexpr int kPaddingY = 8;
 constexpr int kTranslationFontSize = 18;
@@ -89,25 +92,28 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   width_ = kDefaultWidth;
   height_ = kDefaultHeight;
 
-  LoadPosition();
-  // Re-derive the position when the remembered one is off-screen (for example
-  // the display resolution changed since the last run). Without this check the
-  // overlay is painted outside the visible desktop and appears "invisible".
   HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};
   info.cbSize = sizeof(info);
-  if (::GetMonitorInfo(monitor, &info)) {
-    const RECT& work = info.rcWork;
-    const bool on_screen = origin_x_ >= work.left &&
-                           origin_x_ + width_ <= work.right &&
-                           origin_y_ >= work.top &&
-                           origin_y_ + height_ <= work.bottom;
-    if (!on_screen) {
-      origin_x_ = work.left + (work.right - work.left - width_) / 2;
-      origin_y_ = work.bottom - height_ - 48;
-      SavePosition();
-    }
+  ::GetMonitorInfo(monitor, &info);
+  const RECT& work = info.rcWork;
+  const int work_w = work.right - work.left;
+  const int work_h = work.bottom - work.top;
+
+  const bool loaded = LoadPosition(work, work_w, work_h);
+  if (!loaded) {
+    // First run (or missing/legacy-absolute registry value): centre at bottom.
+    origin_x_ = work.left + (work_w - width_) / 2;
+    origin_y_ = work.bottom - height_ - 48;
+    SavePosition(work, work_w, work_h);
   }
+  // Clamp as a safety net (multi-monitor moves, taskbar resize, etc.).
+  origin_x_ = std::clamp(origin_x_, static_cast<int>(work.left),
+                         std::max(static_cast<int>(work.left),
+                                  static_cast<int>(work.right) - width_));
+  origin_y_ = std::clamp(origin_y_, static_cast<int>(work.top),
+                         std::max(static_cast<int>(work.top),
+                                  static_cast<int>(work.bottom) - height_));
   ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, width_, height_,
                  SWP_NOZORDER | SWP_NOACTIVATE);
   DebugLog("Create ok hwnd=%p origin=(%d,%d) size=(%d,%d)", hwnd_, origin_x_,
@@ -115,43 +121,84 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   return true;
 }
 
-void DesktopLyricWindow::LoadPosition() {
+bool DesktopLyricWindow::LoadPosition(const RECT& work, int work_w,
+                                      int work_h) {
   HKEY key = nullptr;
   if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, KEY_READ, &key) !=
       ERROR_SUCCESS) {
-    return;
+    return false;
   }
-  DWORD x = 0;
-  DWORD y = 0;
+  DWORD rx = 0;
+  DWORD ry = 0;
   DWORD type = REG_DWORD;
   DWORD size = sizeof(DWORD);
-  const bool ok =
-      ::RegQueryValueExW(key, L"OriginX", nullptr, &type,
-                         reinterpret_cast<LPBYTE>(&x), &size) == ERROR_SUCCESS &&
+  bool has_ratio =
+      ::RegQueryValueExW(key, L"RelX", nullptr, &type,
+                         reinterpret_cast<LPBYTE>(&rx), &size) == ERROR_SUCCESS &&
       type == REG_DWORD &&
-      ::RegQueryValueExW(key, L"OriginY", nullptr, &type,
-                         reinterpret_cast<LPBYTE>(&y), &size) == ERROR_SUCCESS &&
+      ::RegQueryValueExW(key, L"RelY", nullptr, &type,
+                         reinterpret_cast<LPBYTE>(&ry), &size) == ERROR_SUCCESS &&
       type == REG_DWORD;
-  ::RegCloseKey(key);
-  if (ok) {
-    origin_x_ = static_cast<int>(x);
-    origin_y_ = static_cast<int>(y);
+  bool migrated = false;
+  if (!has_ratio && work_w > 0 && work_h > 0) {
+    // One-time migration from the legacy absolute OriginX/OriginY values so a
+    // user who placed the overlay before this version does not lose its spot.
+    DWORD ax = 0;
+    DWORD ay = 0;
+    if (::RegQueryValueExW(key, L"OriginX", nullptr, &type,
+                           reinterpret_cast<LPBYTE>(&ax), &size) == ERROR_SUCCESS &&
+        type == REG_DWORD &&
+        ::RegQueryValueExW(key, L"OriginY", nullptr, &type,
+                           reinterpret_cast<LPBYTE>(&ay), &size) == ERROR_SUCCESS &&
+        type == REG_DWORD) {
+      const long long mx =
+          static_cast<long long>(static_cast<int>(ax) - work.left) *
+          kRatioScale / work_w;
+      const long long my =
+          static_cast<long long>(static_cast<int>(ay) - work.top) *
+          kRatioScale / work_h;
+      rx = static_cast<DWORD>(std::clamp<long long>(mx, 0, kRatioScale));
+      ry = static_cast<DWORD>(std::clamp<long long>(my, 0, kRatioScale));
+      has_ratio = true;
+      migrated = true;
+    }
   }
+  ::RegCloseKey(key);
+  if (!has_ratio || work_w <= 0 || work_h <= 0) {
+    return false;
+  }
+  origin_x_ = work.left +
+              static_cast<int>(static_cast<long long>(rx) * work_w / kRatioScale);
+  origin_y_ = work.top +
+              static_cast<int>(static_cast<long long>(ry) * work_h / kRatioScale);
+  if (migrated) {
+    SavePosition(work, work_w, work_h);
+  }
+  return true;
 }
 
-void DesktopLyricWindow::SavePosition() const {
+void DesktopLyricWindow::SavePosition(const RECT& work, int work_w,
+                                      int work_h) const {
+  if (work_w <= 0 || work_h <= 0) {
+    return;
+  }
   HKEY key = nullptr;
   if (::RegCreateKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, nullptr,
                         REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key,
                         nullptr) != ERROR_SUCCESS) {
     return;
   }
-  const DWORD x = static_cast<DWORD>(origin_x_);
-  const DWORD y = static_cast<DWORD>(origin_y_);
-  ::RegSetValueExW(key, L"OriginX", 0, REG_DWORD,
-                   reinterpret_cast<const BYTE*>(&x), sizeof(x));
-  ::RegSetValueExW(key, L"OriginY", 0, REG_DWORD,
-                   reinterpret_cast<const BYTE*>(&y), sizeof(y));
+  const auto to_ratio = [](int value, int origin, int span) -> DWORD {
+    const long long r =
+        static_cast<long long>(value - origin) * kRatioScale / span;
+    return static_cast<DWORD>(std::clamp<long long>(r, 0, kRatioScale));
+  };
+  const DWORD rx = to_ratio(origin_x_, work.left, work_w);
+  const DWORD ry = to_ratio(origin_y_, work.top, work_h);
+  ::RegSetValueExW(key, L"RelX", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&rx), sizeof(rx));
+  ::RegSetValueExW(key, L"RelY", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&ry), sizeof(ry));
   ::RegCloseKey(key);
 }
 
@@ -378,7 +425,15 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
       if (!self.dragging_) break;
       self.dragging_ = false;
       ::ReleaseCapture();
-      self.SavePosition();
+      {
+        HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (::GetMonitorInfo(mon, &mi)) {
+          const RECT& w = mi.rcWork;
+          self.SavePosition(w, w.right - w.left, w.bottom - w.top);
+        }
+      }
       return 0;
     case WM_DESTROY:
       return 0;

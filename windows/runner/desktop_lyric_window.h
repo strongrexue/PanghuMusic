@@ -64,9 +64,10 @@ class DesktopLyricWindow {
   // Current playback position in ms, interpolated from the last snapshot.
   int CurrentPositionMs() const;
 
-  // Persist the overlay origin under HKCU so it stays where the user placed it.
-  void LoadPosition();
-  void SavePosition() const;
+  // Persist the overlay origin as a fraction of the monitor work area so it
+  // adapts when the screen resolution changes.
+  bool LoadPosition(const RECT& work, int work_w, int work_h);
+  void SavePosition(const RECT& work, int work_w, int work_h) const;
 
   HWND hwnd_ = nullptr;
   HINSTANCE instance_ = nullptr;
