@@ -8,17 +8,11 @@
 #include <string>
 #include <vector>
 
-// A click-through, always-on-top window that renders desktop lyrics.
+// A click-through, always-on-top layered window that renders desktop lyrics.
 // Singleton: the native channel and the app message loop reach the same
 // instance to update text and drive frames. Dart pushes a snapshot on
 // track/line/play/theme changes; this class interpolates the sweep locally with
 // QueryPerformanceCounter and redraws every message-loop turn.
-//
-// A plain (non-layered) window is used because layered windows repeatedly
-// composited invisible on the target machine. It paints an opaque backing panel
-// with GDI straight into its own DC (a window region made GDI painting fail).
-// The capsule uses the mini-player look: theme-coloured word-by-word lyrics and
-// a progress sweep. Ctrl drops click-through so the capsule can be dragged.
 class DesktopLyricWindow {
  public:
   struct Word {
@@ -58,9 +52,6 @@ class DesktopLyricWindow {
   // While Ctrl is held the overlay drops click-through so it can be dragged.
   void SetCtrlDraggable(bool enabled);
 
-  // Tracks the app's light/dark theme so the capsule can pick matching colours.
-  void SetDarkMode(bool dark);
-
   void Destroy();
 
  private:
@@ -90,7 +81,6 @@ class DesktopLyricWindow {
   int width_ = 0;
   int height_ = 0;
   bool ctrl_draggable_ = false;
-  bool dark_mode_ = false;
   bool dragging_ = false;
   int drag_dx_ = 0;
   int drag_dy_ = 0;

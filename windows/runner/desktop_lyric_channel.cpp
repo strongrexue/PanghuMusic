@@ -127,7 +127,6 @@ void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
     if (window_dark_callback_) {
       window_dark_callback_(dark);
     }
-    DesktopLyricWindow::Instance().SetDarkMode(dark);
     result->Success(EncodableValue(true));
     return;
   }
