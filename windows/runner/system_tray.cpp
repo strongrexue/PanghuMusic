@@ -15,6 +15,13 @@ constexpr UINT kMenuRestore = 1;
 constexpr UINT kMenuToggleLyrics = 2;
 constexpr UINT kMenuExit = 3;
 
+// Stable tray-icon identity. Windows 11 remembers per-icon visibility in
+// HKCU\Control Panel\NotifyIconSettings; without a GUID the icon is re-created
+// on every rebuild and the user's "show icon" choice is lost. This GUID is a
+// permanent contract -- never change it in a future version.
+static constexpr GUID kTrayIconGuid = {
+    0xE657C1A8, 0x65D9, 0x427C, {0x89, 0x77, 0xC8, 0x93, 0xAF, 0xDB, 0x2A, 0x8E}};
+
 }  // namespace
 
 SystemTray& SystemTray::Instance() {
@@ -48,7 +55,8 @@ bool SystemTray::Create(HINSTANCE instance, const Callbacks& callbacks) {
   nid.cbSize = sizeof(nid);
   nid.hWnd = helper_hwnd_;
   nid.uID = 1;
-  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_GUID;
+  nid.guidItem = kTrayIconGuid;
   nid.uCallbackMessage = kTrayMessage;
   nid.hIcon = static_cast<HICON>(::LoadImageW(
       instance_, MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON, 16, 16, 0));
@@ -63,6 +71,8 @@ void SystemTray::Destroy() {
     nid.cbSize = sizeof(nid);
     nid.hWnd = helper_hwnd_;
     nid.uID = 1;
+    nid.uFlags = NIF_GUID;
+    nid.guidItem = kTrayIconGuid;
     ::Shell_NotifyIconW(NIM_DELETE, &nid);
     icon_added_ = false;
   }

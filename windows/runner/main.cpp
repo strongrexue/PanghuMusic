@@ -1,5 +1,6 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <shobjidl.h>
 #include <windows.h>
 
 #include "desktop_lyric_window.h"
@@ -8,6 +9,10 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // Stable app identity for taskbar / jump lists / tray, before any UI.
+  static constexpr wchar_t kAppUserModelId[] = L"Panghu.Music.Desktop";
+  ::SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

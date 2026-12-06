@@ -16,9 +16,6 @@ constexpr int kDefaultWidth = 1100;
 constexpr int kDefaultHeight = 132;
 constexpr int kPaddingX = 24;
 
-// Colour-key transparency: every pixel equal to this colour becomes fully
-// transparent. It is chosen to be impossible for theme ink or panels to hit.
-constexpr COLORREF kColorKey = RGB(1, 0, 1);
 constexpr int kCaptionFontSize = 22;
 constexpr int kCapsuleHeight = 76;
 
@@ -36,12 +33,15 @@ std::wstring Utf8ToWide(const std::string& utf8) {
 
 // Theme seed colour, used directly as the "primary" accent like the mini
 // player does. Lifted toward white a little so it stays legible on any wallpaper.
-Gdiplus::Color SeedInk(std::uint32_t seed_argb) {
+Gdiplus::Color SeedInk(std::uint32_t seed_argb, bool dark) {
   const int r = static_cast<int>((seed_argb >> 16) & 0xFF);
   const int g = static_cast<int>((seed_argb >> 8) & 0xFF);
   const int b = static_cast<int>(seed_argb & 0xFF);
-  const auto lift = [](int channel) {
-    return static_cast<BYTE>(channel + (255 - channel) * 0.35);
+  // On a dark panel lift the accent toward white for legibility; on a light
+  // panel keep the (already dark) accent as-is so it stays readable.
+  const double factor = dark ? 0.35 : 0.0;
+  const auto lift = [factor](int channel) {
+    return static_cast<BYTE>(channel + (255 - channel) * factor);
   };
   return Gdiplus::Color(255, lift(r), lift(g), lift(b));
 }
@@ -91,14 +91,13 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
     return false;
   }
 
-  // Layered window with a colour key. Unlike per-pixel alpha (which kept
-  // producing an invisible window here), LWA_COLORKEY is a simple, robust
-  // "this one colour is transparent" mask that the DWM composites reliably.
-  hwnd_ = ::CreateWindowExW(
-      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
-          WS_EX_TRANSPARENT,
-      kWindowClassName, L"", WS_POPUP, 0, 0, kDefaultWidth, kDefaultHeight,
-      nullptr, nullptr, instance_, nullptr);
+  // Plain top-most window painted with GDI into its own DC. Layered windows
+  // (per-pixel alpha or colour key) repeatedly composited invisible here, and
+  // SetWindowRgn made GDI painting fail, so neither is used.
+  hwnd_ = ::CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                            kWindowClassName, L"", WS_POPUP, 0, 0,
+                            kDefaultWidth, kDefaultHeight, nullptr, nullptr,
+                            instance_, nullptr);
   if (hwnd_ == nullptr) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
     gdiplus_token_ = 0;
@@ -106,10 +105,6 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   }
   width_ = kDefaultWidth;
   height_ = kDefaultHeight;
-
-  if (!::SetLayeredWindowAttributes(hwnd_, kColorKey, 0, LWA_COLORKEY)) {
-    DebugLog("SetLayeredWindowAttributes FAILED err=%lu", ::GetLastError());
-  }
 
   LoadPosition();
   if (origin_x_ == 0 && origin_y_ == 0) {
@@ -124,7 +119,7 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   }
   ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, width_, height_,
                  SWP_NOZORDER | SWP_NOACTIVATE);
-  DebugLog("Create ok hwnd=%p origin=(%d,%d) size=(%d,%d) layered=colorkey",
+  DebugLog("Create ok hwnd=%p origin=(%d,%d) size=(%d,%d) plain+gdi",
            hwnd_, origin_x_, origin_y_, width_, height_);
   return true;
 }
@@ -219,96 +214,84 @@ void DesktopLyricWindow::Render() {
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
 
-  // Clear every pixel to the colour key. The DWM makes exactly this colour
-  // transparent, so only what we paint afterwards remains visible.
-  graphics.Clear(Gdiplus::Color(255, 1, 0, 1));
+  // Fully opaque backing panel across the whole window. A plain window always
+  // shows its rectangle, so paint it deliberately instead of relying on a
+  // region (SetWindowRgn made GDI painting silently fail) or a layered window.
+  {
+    Gdiplus::SolidBrush backdrop(Gdiplus::Color(255, 20, 20, 24));
+    Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
+                      static_cast<Gdiplus::REAL>(height_));
+    graphics.FillRectangle(&backdrop, bg);
+  }
 
   const std::wstring& text =
       has_snapshot_ && !snapshot_.text.empty() ? snapshot_.text : L" PanghuMusic";
   const Gdiplus::Color ink =
-      has_snapshot_ ? SeedInk(snapshot_.seed_argb)
+      has_snapshot_ ? SeedInk(snapshot_.seed_argb, dark_mode_)
                     : Gdiplus::Color(255, 245, 245, 245);
   Gdiplus::FontFamily family(L"Microsoft YaHei");
   const int position_ms = CurrentPositionMs();
-  const bool interactive = ctrl_draggable_;
 
-  // Capsule panel only in interactive (Ctrl held) mode. Click-through mode
-  // paints lyric text and nothing else -- the rest of the window is transparent.
-  if (interactive) {
-    const int radius = kCapsuleHeight / 2;
-    const int cap_w = kDefaultWidth / 2;
-    const int cap_x = (width_ - cap_w) / 2;
-    const int cap_y = (height_ - kCapsuleHeight) / 2;
+  const int radius = kCapsuleHeight / 2;
+  const int cap_w = kDefaultWidth / 2;
+  const int cap_x = (width_ - cap_w) / 2;
+  const int cap_y = (height_ - kCapsuleHeight) / 2;
 
-    // Pill-shaped capsule: two end arcs joined into one closed path.
-    Gdiplus::GraphicsPath path;
-    path.AddArc(cap_x, cap_y, kCapsuleHeight, kCapsuleHeight, 90, 180);
-    path.AddArc(cap_x + cap_w - kCapsuleHeight, cap_y, kCapsuleHeight,
-                kCapsuleHeight, 270, 180);
-    path.CloseFigure();
-    Gdiplus::SolidBrush fill(CapsuleFill(dark_mode_));
-    graphics.FillPath(&fill, &path);
-    Gdiplus::Pen outline(CapsuleOutline(dark_mode_), 1.0f);
-    graphics.DrawPath(&outline, &path);
+  // Mini-player style pill capsule painted on top of the opaque panel.
+  Gdiplus::GraphicsPath path;
+  path.AddArc(cap_x, cap_y, kCapsuleHeight, kCapsuleHeight, 90, 180);
+  path.AddArc(cap_x + cap_w - kCapsuleHeight, cap_y, kCapsuleHeight,
+              kCapsuleHeight, 270, 180);
+  path.CloseFigure();
+  Gdiplus::SolidBrush fill(CapsuleFill(dark_mode_));
+  graphics.FillPath(&fill, &path);
+  Gdiplus::Pen outline(CapsuleOutline(dark_mode_), 1.0f);
+  graphics.DrawPath(&outline, &path);
 
-    // Bottom progress line in the theme primary colour, like the mini bar.
-    double progress = 0.0;
-    if (has_snapshot_ && snapshot_.line_start_ms > 0) {
-      const int span = std::max(1, snapshot_.position_ms - snapshot_.line_start_ms);
-      progress = std::clamp(
-          static_cast<double>(position_ms - snapshot_.line_start_ms) / span,
-          0.0, 1.0);
-    }
-    if (progress > 0.0) {
-      Gdiplus::Pen progress_pen(ink, 2.4f);
-      const int progress_x = cap_x + radius +
-          static_cast<int>((cap_w - 2 * radius) * progress);
-      graphics.DrawLine(&progress_pen, cap_x + radius,
-                        cap_y + kCapsuleHeight - 2,
-                        progress_x, cap_y + kCapsuleHeight - 2);
-    }
+  // Bottom progress line in the theme primary colour, like the mini bar.
+  double progress = 0.0;
+  if (has_snapshot_ && snapshot_.line_start_ms > 0) {
+    const int span = std::max(1, snapshot_.position_ms - snapshot_.line_start_ms);
+    progress = std::clamp(
+        static_cast<double>(position_ms - snapshot_.line_start_ms) / span,
+        0.0, 1.0);
+  }
+  if (progress > 0.0) {
+    Gdiplus::Pen progress_pen(ink, 2.4f);
+    const int progress_x = cap_x + radius +
+        static_cast<int>((cap_w - 2 * radius) * progress);
+    graphics.DrawLine(&progress_pen, cap_x + radius,
+                      cap_y + kCapsuleHeight - 2,
+                      progress_x, cap_y + kCapsuleHeight - 2);
   }
 
-  const float font_size = interactive
-                              ? static_cast<float>(kCaptionFontSize)
-                              : (has_snapshot_ && snapshot_.font_size > 0
-                                     ? snapshot_.font_size
-                                     : 32.0f);
+  const float font_size = static_cast<float>(kCaptionFontSize);
   Gdiplus::Font font(&family, font_size, Gdiplus::FontStyleBold,
                      Gdiplus::UnitPixel);
-  const Gdiplus::Color dim = interactive
-                                 ? SecondaryInk(dark_mode_)
-                                 : Gdiplus::Color(255, (ink.GetR() * 3) / 5,
-                                                  (ink.GetG() * 3) / 5,
-                                                  (ink.GetB() * 3) / 5);
+  const Gdiplus::Color dim = SecondaryInk(dark_mode_);
   Gdiplus::SolidBrush ink_brush(ink);
   Gdiplus::SolidBrush dim_brush(dim);
   Gdiplus::StringFormat format;
   format.SetAlignment(Gdiplus::StringAlignmentCenter);
   format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-  const int cap_w = kDefaultWidth / 2;
-  const int cap_x = (width_ - cap_w) / 2;
-  Gdiplus::RectF rect(interactive ? static_cast<Gdiplus::REAL>(cap_x + 24)
-                                  : static_cast<Gdiplus::REAL>(kPaddingX),
-                      interactive ? static_cast<Gdiplus::REAL>((height_ - kCapsuleHeight) / 2 + 8)
-                                  : static_cast<Gdiplus::REAL>(8),
-                      interactive ? static_cast<Gdiplus::REAL>(cap_w - 48)
-                                  : static_cast<Gdiplus::REAL>(width_ - 2 * kPaddingX),
-                      interactive ? static_cast<Gdiplus::REAL>(kCapsuleHeight - 20)
-                                  : static_cast<Gdiplus::REAL>(height_ - 16));
+  // Lyrics render inside the capsule painted above.
+  Gdiplus::RectF rect(static_cast<Gdiplus::REAL>(cap_x + kPaddingX),
+                      static_cast<Gdiplus::REAL>(cap_y + 8),
+                      static_cast<Gdiplus::REAL>(cap_w - 2 * kPaddingX),
+                      static_cast<Gdiplus::REAL>(kCapsuleHeight - 16));
 
   if (!has_snapshot_ || snapshot_.words.empty()) {
     // Whole-line progressive sweep for lyrics without per-word timestamps.
-    double progress = 0.0;
+    double sweep_progress = 0.0;
     if (has_snapshot_ && snapshot_.line_start_ms > 0) {
       const int span = std::max(1, snapshot_.position_ms - snapshot_.line_start_ms);
-      progress = std::clamp(
+      sweep_progress = std::clamp(
           static_cast<double>(position_ms - snapshot_.line_start_ms) / span,
           0.0, 1.0);
     }
     const int rune_count = static_cast<int>(text.size());
-    const int lit = static_cast<int>(std::floor(progress * rune_count));
+    const int lit = static_cast<int>(std::floor(sweep_progress * rune_count));
     if (lit > 0) {
       graphics.DrawString(text.substr(0, lit).c_str(), lit, &font, rect,
                           &format, &ink_brush);
