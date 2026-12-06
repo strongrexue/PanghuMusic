@@ -20,6 +20,9 @@ constexpr int kRatioScale = 10000;
 constexpr int kPaddingX = 24;
 constexpr int kPaddingY = 8;
 constexpr int kTranslationFontSize = 18;
+// Layered-window colour key: every pixel painted as this exact RGB becomes
+// fully transparent. RGB(1,0,1) cannot collide with theme ink or panel colours.
+constexpr COLORREF kColorKey = RGB(1, 0, 1);
 
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) return std::wstring();
@@ -76,18 +79,21 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
     return false;
   }
 
-  // Plain top-most window. We deliberately avoid WS_EX_LAYERED /
-  // UpdateLayeredWindow: its per-pixel alpha compositing kept producing an
-  // invisible window. A normal window painted with GDI into its own DC is
-  // reliable and can be verified by a plain screen capture.
+  // Layered top-most window with a colour key. Everything painted as
+  // kColorKey is transparent, so only the lyric text remains visible. No
+  // per-pixel alpha (UpdateLayeredWindow) - that route produced an invisible
+  // window on the user's machine.
   hwnd_ = ::CreateWindowExW(
-      WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
       kWindowClassName, L"", WS_POPUP, 0, 0, kDefaultWidth, kDefaultHeight,
       nullptr, nullptr, instance_, nullptr);
   if (hwnd_ == nullptr) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
     gdiplus_token_ = 0;
     return false;
+  }
+  if (!::SetLayeredWindowAttributes(hwnd_, kColorKey, 0, LWA_COLORKEY)) {
+    DebugLog("SetLayeredWindowAttributes FAILED err=%lu", ::GetLastError());
   }
   width_ = kDefaultWidth;
   height_ = kDefaultHeight;
@@ -242,19 +248,19 @@ int DesktopLyricWindow::CurrentPositionMs() const {
 void DesktopLyricWindow::Render() {
   if (hwnd_ == nullptr || !visible_) return;
 
-  // Paint straight into the window's own device context. No layered window,
-  // no per-pixel alpha, no UpdateLayeredWindow -- those silently produced an
-  // invisible surface. This is a plain top-most window, so whatever we draw
-  // into its DC is what the user sees (and what a screen capture shows).
+  // Paint into the layered window's DC. Background is the colour key, so it
+  // composites fully transparent; only the lyric glyphs remain on screen.
   HDC window_dc = ::GetDC(hwnd_);
   if (window_dc == nullptr) return;
   Gdiplus::Graphics graphics(window_dc);
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
-  // Solid dark backing panel, fully opaque, so the overlay is unmistakable.
+  // Fill the whole surface with the colour key so it becomes transparent.
   {
-    Gdiplus::SolidBrush backdrop(Gdiplus::Color(255, 24, 24, 28));
+    // RGB(1,0,1) -> R=1, G=0, B=1 (kept as literals to avoid C4310 on the
+    // GetRValue macro when the key is a compile-time constant).
+    Gdiplus::SolidBrush backdrop(Gdiplus::Color(255, 1, 0, 1));
     Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
                       static_cast<Gdiplus::REAL>(height_));
     graphics.FillRectangle(&backdrop, bg);
@@ -271,8 +277,10 @@ void DesktopLyricWindow::Render() {
   Gdiplus::FontFamily family(L"Microsoft YaHei");
   Gdiplus::Font font(&family, font_size, Gdiplus::FontStyleBold,
                      Gdiplus::UnitPixel);
-  Gdiplus::SolidBrush base_brush(Gdiplus::Color(
-      120, ink.GetR(), ink.GetG(), ink.GetB()));
+  // Under LWA_COLORKEY every glyph must be fully opaque: semi-transparent
+  // strokes blend toward the key colour and get clipped into ragged edges.
+  // Unsung words use a dim solid grey; sung words use the bright theme ink.
+  Gdiplus::SolidBrush base_brush(Gdiplus::Color(255, 130, 130, 136));
   Gdiplus::SolidBrush ink_brush(ink);
   Gdiplus::StringFormat format;
   format.SetAlignment(Gdiplus::StringAlignmentCenter);
@@ -323,9 +331,7 @@ void DesktopLyricWindow::Render() {
                              static_cast<int>(word.text.size()), &font,
                              Gdiplus::PointF(0, 0), &format, &bounds);
       const bool lit = position_ms >= word.start_ms;
-      Gdiplus::SolidBrush brush(lit ? ink : Gdiplus::Color(120, ink.GetR(),
-                                                           ink.GetG(),
-                                                           ink.GetB()));
+      Gdiplus::SolidBrush brush(lit ? ink : Gdiplus::Color(255, 130, 130, 136));
       Gdiplus::RectF word_rect(x, static_cast<Gdiplus::REAL>(kPaddingY),
                                bounds.Width,
                                static_cast<Gdiplus::REAL>(height_ - 2 * kPaddingY));
@@ -343,8 +349,7 @@ void DesktopLyricWindow::Render() {
   if (!sub.empty()) {
     Gdiplus::Font sub_font(&family, static_cast<Gdiplus::REAL>(kTranslationFontSize),
                            Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::SolidBrush sub_brush(Gdiplus::Color(150, ink.GetR(), ink.GetG(),
-                                                 ink.GetB()));
+    Gdiplus::SolidBrush sub_brush(Gdiplus::Color(255, 150, 150, 156));
     Gdiplus::RectF sub_rect(static_cast<Gdiplus::REAL>(kPaddingX),
                             static_cast<Gdiplus::REAL>(height_ - 34),
                             static_cast<Gdiplus::REAL>(width_ - 2 * kPaddingX),
