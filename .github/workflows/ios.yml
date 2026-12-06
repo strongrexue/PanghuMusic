@@ -173,7 +173,7 @@ jobs:
         with:
           name: PanghuMusic-unsigned-ipa
           path: build/PanghuMusic-unsigned.ipa
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload build logs on failure
         if: failure()

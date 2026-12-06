@@ -104,6 +104,7 @@ jobs:
           path: |
             ${{ env.ARM64_APK_NAME }}
             ${{ env.V7A_APK_NAME }}
+          retention-days: 7
 
       - name: Create or update GitHub Release
         env:
@@ -156,6 +157,7 @@ jobs:
         with:
           name: PanghuMusic-${{ github.ref_name}}-windows
           path: ${{ env.WINDOWS_ZIP}}
+          retention-days: 7
 
       - name: Upload Windows zip to GitHub Release
         shell: bash
@@ -311,7 +313,7 @@ jobs:
         with:
           name: PanghuMusic-unsigned-ipa
           path: build/PanghuMusic-unsigned.ipa
-          retention-days: 14
+          retention-days: 7
 
       # tag 触发的构建把未签名 IPA 挂到 Android job 创建的同一个 Release。
       # 未签名包仍需用户用 AltStore / Sideloadly 以自有 Apple ID 重签安装。
