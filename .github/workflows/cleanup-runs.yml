@@ -64,8 +64,13 @@ jobs:
             fi
             if [ "$ts" -lt "$cutoff" ]; then
               echo "Delete: run $id ($created)"
-              gh run delete "$id" --yes || echo "Failed to delete $id"
-              deleted=$((deleted+1))
+              # gh run delete 在 runner 自带的 gh 版本里没有 --yes，
+              # 直接调 REST API 删（204 即成功，不弹确认）。
+              if gh api -X DELETE "repos/$GH_REPO/actions/runs/$id" --silent; then
+                deleted=$((deleted+1))
+              else
+                echo "Failed to delete $id"
+              fi
             else
               echo "Keep (newer than cutoff): run $id ($created)"
             fi
