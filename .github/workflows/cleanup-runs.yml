@@ -1,0 +1,72 @@
+name: Cleanup old workflow runs
+
+# 手动批量删旧运行（连同它的 artifact 一起删）。
+# 背景：仓库改私有后，workflow artifact 开始占免费版 500MB 额度；
+# artifact 保留期已改成 7 天（744a822），这个工作流是用来清已攒下的旧账。
+# 用法：Actions 页 → Cleanup old workflow runs → Run workflow，
+# 选工作流文件（默认 ios.yml）和天数，点运行。
+# 安全：永远保留最近 K 次运行（默认 5 次），只删比 N 天更旧的。
+
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_file:
+        description: '要清理的工作流文件（ios.yml 或 release.yml）'
+        required: false
+        default: 'ios.yml'
+        type: choice
+        options:
+          - ios.yml
+          - release.yml
+      older_than_days:
+        description: '删比这多天更旧的运行（它的 artifact 一起删）'
+        required: false
+        default: '7'
+        type: string
+      keep_latest:
+        description: '无论多旧都保留的最近运行数'
+        required: false
+        default: '5'
+        type: string
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old runs (artifacts go with them)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_FILE: ${{ inputs.workflow_file }}
+          OLDER_THAN_DAYS: ${{ inputs.older_than_days }}
+          KEEP_LATEST: ${{ inputs.keep_latest }}
+        run: |
+          set -e
+          cutoff=$(date -u -d "$OLDER_THAN_DAYS days ago" +%s)
+          echo "Workflow: $WORKFLOW_FILE"
+          echo "Delete runs older than $OLDER_THAN_DAYS days, keeping latest $KEEP_LATEST"
+          # gh run list 默认按最新在前
+          mapfile -t runs < <(gh run list --workflow "$WORKFLOW_FILE" --limit 500 --json databaseId,createdAt --jq '.[] | "\(.databaseId) \(.createdAt)"')
+          echo "Found ${#runs[@]} runs"
+          kept=0
+          deleted=0
+          for line in "${runs[@]}"; do
+            id=$(echo "$line" | cut -d' ' -f1)
+            created=$(echo "$line" | cut -d' ' -f2)
+            ts=$(date -u -d "$created" +%s)
+            kept=$((kept+1))
+            if [ "$kept" -le "$KEEP_LATEST" ]; then
+              echo "Keep (latest $KEEP_LATEST): run $id ($created)"
+              continue
+            fi
+            if [ "$ts" -lt "$cutoff" ]; then
+              echo "Delete: run $id ($created)"
+              gh run delete "$id" --yes || echo "Failed to delete $id"
+              deleted=$((deleted+1))
+            else
+              echo "Keep (newer than cutoff): run $id ($created)"
+            fi
+          done
+          echo "Deleted $deleted runs (their artifacts were deleted with them)"
