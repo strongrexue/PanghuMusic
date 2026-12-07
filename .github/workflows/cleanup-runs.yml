@@ -39,6 +39,7 @@ jobs:
       - name: Delete old runs (artifacts go with them)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           WORKFLOW_FILE: ${{ inputs.workflow_file }}
           OLDER_THAN_DAYS: ${{ inputs.older_than_days }}
           KEEP_LATEST: ${{ inputs.keep_latest }}
