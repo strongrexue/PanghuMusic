@@ -517,14 +517,20 @@ void DesktopLyricWindow::Render() {
 
   const std::wstring& text =
       has_snapshot_ && !snapshot_.text.empty() ? snapshot_.text : L" PanghuMusic";
-  // Font scales with the current height relative to the default, so resizing
-  // the frame keeps the text proportionally sized.
-  const float height_scale =
-      static_cast<float>(height_) / static_cast<float>(kDefaultHeight);
-  const float font_size = (has_snapshot_ && snapshot_.font_size > 0
-                               ? snapshot_.font_size
-                               : 32.0f) * height_scale;
-  const float sub_font_size = static_cast<float>(kTranslationFontSize) * height_scale;
+  // Size is driven by the user's lyric-size setting: the font only grows with
+  // the frame, never shrinks below the setting, so a short pill still shows
+  // large text without stretching the frame out of proportion. A height cap
+  // keeps big text from overflowing the pill.
+  const float height_scale = std::max(
+      1.0f, static_cast<float>(height_) / static_cast<float>(kDefaultHeight));
+  const float requested_font =
+      has_snapshot_ && snapshot_.font_size > 0 ? snapshot_.font_size : 28.0f;
+  const float usable_height = static_cast<float>(height_ - 2 * kPaddingY);
+  const float font_size =
+      std::min(requested_font * height_scale, usable_height * 0.78f);
+  const float sub_font_size =
+      std::min(static_cast<float>(kTranslationFontSize) * height_scale,
+               usable_height * 0.5f);
   const Gdiplus::Color ink =
       has_snapshot_ ? SeedInk(snapshot_.seed_argb) : Gdiplus::Color(255, 255, 255, 255);
 
