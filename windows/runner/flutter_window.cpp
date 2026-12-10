@@ -49,6 +49,21 @@ bool FlutterWindow::OnCreate() {
       desktop_lyric_channel_->SendEvent(visible ? "lyricsShown" : "lyricsHidden");
     }
   };
+  callbacks.on_play_pause = [this]() {
+    if (desktop_lyric_channel_) desktop_lyric_channel_->SendEvent("trayPlayPause");
+  };
+  callbacks.on_next = [this]() {
+    if (desktop_lyric_channel_) desktop_lyric_channel_->SendEvent("trayNext");
+  };
+  callbacks.on_previous = [this]() {
+    if (desktop_lyric_channel_) desktop_lyric_channel_->SendEvent("trayPrevious");
+  };
+  callbacks.on_click_through = [this](bool enabled) {
+    if (desktop_lyric_channel_) {
+      desktop_lyric_channel_->SendEvent(enabled ? "lyricsClickThrough"
+                                                : "lyricsClickThroughOff");
+    }
+  };
   SystemTray::Instance().Create(::GetModuleHandle(nullptr), callbacks);
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());

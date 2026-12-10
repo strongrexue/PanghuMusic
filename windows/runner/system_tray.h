@@ -14,6 +14,10 @@ class SystemTray {
     std::function<void()> on_restore;
     std::function<void(bool)> on_toggle_lyrics;  // argument: now visible
     std::function<void()> on_exit;
+    std::function<void()> on_play_pause;
+    std::function<void()> on_next;
+    std::function<void()> on_previous;
+    std::function<void(bool)> on_click_through;  // argument: now enabled
   };
 
   static SystemTray& Instance();

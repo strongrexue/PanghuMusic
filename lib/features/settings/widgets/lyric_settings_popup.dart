@@ -24,14 +24,16 @@ class LyricSettingsPopup extends ConsumerWidget {
           alignModeLandscape: settings.lyricAlignModeLandscape,
           weight: settings.lyricFontWeight,
           size: settings.lyricFontSize,
+          backdropAlpha: settings.desktopLyricBackdropAlpha,
         ),
       ),
     );
     final notifier = ref.read(settingsProvider.notifier);
     final weight = normalizeLyricFontWeight(options.weight);
     final size = normalizeLyricFontSize(options.size);
-    final isDefault =
-        weight == kLyricFontWeightDefault && size == kLyricFontSizeDefault;
+    final isDefault = weight == kLyricFontWeightDefault &&
+        size == kLyricFontSizeDefault &&
+        options.backdropAlpha == kDesktopLyricBackdropAlphaDefault;
 
     return PlayerPopupCard(
       key: const ValueKey('lyric-settings-popup'),
@@ -47,12 +49,14 @@ class LyricSettingsPopup extends ConsumerWidget {
             trailing: prism.TextButton.icon(
               onPressed: isDefault
                   ? null
-                  : () => unawaited(
-                      notifier.setLyricFontStyle(
+                  : () async {
+                      await notifier.setLyricFontStyle(
                         weight: kLyricFontWeightDefault,
                         size: kLyricFontSizeDefault,
-                      ),
-                    ),
+                      );
+                      await notifier.setDesktopLyricBackdropAlpha(
+                          kDesktopLyricBackdropAlphaDefault);
+                    },
               icon: const Icon(Icons.restart_alt_rounded, size: 16),
               label: const Text('重置'),
             ),
@@ -106,6 +110,21 @@ class LyricSettingsPopup extends ConsumerWidget {
               step: 1,
               onChanged: (value) => unawaited(
                 notifier.setLyricFontStyle(weight: weight, size: value),
+              ),
+            ),
+          ),
+          const PlayerPopupDivider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
+            child: LyricStyleControl(
+              icon: Icons.opacity_rounded,
+              label: '桌面歌词底板不透明度',
+              value: options.backdropAlpha.toDouble(),
+              min: kDesktopLyricBackdropAlphaMin.toDouble(),
+              max: kDesktopLyricBackdropAlphaMax.toDouble(),
+              step: 8,
+              onChanged: (value) => unawaited(
+                notifier.setDesktopLyricBackdropAlpha(value.round()),
               ),
             ),
           ),

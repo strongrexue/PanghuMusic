@@ -14,6 +14,10 @@ constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kMenuRestore = 1;
 constexpr UINT kMenuToggleLyrics = 2;
 constexpr UINT kMenuExit = 3;
+constexpr UINT kMenuClickThrough = 4;
+constexpr UINT kMenuPrevious = 5;
+constexpr UINT kMenuPlayPause = 6;
+constexpr UINT kMenuNext = 7;
 
 // Stable tray-icon identity. Windows 11 remembers per-icon visibility in
 // HKCU\Control Panel\NotifyIconSettings; without a GUID the icon is re-created
@@ -90,11 +94,17 @@ void SystemTray::ShowMenu() {
   POINT cursor{};
   if (!::GetCursorPos(&cursor)) return;
   HMENU menu = ::CreatePopupMenu();
+  auto& lyric = DesktopLyricWindow::Instance();
   ::AppendMenuW(menu, MF_STRING, kMenuRestore, L"\u663e\u793a\u4e3b\u7a97\u53e3");
-  ::AppendMenuW(menu, MF_STRING | (DesktopLyricWindow::Instance().IsVisible()
-                                       ? MF_CHECKED
-                                       : MF_UNCHECKED),
+  ::AppendMenuW(menu, MF_STRING, kMenuPrevious, L"\u4e0a\u4e00\u9996");
+  ::AppendMenuW(menu, MF_STRING, kMenuPlayPause, L"\u64ad\u653e/\u6682\u505c");
+  ::AppendMenuW(menu, MF_STRING, kMenuNext, L"\u4e0b\u4e00\u9996");
+  ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  ::AppendMenuW(menu, MF_STRING | (lyric.IsVisible() ? MF_CHECKED : MF_UNCHECKED),
                 kMenuToggleLyrics, L"\u684c\u9762\u6b4c\u8bcd");
+  ::AppendMenuW(menu, MF_STRING | (lyric.IsClickThrough() ? MF_CHECKED
+                                                          : MF_UNCHECKED),
+                kMenuClickThrough, L"\u7a7f\u900f\u70b9\u51fb (Ctrl+Alt+L)");
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   ::AppendMenuW(menu, MF_STRING, kMenuExit, L"\u9000\u51fa");
 
@@ -111,7 +121,6 @@ void SystemTray::ShowMenu() {
       Restore();
       break;
     case kMenuToggleLyrics: {
-      auto& lyric = DesktopLyricWindow::Instance();
       if (lyric.IsVisible()) {
         lyric.Hide();
       } else {
@@ -122,6 +131,20 @@ void SystemTray::ShowMenu() {
       }
       break;
     }
+    case kMenuClickThrough: {
+      const bool enabled = lyric.ToggleClickThrough();
+      if (callbacks_.on_click_through) callbacks_.on_click_through(enabled);
+      break;
+    }
+    case kMenuPrevious:
+      if (callbacks_.on_previous) callbacks_.on_previous();
+      break;
+    case kMenuPlayPause:
+      if (callbacks_.on_play_pause) callbacks_.on_play_pause();
+      break;
+    case kMenuNext:
+      if (callbacks_.on_next) callbacks_.on_next();
+      break;
     case kMenuExit:
       if (callbacks_.on_exit) callbacks_.on_exit();
       break;

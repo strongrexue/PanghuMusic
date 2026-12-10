@@ -67,7 +67,11 @@ final desktopLyricSyncProvider = Provider<void>((ref) {
   if (!Platform.isWindows) return;
   _log('desktopLyricSyncProvider created');
 
-  final service = DesktopLyricService();
+  final service = DesktopLyricService(
+    onPlayPause: () => ref.read(playerControllerProvider.notifier).toggle(),
+    onNext: () => ref.read(playerControllerProvider.notifier).playNext(),
+    onPrevious: () => ref.read(playerControllerProvider.notifier).playPrevious(),
+  );
   ref.onDispose(service.dispose);
   ref.listen<PlayerState>(playerControllerProvider, (_, state) {
     final settings = ref.read(settingsProvider);
@@ -76,10 +80,20 @@ final desktopLyricSyncProvider = Provider<void>((ref) {
 });
 
 class DesktopLyricService {
-  DesktopLyricService() {
+  DesktopLyricService({
+    Future<void> Function()? onPlayPause,
+    Future<void> Function()? onNext,
+    Future<void> Function()? onPrevious,
+  })  : _onPlayPause = onPlayPause,
+        _onNext = onNext,
+        _onPrevious = onPrevious {
     _channel.setMethodCallHandler(_onNativeCall);
     _restoreLocked();
   }
+
+  final Future<void> Function()? _onPlayPause;
+  final Future<void> Function()? _onNext;
+  final Future<void> Function()? _onPrevious;
 
   bool _ready = false;
   bool _enabled = true;
@@ -93,6 +107,7 @@ class DesktopLyricService {
   double? _lastFontSize;
   int? _lastProgressMs;
   bool? _lastProgressPlaying;
+  int? _lastBackdropAlpha;
   bool _locked = false;
 
   Future<dynamic> _onNativeCall(MethodCall call) async {
@@ -114,6 +129,19 @@ class DesktopLyricService {
         break;
       case 'lyricsUnlocked':
         await _setLocked(false);
+        break;
+      case 'trayPlayPause':
+        unawaited(_onPlayPause?.call());
+        break;
+      case 'trayNext':
+        unawaited(_onNext?.call());
+        break;
+      case 'trayPrevious':
+        unawaited(_onPrevious?.call());
+        break;
+      case 'lyricsClickThrough':
+      case 'lyricsClickThroughOff':
+        // Native already persisted the state; nothing to mirror in Dart.
         break;
     }
   }
@@ -174,8 +202,25 @@ class DesktopLyricService {
     _lastState = state;
     _lastSettings = settings;
     if (!_enabled) return;
+    _pushBackdropAlpha(settings.desktopLyricBackdropAlpha);
     _pushSnapshot();
     _pushProgress();
+  }
+
+  void _pushBackdropAlpha(int alpha) {
+    if (alpha == _lastBackdropAlpha) return;
+    _lastBackdropAlpha = alpha;
+    _pending = _ensureReady().then((_) async {
+      if (!_ready) return;
+      try {
+        await _channel.invokeMethod<bool>(
+            'setBackdropAlpha', <String, Object?>{'alpha': alpha});
+      } catch (e) {
+        _log('setBackdropAlpha ERROR: $e');
+      }
+    }).catchError((Object e) {
+      _log('backdrop chain ERROR: $e');
+    });
   }
 
   void _pushSnapshot() {

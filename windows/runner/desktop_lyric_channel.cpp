@@ -163,6 +163,16 @@ void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
     result->Success(EncodableValue(true));
     return;
   }
+  if (method == "setBackdropAlpha") {
+    int alpha = 0xC0;
+    if (call.arguments() != nullptr &&
+        std::holds_alternative<EncodableMap>(*call.arguments())) {
+      alpha = MapInt(std::get<EncodableMap>(*call.arguments()), "alpha", 0xC0);
+    }
+    DesktopLyricWindow::Instance().SetBackdropAlpha(alpha);
+    result->Success(EncodableValue(true));
+    return;
+  }
   if (method == "update") {
     if (call.arguments() == nullptr ||
         !std::holds_alternative<EncodableMap>(*call.arguments())) {

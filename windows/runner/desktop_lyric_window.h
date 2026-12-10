@@ -62,6 +62,17 @@ class DesktopLyricWindow {
   bool IsLocked() const { return locked_; }
   void SetLockedCallback(LockedCallback callback);
 
+  // True click-through: WS_EX_TRANSPARENT + HTTRANSPARENT let every mouse
+  // event fall through to the window below. Escape hatch is the tray menu or
+  // the global hotkey, both of which call ToggleClickThrough().
+  void SetClickThrough(bool enabled);
+  bool IsClickThrough() const { return click_through_; }
+  bool ToggleClickThrough();
+
+  // Opacity (0..255) of the rounded backing panel. 0 hides the panel.
+  void SetBackdropAlpha(int alpha);
+  int BackdropAlpha() const { return backdrop_alpha_; }
+
   // Redraws the layered window. Safe to call every message-loop turn.
   void Render();
 
@@ -108,12 +119,21 @@ class DesktopLyricWindow {
 
   bool locked_ = false;
   LockedCallback locked_callback_;
+  bool click_through_ = false;
+  int backdrop_alpha_ = 0xC0;
+
   bool dragging_ = false;
+  bool resizing_ = false;
+  int resize_edge_ = 0;  // bitmask: 1=left 2=right 4=top 8=bottom
   bool pressed_ = false;
   int drag_dx_ = 0;
   int drag_dy_ = 0;
   int press_x_ = 0;
   int press_y_ = 0;
+  int press_width_ = 0;
+  int press_height_ = 0;
+  int press_screen_x_ = 0;
+  int press_screen_y_ = 0;
 };
 
 #endif  // RUNNER_DESKTOP_LYRIC_WINDOW_H_

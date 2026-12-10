@@ -3,9 +3,70 @@
 #include <shobjidl.h>
 #include <windows.h>
 
+#include <string>
+
 #include "desktop_lyric_window.h"
 #include "flutter_window.h"
 #include "utils.h"
+
+namespace {
+
+// Hotkey that toggles true click-through, e.g. "Ctrl+Alt+L". Registered at
+// startup; if another app already owns it, registration silently fails and the
+// tray menu remains the guaranteed escape hatch.
+constexpr wchar_t kClickThroughHotkey[] = L"Ctrl+Alt+L";
+constexpr int kClickThroughHotkeyId = 1;
+
+struct HotkeySpec {
+  UINT modifiers = 0;
+  UINT key = 0;
+  bool valid = false;
+};
+
+HotkeySpec ParseHotkey(const wchar_t* text) {
+  HotkeySpec spec;
+  if (text == nullptr) return spec;
+  std::wstring rest(text);
+  size_t start = 0;
+  while (start <= rest.size()) {
+    const size_t end = rest.find(L'+', start);
+    std::wstring token = rest.substr(start, end == std::wstring::npos
+                                                ? std::wstring::npos
+                                                : end - start);
+    // trim whitespace
+    const size_t a = token.find_first_not_of(L" \t");
+    const size_t b = token.find_last_not_of(L" \t");
+    token = (a == std::wstring::npos) ? std::wstring()
+                                      : token.substr(a, b - a + 1);
+    if (!token.empty()) {
+      if (token == L"Ctrl" || token == L"CTRL" || token == L"Control") {
+        spec.modifiers |= MOD_CONTROL;
+      } else if (token == L"Alt" || token == L"ALT") {
+        spec.modifiers |= MOD_ALT;
+      } else if (token == L"Shift" || token == L"SHIFT") {
+        spec.modifiers |= MOD_SHIFT;
+      } else if (token == L"Win" || token == L"WIN" || token == L"Super") {
+        spec.modifiers |= MOD_WIN;
+      } else if (token.size() == 1 && token[0] >= L'A' && token[0] <= L'Z') {
+        spec.key = static_cast<UINT>(token[0]);
+      } else if (token.size() == 1 && token[0] >= L'0' && token[0] <= L'9') {
+        spec.key = static_cast<UINT>(token[0]);
+      } else if (token.size() == 2 && (token[0] == L'F' || token[0] == L'f') &&
+                 token[1] >= L'1' && token[1] <= L'9') {
+        spec.key = VK_F1 + (token[1] - L'1');
+      } else {
+        spec.valid = false;
+        return spec;
+      }
+    }
+    if (end == std::wstring::npos) break;
+    start = end + 1;
+  }
+  spec.valid = spec.key != 0 && spec.modifiers != 0;
+  return spec;
+}
+
+}  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -66,8 +127,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::SetTimer(hwnd, 1, 16, nullptr);
   }
 
+  const HotkeySpec hotkey = ParseHotkey(kClickThroughHotkey);
+  if (hotkey.valid && hwnd != nullptr) {
+    if (!::RegisterHotKey(hwnd, kClickThroughHotkeyId, hotkey.modifiers,
+                          hotkey.key)) {
+      // Owned by another app; the tray menu toggle still works.
+    }
+  }
+
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_HOTKEY && msg.wParam == kClickThroughHotkeyId) {
+      DesktopLyricWindow::Instance().ToggleClickThrough();
+      continue;
+    }
     if (msg.message == WM_TIMER && msg.wParam == 1) {
       DesktopLyricWindow::Instance().Render();
     }
@@ -75,6 +148,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  if (hotkey.valid && hwnd != nullptr) {
+    ::UnregisterHotKey(hwnd, kClickThroughHotkeyId);
+  }
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

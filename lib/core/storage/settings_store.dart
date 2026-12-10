@@ -45,6 +45,8 @@ const String _kLyricAlignModeLandscapeKey = 'lyric_align_mode_landscape';
 const String _kSquareAlbumCoverEnabledKey = 'square_album_cover_enabled';
 const String _kLyricFontWeightKey = 'lyric_font_weight';
 const String _kLyricFontSizeKey = 'lyric_font_size';
+// Windows 桌面歌词浮层底板透明度（0~255），仅本机使用。
+const String _kDesktopLyricBackdropAlphaKey = 'desktop_lyric_backdrop_alpha';
 const String _kAutoPlayOnStartupKey = 'auto_play_on_startup';
 const String _kSkipStartupScreenKey = 'skip_startup_screen';
 const String _kCheckForUpdatesOnStartupKey = 'check_for_updates_on_startup';
@@ -92,6 +94,9 @@ const kLyricFontWeightMax = 1000.0;
 const kLyricFontWeightDefault = 200.0;
 const kLyricFontSizeMin = 16.0;
 const kLyricFontSizeMax = 56.0;
+const int kDesktopLyricBackdropAlphaMin = 0;
+const int kDesktopLyricBackdropAlphaMax = 255;
+const int kDesktopLyricBackdropAlphaDefault = 192;
 const kLyricFontSizeDefault = 28.0;
 
 double normalizeLyricFontWeight(double value) =>
@@ -101,6 +106,9 @@ double normalizeLyricFontWeight(double value) =>
 
 double normalizeLyricFontSize(double value) =>
     value.clamp(kLyricFontSizeMin, kLyricFontSizeMax).roundToDouble();
+
+int normalizeDesktopLyricBackdropAlpha(int value) =>
+    value.clamp(kDesktopLyricBackdropAlphaMin, kDesktopLyricBackdropAlphaMax);
 
 const double kOutputGainMinDb = 0.0;
 const double kOutputGainMaxDb = 12.0;
@@ -236,6 +244,7 @@ class AppSettings {
     this.squareAlbumCoverEnabled = false,
     this.lyricFontWeight = kLyricFontWeightDefault,
     this.lyricFontSize = kLyricFontSizeDefault,
+    this.desktopLyricBackdropAlpha = kDesktopLyricBackdropAlphaDefault,
     this.autoPlayOnStartup = false,
     this.skipStartupScreen = false,
     this.checkForUpdatesOnStartup = true,
@@ -307,6 +316,9 @@ class AppSettings {
   final bool squareAlbumCoverEnabled;
   final double lyricFontWeight;
   final double lyricFontSize;
+
+  /// Windows 桌面歌词浮层底板透明度（0=全透明只留文字，255=不透明）。
+  final int desktopLyricBackdropAlpha;
 
   final bool autoPlayOnStartup;
   final bool skipStartupScreen;
@@ -389,6 +401,7 @@ class AppSettings {
     bool? squareAlbumCoverEnabled,
     double? lyricFontWeight,
     double? lyricFontSize,
+    int? desktopLyricBackdropAlpha,
     bool? autoPlayOnStartup,
     bool? skipStartupScreen,
     bool? checkForUpdatesOnStartup,
@@ -445,6 +458,8 @@ class AppSettings {
         squareAlbumCoverEnabled ?? this.squareAlbumCoverEnabled,
     lyricFontWeight: lyricFontWeight ?? this.lyricFontWeight,
     lyricFontSize: lyricFontSize ?? this.lyricFontSize,
+    desktopLyricBackdropAlpha:
+        desktopLyricBackdropAlpha ?? this.desktopLyricBackdropAlpha,
     autoPlayOnStartup: autoPlayOnStartup ?? this.autoPlayOnStartup,
     skipStartupScreen: skipStartupScreen ?? this.skipStartupScreen,
     checkForUpdatesOnStartup:
@@ -613,6 +628,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
               (_prefs.get(_kLyricFontSizeKey) as num).toDouble(),
             )
           : kLyricFontSizeDefault,
+      desktopLyricBackdropAlpha:
+          _validDesktopLyricBackdropAlpha(_prefs.get(_kDesktopLyricBackdropAlphaKey))
+              ? normalizeDesktopLyricBackdropAlpha(
+                  (_prefs.get(_kDesktopLyricBackdropAlphaKey) as num).toInt())
+              : kDesktopLyricBackdropAlphaDefault,
       autoPlayOnStartup: _prefs.getBool(_kAutoPlayOnStartupKey) ?? false,
       skipStartupScreen: _prefs.getBool(_kSkipStartupScreenKey) ?? false,
       checkForUpdatesOnStartup: checkForUpdatesOnStartup,
@@ -993,6 +1013,22 @@ class SettingsNotifier extends Notifier<AppSettings> {
       value.isFinite &&
       value >= kLyricFontSizeMin &&
       value <= kLyricFontSizeMax;
+
+  static bool _validDesktopLyricBackdropAlpha(Object? value) =>
+      value is num &&
+      value.isFinite &&
+      value >= kDesktopLyricBackdropAlphaMin &&
+      value <= kDesktopLyricBackdropAlphaMax;
+
+  Future<void> setDesktopLyricBackdropAlpha(int value) async {
+    if (!_validDesktopLyricBackdropAlpha(value)) {
+      throw ArgumentError('桌面歌词底板透明度超出范围');
+    }
+    final next = normalizeDesktopLyricBackdropAlpha(value);
+    if (state.desktopLyricBackdropAlpha == next) return;
+    await _prefs.setInt(_kDesktopLyricBackdropAlphaKey, next);
+    state = state.copyWith(desktopLyricBackdropAlpha: next);
+  }
 
   Future<void> setLyricFontStyle({
     required double weight,

@@ -15,6 +15,9 @@ constexpr wchar_t kRegistryPath[] =
     L"Software\\PanghuMusic\\DesktopLyric";
 constexpr int kDefaultWidth = 1100;
 constexpr int kDefaultHeight = 132;
+constexpr int kMinWidth = 360;
+constexpr int kMinHeight = 72;
+constexpr int kResizeBorder = 8;  // hit-test band on every edge/corner
 // Position is persisted as a fraction (0..kRatioScale) of the monitor work
 // area so it adapts to any screen resolution instead of going off-screen.
 constexpr int kRatioScale = 10000;
@@ -22,11 +25,22 @@ constexpr int kPaddingX = 24;
 constexpr int kPaddingY = 8;
 constexpr int kTranslationFontSize = 18;
 constexpr int kDragThreshold = 4;
+constexpr float kCapsuleRadius = 20.0f;
 // GDI writes RGB onto a 32bpp DIB but leaves alpha untouched. A unique marker
 // lets us tell "GDI touched this pixel" from the untouched transparent area.
 constexpr std::uint32_t kDrawMarker = 0x00010203u;
-// Pixels filled with a semi-transparent backing panel already carry alpha.
-constexpr std::uint32_t kBackdropAlpha = 0xC0;
+constexpr int kDefaultBackdropAlpha = 0xC0;
+
+void AddRoundedRect(Gdiplus::GraphicsPath* path, const Gdiplus::RectF& rect,
+                    float radius) {
+  const float r = std::min(radius, std::min(rect.Width, rect.Height) * 0.5f);
+  path->AddArc(rect.X, rect.Y, 2 * r, 2 * r, 180, 90);
+  path->AddArc(rect.X + rect.Width - 2 * r, rect.Y, 2 * r, 2 * r, 270, 90);
+  path->AddArc(rect.X + rect.Width - 2 * r, rect.Y + rect.Height - 2 * r,
+               2 * r, 2 * r, 0, 90);
+  path->AddArc(rect.X, rect.Y + rect.Height - 2 * r, 2 * r, 2 * r, 90, 90);
+  path->CloseFigure();
+}
 
 Gdiplus::Color SeedInk(std::uint32_t seed_argb) {
   const int r = static_cast<int>((seed_argb >> 16) & 0xFF);
@@ -90,19 +104,65 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
     return false;
   }
 
+  // Restore user-tuned size and backing opacity before the window is sized.
+  width_ = kDefaultWidth;
+  height_ = kDefaultHeight;
+  backdrop_alpha_ = kDefaultBackdropAlpha;
+  {
+    HKEY key = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, KEY_READ, &key) ==
+        ERROR_SUCCESS) {
+      DWORD type = REG_DWORD;
+      DWORD size = sizeof(DWORD);
+      DWORD value = 0;
+      if (::RegQueryValueExW(key, L"Width", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(&value), &size) ==
+              ERROR_SUCCESS &&
+          type == REG_DWORD) {
+        width_ = std::clamp(static_cast<int>(value), kMinWidth, 4096);
+      }
+      size = sizeof(DWORD);
+      value = 0;
+      if (::RegQueryValueExW(key, L"Height", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(&value), &size) ==
+              ERROR_SUCCESS &&
+          type == REG_DWORD) {
+        height_ = std::clamp(static_cast<int>(value), kMinHeight, 1024);
+      }
+      size = sizeof(DWORD);
+      value = 0;
+      if (::RegQueryValueExW(key, L"BackdropAlpha", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(&value), &size) ==
+              ERROR_SUCCESS &&
+          type == REG_DWORD) {
+        backdrop_alpha_ = std::clamp(static_cast<int>(value), 0, 255);
+      }
+      size = sizeof(DWORD);
+      value = 0;
+      if (::RegQueryValueExW(key, L"ClickThrough", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(&value), &size) ==
+              ERROR_SUCCESS &&
+          type == REG_DWORD) {
+        click_through_ = value != 0;
+      }
+      ::RegCloseKey(key);
+    }
+  }
+
   // Layered top-most tool window. No WS_EX_NOACTIVATE: it suppresses mouse
   // messages; WS_EX_TOOLWINDOW already keeps it out of the taskbar/Alt-Tab.
+  // WS_EX_TRANSPARENT is added at creation only when the user left the overlay
+  // click-through last session; the tray menu / hotkey can always toggle it.
+  const DWORD ex_style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW |
+                         (click_through_ ? WS_EX_TRANSPARENT : 0);
   hwnd_ = ::CreateWindowExW(
-      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-      kWindowClassName, L"", WS_POPUP, 0, 0, kDefaultWidth, kDefaultHeight,
+      ex_style, kWindowClassName, L"", WS_POPUP, 0, 0, width_, height_,
       nullptr, nullptr, instance_, nullptr);
   if (hwnd_ == nullptr) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
     gdiplus_token_ = 0;
     return false;
   }
-  width_ = kDefaultWidth;
-  height_ = kDefaultHeight;
 
   HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};
@@ -207,6 +267,15 @@ void DesktopLyricWindow::SavePosition(const RECT& work, int work_w,
                    reinterpret_cast<const BYTE*>(&rx), sizeof(rx));
   ::RegSetValueExW(key, L"RelY", 0, REG_DWORD,
                    reinterpret_cast<const BYTE*>(&ry), sizeof(ry));
+  const DWORD width = static_cast<DWORD>(width_);
+  const DWORD height = static_cast<DWORD>(height_);
+  ::RegSetValueExW(key, L"Width", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&width), sizeof(width));
+  ::RegSetValueExW(key, L"Height", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&height), sizeof(height));
+  const DWORD alpha = static_cast<DWORD>(backdrop_alpha_);
+  ::RegSetValueExW(key, L"BackdropAlpha", 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&alpha), sizeof(alpha));
   ::RegCloseKey(key);
 }
 
@@ -320,6 +389,54 @@ void DesktopLyricWindow::SetLockedCallback(LockedCallback callback) {
   locked_callback_ = callback;
 }
 
+void DesktopLyricWindow::SetClickThrough(bool enabled) {
+  if (click_through_ == enabled) return;
+  click_through_ = enabled;
+  if (hwnd_ != nullptr) {
+    const LONG_PTR style = ::GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    const LONG_PTR wanted = static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
+    ::SetWindowLongPtrW(hwnd_, GWL_EXSTYLE,
+                        enabled ? (style | wanted) : (style & ~wanted));
+  }
+  if (enabled) {
+    dragging_ = false;
+    resizing_ = false;
+    pressed_ = false;
+  }
+  HKEY key = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, nullptr,
+                        REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key,
+                        nullptr) == ERROR_SUCCESS) {
+    const DWORD value = enabled ? 1 : 0;
+    ::RegSetValueExW(key, L"ClickThrough", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    ::RegCloseKey(key);
+  }
+  DebugLog("SetClickThrough enabled=%d", enabled ? 1 : 0);
+}
+
+bool DesktopLyricWindow::ToggleClickThrough() {
+  SetClickThrough(!click_through_);
+  return click_through_;
+}
+
+void DesktopLyricWindow::SetBackdropAlpha(int alpha) {
+  const int next = std::clamp(alpha, 0, 255);
+  if (backdrop_alpha_ == next) return;
+  backdrop_alpha_ = next;
+  HKEY key = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, nullptr,
+                        REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &key,
+                        nullptr) == ERROR_SUCCESS) {
+    const DWORD value = static_cast<DWORD>(backdrop_alpha_);
+    ::RegSetValueExW(key, L"BackdropAlpha", 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    ::RegCloseKey(key);
+  }
+  if (visible_) Render();
+  DebugLog("SetBackdropAlpha alpha=%d", backdrop_alpha_);
+}
+
 int DesktopLyricWindow::CurrentPositionMs() const {
   if (!has_snapshot_ || !snapshot_.playing || qpc_frequency_.QuadPart == 0) {
     return snapshot_.position_ms;
@@ -341,21 +458,32 @@ void DesktopLyricWindow::Render() {
   Gdiplus::Graphics graphics(mem_dc_);
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-  // Translucent dark rounded backing panel. Its ARGB alpha is written directly;
-  // PromoteDrawnPixels below preserves it because alpha is already non-zero.
-  {
+  // Capsule backing panel: large rounded rectangle with a thin outline, like
+  // the in-app mini player bar. ARGB alpha is written directly and preserved by
+  // PromoteDrawnPixels below. Alpha 0 skips the panel entirely (text only).
+  Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
+                    static_cast<Gdiplus::REAL>(height_));
+  if (backdrop_alpha_ > 0) {
+    Gdiplus::GraphicsPath path;
+    AddRoundedRect(&path, bg, kCapsuleRadius);
     Gdiplus::SolidBrush backdrop(
-        Gdiplus::Color(kBackdropAlpha, 12, 12, 14));
-    Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
-                      static_cast<Gdiplus::REAL>(height_));
-    graphics.FillRectangle(&backdrop, bg);
+        Gdiplus::Color(static_cast<BYTE>(backdrop_alpha_), 12, 12, 14));
+    graphics.FillPath(&backdrop, &path);
+    Gdiplus::Pen outline(Gdiplus::Color(
+        static_cast<BYTE>(backdrop_alpha_), 130, 130, 136), 1.0f);
+    graphics.DrawPath(&outline, &path);
   }
 
   const std::wstring& text =
       has_snapshot_ && !snapshot_.text.empty() ? snapshot_.text : L" PanghuMusic";
-  const float font_size = has_snapshot_ && snapshot_.font_size > 0
-                              ? snapshot_.font_size
-                              : 32.0f;
+  // Font scales with the current height relative to the default, so resizing
+  // the frame keeps the text proportionally sized.
+  const float height_scale =
+      static_cast<float>(height_) / static_cast<float>(kDefaultHeight);
+  const float font_size = (has_snapshot_ && snapshot_.font_size > 0
+                               ? snapshot_.font_size
+                               : 32.0f) * height_scale;
+  const float sub_font_size = static_cast<float>(kTranslationFontSize) * height_scale;
   const Gdiplus::Color ink =
       has_snapshot_ ? SeedInk(snapshot_.seed_argb) : Gdiplus::Color(255, 255, 255, 255);
 
@@ -424,7 +552,7 @@ void DesktopLyricWindow::Render() {
                                 ? snapshot_.translation
                                 : snapshot_.roman;
   if (!sub.empty()) {
-    Gdiplus::Font sub_font(&family, static_cast<Gdiplus::REAL>(kTranslationFontSize),
+    Gdiplus::Font sub_font(&family, sub_font_size,
                            Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush sub_brush(Gdiplus::Color(255, 150, 150, 156));
     Gdiplus::RectF sub_rect(static_cast<Gdiplus::REAL>(kPaddingX),
@@ -433,6 +561,29 @@ void DesktopLyricWindow::Render() {
                             28.0f);
     graphics.DrawString(sub.c_str(), static_cast<int>(sub.size()), &sub_font,
                         sub_rect, &format, &sub_brush);
+  }
+
+  // Bottom progress bar (mini-player style): a thin track with a lit portion
+  // in the theme colour. Only drawn when a snapshot exists.
+  if (has_snapshot_) {
+    const float bar_y = static_cast<float>(height_) - 3.0f;
+    const float bar_w = static_cast<float>(width_) - 2 * kPaddingX;
+    const int line_span = std::max(
+        1, snapshot_.words.empty()
+               ? snapshot_.position_ms - snapshot_.line_start_ms
+               : (snapshot_.words.back().end_ms - snapshot_.words.front().start_ms));
+    const double progress = std::clamp(
+        static_cast<double>(position_ms - snapshot_.line_start_ms) / line_span,
+        0.0, 1.0);
+    Gdiplus::SolidBrush track(Gdiplus::Color(
+        static_cast<BYTE>(backdrop_alpha_), 90, 90, 96));
+    graphics.FillRectangle(&track, static_cast<float>(kPaddingX), bar_y, bar_w,
+                           2.4f);
+    Gdiplus::SolidBrush fill(
+        has_snapshot_ ? SeedInk(snapshot_.seed_argb)
+                      : Gdiplus::Color(255, 255, 255, 255));
+    graphics.FillRectangle(&fill, static_cast<float>(kPaddingX), bar_y,
+                           static_cast<float>(bar_w * progress), 2.4f);
   }
 
   // GDI batches drawing; read back the DIB only after it is flushed.
@@ -485,20 +636,47 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
       return 0;
     }
     case WM_NCHITTEST:
-      // Always report client area so mouse messages reach the window.
+      // True click-through: let every mouse event fall to the window below.
+      if (self.click_through_) return HTTRANSPARENT;
+      // Otherwise always report client area so mouse messages reach us; the
+      // resize edges are handled in WM_LBUTTONDOWN via GetCursorPos.
       return HTCLIENT;
     case WM_LBUTTONDOWN:
       if (self.locked_) break;
       self.pressed_ = true;
-      self.drag_dx_ = GET_X_LPARAM(lparam);
-      self.drag_dy_ = GET_Y_LPARAM(lparam);
-      self.press_x_ = self.drag_dx_;
-      self.press_y_ = self.drag_dy_;
+      self.dragging_ = false;
+      self.resizing_ = false;
+      self.press_x_ = GET_X_LPARAM(lparam);
+      self.press_y_ = GET_Y_LPARAM(lparam);
+      {
+        RECT rc{};
+        ::GetWindowRect(hwnd, &rc);
+        POINT cursor{};
+        ::GetCursorPos(&cursor);
+        const int lx = cursor.x - rc.left;
+        const int ly = cursor.y - rc.top;
+        int edge = 0;
+        if (lx <= kResizeBorder) edge |= 1;
+        if (lx >= (rc.right - rc.left) - kResizeBorder) edge |= 2;
+        if (ly <= kResizeBorder) edge |= 4;
+        if (ly >= (rc.bottom - rc.top) - kResizeBorder) edge |= 8;
+        self.resize_edge_ = edge;
+        self.resizing_ = edge != 0;
+        self.press_width_ = self.width_;
+        self.press_height_ = self.height_;
+        self.press_screen_x_ = cursor.x;
+        self.press_screen_y_ = cursor.y;
+        self.drag_dx_ = self.press_x_;
+        self.drag_dy_ = self.press_y_;
+      }
       ::SetCapture(hwnd);
       return 0;
     case WM_LBUTTONDBLCLK:
       // Escape hatch: a locked window cannot be dragged, so double-click
-      // toggles the lock and reports it to Dart for persistence.
+      // toggles the lock and reports it to Dart for persistence. Double-click
+      // is unreachable while click-through is on (HTTRANSPARENT), which is why
+      // the tray menu / hotkey remain the guaranteed escape hatch.
+      if (self.click_through_) break;
       self.locked_ = !self.locked_;
       self.pressed_ = false;
       DebugLog("WM_LBUTTONDBLCLK locked=%d", self.locked_ ? 1 : 0);
@@ -507,30 +685,61 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
     case WM_MOUSEMOVE:
       if (!self.pressed_) break;
       {
-        const int dx = GET_X_LPARAM(lparam) - self.press_x_;
-        const int dy = GET_Y_LPARAM(lparam) - self.press_y_;
-        const long long distance2 = static_cast<long long>(dx) * dx +
-                                   static_cast<long long>(dy) * dy;
-        const long long threshold2 =
-            static_cast<long long>(kDragThreshold) * kDragThreshold;
-        if (!self.dragging_ && distance2 > threshold2) {
-          self.dragging_ = true;
-        }
-        if (!self.dragging_) break;
         POINT cursor;
         ::GetCursorPos(&cursor);
-        self.origin_x_ = cursor.x - self.drag_dx_;
-        self.origin_y_ = cursor.y - self.drag_dy_;
-        ::SetWindowPos(hwnd, nullptr, self.origin_x_, self.origin_y_, 0, 0,
-                       SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        const int move_x = cursor.x - self.press_screen_x_;
+        const int move_y = cursor.y - self.press_screen_y_;
+        if (self.resizing_) {
+          int x = self.origin_x_;
+          int y = self.origin_y_;
+          int w = self.press_width_;
+          int h = self.press_height_;
+          if (self.resize_edge_ & 1) {
+            w = std::max(kMinWidth, self.press_width_ - move_x);
+            x = self.origin_x_ + self.press_width_ - w;
+          }
+          if (self.resize_edge_ & 2) {
+            w = std::max(kMinWidth, self.press_width_ + move_x);
+          }
+          if (self.resize_edge_ & 4) {
+            h = std::max(kMinHeight, self.press_height_ - move_y);
+            y = self.origin_y_ + self.press_height_ - h;
+          }
+          if (self.resize_edge_ & 8) {
+            h = std::max(kMinHeight, self.press_height_ + move_y);
+          }
+          self.origin_x_ = x;
+          self.origin_y_ = y;
+          self.width_ = w;
+          self.height_ = h;
+          ::SetWindowPos(hwnd, nullptr, x, y, w, h,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+          if (self.visible_) self.Render();
+        } else {
+          const int dx = GET_X_LPARAM(lparam) - self.press_x_;
+          const int dy = GET_Y_LPARAM(lparam) - self.press_y_;
+          const long long distance2 = static_cast<long long>(dx) * dx +
+                                     static_cast<long long>(dy) * dy;
+          const long long threshold2 =
+              static_cast<long long>(kDragThreshold) * kDragThreshold;
+          if (!self.dragging_ && distance2 > threshold2) {
+            self.dragging_ = true;
+          }
+          if (!self.dragging_) break;
+          self.origin_x_ = cursor.x - self.drag_dx_;
+          self.origin_y_ = cursor.y - self.drag_dy_;
+          ::SetWindowPos(hwnd, nullptr, self.origin_x_, self.origin_y_, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
       }
       return 0;
     case WM_LBUTTONUP:
       if (!self.pressed_) break;
       self.pressed_ = false;
       if (::GetCapture() == hwnd) ::ReleaseCapture();
-      if (!self.dragging_) break;
+      if (!self.dragging_ && !self.resizing_) break;
       self.dragging_ = false;
+      self.resizing_ = false;
       {
         HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi{};

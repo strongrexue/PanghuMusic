@@ -58,6 +58,8 @@ class LyricStyleControlState extends State<LyricStyleControl> {
   Widget build(BuildContext context) {
     final scheme = prism.Theme.of(context).colorScheme;
     final weightControl = widget.step == 100;
+    // 透明度一类滑杆（max 远超字号上限）不该把数值当字号渲染，固定预览字号。
+    final previewOnly = widget.max > 100;
     final value = _value;
     final sample = weightControl
         ? TextStyle(
@@ -65,7 +67,10 @@ class LyricStyleControlState extends State<LyricStyleControl> {
             fontWeight: FontWeight(value.round()),
             fontVariations: [FontVariation.weight(value)],
           )
-        : TextStyle(fontSize: value, fontWeight: FontWeight.w200);
+        : TextStyle(
+            fontSize: previewOnly ? 24 : value,
+            fontWeight: FontWeight.w200,
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
