@@ -19,8 +19,10 @@ class DesktopLyricChannel {
   explicit DesktopLyricChannel(flutter::BinaryMessenger* messenger);
   ~DesktopLyricChannel();
 
-  // Sends an unsolicited event (e.g. tray toggle) back to Dart.
-  void SendEvent(const std::string& event);
+  // Sends an unsolicited event (e.g. tray toggle) back to Dart, with an
+  // optional argument map for events that carry a value (e.g. opacity).
+  void SendEvent(const std::string& event,
+                 flutter::EncodableMap args = flutter::EncodableMap());
 
   // Called when Dart asks the host window to switch its title bar between
   // dark and light. The owner (FlutterWindow) injects the actual DWM call.

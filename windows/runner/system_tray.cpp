@@ -2,6 +2,7 @@
 
 #include <shellapi.h>
 
+#include <cmath>
 #include <cstring>
 
 #include "desktop_lyric_window.h"
@@ -18,6 +19,8 @@ constexpr UINT kMenuClickThrough = 4;
 constexpr UINT kMenuPrevious = 5;
 constexpr UINT kMenuPlayPause = 6;
 constexpr UINT kMenuNext = 7;
+constexpr UINT kMenuAlphaBase = 10;  // + 0..4 for 0/25/50/75/100 percent
+constexpr int kAlphaSteps[] = {0, 64, 128, 192, 255};
 
 // Stable tray-icon identity. Windows 11 remembers per-icon visibility in
 // HKCU\Control Panel\NotifyIconSettings; without a GUID the icon is re-created
@@ -105,6 +108,23 @@ void SystemTray::ShowMenu() {
   ::AppendMenuW(menu, MF_STRING | (lyric.IsClickThrough() ? MF_CHECKED
                                                           : MF_UNCHECKED),
                 kMenuClickThrough, L"\u7a7f\u900f\u70b9\u51fb (Ctrl+Alt+L)");
+  // Backing-opacity submenu. Labels are \u escaped: MSVC rejects literal
+  // non-ASCII characters in this source file.
+  HMENU alphaMenu = ::CreatePopupMenu();
+  const wchar_t* alphaLabels[] = {
+      L"0% (\u53ea\u6709\u6587\u5b57)", L"25%", L"50%",
+      L"75% (\u9ed8\u8ba4)", L"100%",
+  };
+  const int currentAlpha = lyric.BackdropAlpha();
+  for (int i = 0; i < 5; ++i) {
+    ::AppendMenuW(alphaMenu,
+                  MF_STRING | (std::abs(currentAlpha - kAlphaSteps[i]) <= 32
+                                   ? MF_CHECKED
+                                   : MF_UNCHECKED),
+                  kMenuAlphaBase + i, alphaLabels[i]);
+  }
+  ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(alphaMenu),
+                L"\u5e95\u677f\u4e0d\u900f\u660e\u5ea6");
   ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   ::AppendMenuW(menu, MF_STRING, kMenuExit, L"\u9000\u51fa");
 
@@ -145,6 +165,18 @@ void SystemTray::ShowMenu() {
     case kMenuNext:
       if (callbacks_.on_next) callbacks_.on_next();
       break;
+    case kMenuAlphaBase:
+    case kMenuAlphaBase + 1:
+    case kMenuAlphaBase + 2:
+    case kMenuAlphaBase + 3:
+    case kMenuAlphaBase + 4: {
+      const int alpha = kAlphaSteps[selected - kMenuAlphaBase];
+      lyric.SetBackdropAlpha(alpha);
+      if (callbacks_.on_set_backdrop_alpha) {
+        callbacks_.on_set_backdrop_alpha(alpha);
+      }
+      break;
+    }
     case kMenuExit:
       if (callbacks_.on_exit) callbacks_.on_exit();
       break;

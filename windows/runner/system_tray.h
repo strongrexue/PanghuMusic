@@ -18,6 +18,7 @@ class SystemTray {
     std::function<void()> on_next;
     std::function<void()> on_previous;
     std::function<void(bool)> on_click_through;  // argument: now enabled
+    std::function<void(int)> on_set_backdrop_alpha;  // argument: 0..255
   };
 
   static SystemTray& Instance();

@@ -88,6 +88,10 @@ class DesktopLyricWindow {
   // Current playback position in ms, interpolated from the last snapshot.
   int CurrentPositionMs() const;
 
+  // Which resize edge/corner the screen point falls on (bitmask 1=L 2=R
+  // 4=T 8=B). Shared by hit-testing, drag start and cursor feedback.
+  int ResizeEdgeAt(POINT screen_point) const;
+
   // Persist the overlay origin as a fraction of the monitor work area so it
   // adapts when the screen resolution changes.
   bool LoadPosition(const RECT& work, int work_w, int work_h);

@@ -177,12 +177,15 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
     origin_y_ = work.bottom - height_ - 48;
     SavePosition(work, work_w, work_h);
   }
-  origin_x_ = std::clamp(origin_x_, static_cast<int>(work.left),
+  // Keep at least a visible strip in the work area, matching the drag clamp
+  // and Show()'s reachability test. Clamping the whole rectangle inside caused
+  // a restored (partly off-screen) position to jump every launch.
+  origin_x_ = std::clamp(origin_x_, static_cast<int>(work.left) - width_ + 80,
                          std::max(static_cast<int>(work.left),
-                                  static_cast<int>(work.right) - width_));
-  origin_y_ = std::clamp(origin_y_, static_cast<int>(work.top),
+                                  static_cast<int>(work.right) - 80));
+  origin_y_ = std::clamp(origin_y_, static_cast<int>(work.top) - height_ + 40,
                          std::max(static_cast<int>(work.top),
-                                  static_cast<int>(work.bottom) - height_));
+                                  static_cast<int>(work.bottom) - 40));
   ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, width_, height_,
                  SWP_NOZORDER | SWP_NOACTIVATE);
   DebugLog("Create ok hwnd=%p origin=(%d,%d) size=(%d,%d)", hwnd_, origin_x_,
@@ -332,19 +335,18 @@ void DesktopLyricWindow::Show() {
   visible_ = true;
   DebugLog("Show called hwnd=%p", hwnd_);
   if (hwnd_ == nullptr) return;
-  // Escape hatch: a past drag/resize may have left the overlay off-screen.
-  // Before showing, recentre it if it no longer fits the current work area so
-  // it is always reachable again (tray toggle is the guaranteed way to trigger
-  // this: hide then show desktop lyrics).
+  // Escape hatch: recentre only when the whole overlay is unreachable (no
+  // substantial overlap with the work area). A partly off-screen position is
+  // intentional and must be preserved across restarts, so it is NOT recentred.
   HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};
   info.cbSize = sizeof(info);
   if (::GetMonitorInfo(monitor, &info)) {
     const RECT& work = info.rcWork;
-    const bool on_screen =
-        origin_x_ >= work.left && origin_y_ >= work.top &&
-        origin_x_ + width_ <= work.right && origin_y_ + height_ <= work.bottom;
-    if (!on_screen) {
+    const bool reachable =
+        origin_x_ + 80 > work.left && origin_x_ < work.right - 80 &&
+        origin_y_ + 40 > work.top && origin_y_ < work.bottom - 40;
+    if (!reachable) {
       origin_x_ = work.left + (work.right - work.left - width_) / 2;
       origin_y_ = work.bottom - height_ - 48;
       ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, 0, 0,
@@ -468,6 +470,21 @@ int DesktopLyricWindow::CurrentPositionMs() const {
       static_cast<double>(now.QuadPart - anchor_qpc_.QuadPart) * 1000.0 /
       static_cast<double>(qpc_frequency_.QuadPart);
   return snapshot_.position_ms + static_cast<int>(elapsed_ms);
+}
+
+int DesktopLyricWindow::ResizeEdgeAt(POINT screen_point) const {
+  RECT rc{};
+  if (hwnd_ == nullptr || !::GetWindowRect(hwnd_, &rc)) return 0;
+  const int lx = screen_point.x - rc.left;
+  const int ly = screen_point.y - rc.top;
+  const int w = static_cast<int>(rc.right) - static_cast<int>(rc.left);
+  const int h = static_cast<int>(rc.bottom) - static_cast<int>(rc.top);
+  int edge = 0;
+  if (lx <= kResizeBorder) edge |= 1;
+  if (lx >= w - kResizeBorder) edge |= 2;
+  if (ly <= kResizeBorder) edge |= 4;
+  if (ly >= h - kResizeBorder) edge |= 8;
+  return edge;
 }
 
 void DesktopLyricWindow::Render() {
@@ -644,6 +661,27 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
       // Otherwise always report client area so mouse messages reach us; the
       // resize edges are handled in WM_LBUTTONDOWN via GetCursorPos.
       return HTCLIENT;
+    case WM_SETCURSOR: {
+      // WM_NCHITTEST is forced to HTCLIENT, so Windows never shows resize
+      // cursors on its own. Pick one explicitly from the pointer position.
+      if (self.click_through_ || self.locked_) break;
+      POINT cursor{};
+      if (!::GetCursorPos(&cursor)) break;
+      const int edge = self.ResizeEdgeAt(cursor);
+      LPCWSTR id = nullptr;
+      switch (edge) {
+        case 1: case 2: id = IDC_SIZEWE; break;  // left / right edge
+        case 4: case 8: id = IDC_SIZENS; break;  // top / bottom edge
+        case 5: case 10: id = IDC_SIZENWSE; break;  // TL / BR corner
+        case 6: case 9: id = IDC_SIZENESW; break;  // TR / BL corner
+        default: break;
+      }
+      if (id != nullptr) {
+        ::SetCursor(::LoadCursorW(nullptr, id));
+        return TRUE;
+      }
+      break;
+    }
     case WM_LBUTTONDOWN:
       if (self.locked_) break;
       self.pressed_ = true;
@@ -652,17 +690,9 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
       self.press_x_ = GET_X_LPARAM(lparam);
       self.press_y_ = GET_Y_LPARAM(lparam);
       {
-        RECT rc{};
-        ::GetWindowRect(hwnd, &rc);
         POINT cursor{};
         ::GetCursorPos(&cursor);
-        const int lx = cursor.x - rc.left;
-        const int ly = cursor.y - rc.top;
-        int edge = 0;
-        if (lx <= kResizeBorder) edge |= 1;
-        if (lx >= (rc.right - rc.left) - kResizeBorder) edge |= 2;
-        if (ly <= kResizeBorder) edge |= 4;
-        if (ly >= (rc.bottom - rc.top) - kResizeBorder) edge |= 8;
+        const int edge = self.ResizeEdgeAt(cursor);
         self.resize_edge_ = edge;
         self.resizing_ = edge != 0;
         self.press_width_ = self.width_;

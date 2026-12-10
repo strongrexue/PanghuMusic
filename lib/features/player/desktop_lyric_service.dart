@@ -71,6 +71,9 @@ final desktopLyricSyncProvider = Provider<void>((ref) {
     onPlayPause: () => ref.read(playerControllerProvider.notifier).toggle(),
     onNext: () => ref.read(playerControllerProvider.notifier).playNext(),
     onPrevious: () => ref.read(playerControllerProvider.notifier).playPrevious(),
+    onTraySetBackdropAlpha: (alpha) => ref
+        .read(settingsProvider.notifier)
+        .setDesktopLyricBackdropAlpha(alpha),
   );
   ref.onDispose(service.dispose);
   ref.listen<PlayerState>(playerControllerProvider, (_, state) {
@@ -84,9 +87,11 @@ class DesktopLyricService {
     Future<void> Function()? onPlayPause,
     Future<void> Function()? onNext,
     Future<void> Function()? onPrevious,
+    Future<void> Function(int alpha)? onTraySetBackdropAlpha,
   })  : _onPlayPause = onPlayPause,
         _onNext = onNext,
-        _onPrevious = onPrevious {
+        _onPrevious = onPrevious,
+        _onTraySetBackdropAlpha = onTraySetBackdropAlpha {
     _channel.setMethodCallHandler(_onNativeCall);
     _restoreLocked();
   }
@@ -94,6 +99,7 @@ class DesktopLyricService {
   final Future<void> Function()? _onPlayPause;
   final Future<void> Function()? _onNext;
   final Future<void> Function()? _onPrevious;
+  final Future<void> Function(int alpha)? _onTraySetBackdropAlpha;
 
   bool _ready = false;
   bool _enabled = true;
@@ -143,6 +149,19 @@ class DesktopLyricService {
       case 'lyricsClickThroughOff':
         // Native already persisted the state; nothing to mirror in Dart.
         break;
+      case 'traySetBackdropAlpha': {
+        // Tray submenu already applied the alpha natively; mirror it into
+        // settings so the slider and persisted preference stay in sync.
+        final alpha = call.arguments is Map
+            ? (call.arguments as Map)['alpha']
+            : null;
+        final callback = _onTraySetBackdropAlpha;
+        if (alpha is int && callback != null) {
+          _lastBackdropAlpha = alpha;
+          unawaited(callback(alpha));
+        }
+        break;
+      }
     }
   }
 

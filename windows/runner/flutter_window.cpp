@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <cstdint>
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -62,6 +63,15 @@ bool FlutterWindow::OnCreate() {
     if (desktop_lyric_channel_) {
       desktop_lyric_channel_->SendEvent(enabled ? "lyricsClickThrough"
                                                 : "lyricsClickThroughOff");
+    }
+  };
+  callbacks.on_set_backdrop_alpha = [this](int alpha) {
+    if (desktop_lyric_channel_) {
+      desktop_lyric_channel_->SendEvent(
+          "traySetBackdropAlpha",
+          flutter::EncodableMap{
+              {flutter::EncodableValue("alpha"),
+               flutter::EncodableValue(static_cast<int32_t>(alpha))}});
     }
   };
   SystemTray::Instance().Create(::GetModuleHandle(nullptr), callbacks);

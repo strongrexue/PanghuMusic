@@ -97,9 +97,10 @@ void DesktopLyricChannel::SetWindowDarkCallback(
   window_dark_callback_ = std::move(callback);
 }
 
-void DesktopLyricChannel::SendEvent(const std::string& event) {
+void DesktopLyricChannel::SendEvent(const std::string& event,
+                                    flutter::EncodableMap args) {
   channel_->InvokeMethod(
-      event, std::make_unique<flutter::EncodableValue>(flutter::EncodableMap()));
+      event, std::make_unique<flutter::EncodableValue>(std::move(args)));
 }
 
 void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
