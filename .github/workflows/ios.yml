@@ -18,15 +18,6 @@ on:
         description: '要构建的分支或 tag'
         required: false
         default: ''
-  push:
-    # 发版构建已并入 release.yml，ios.yml 只保留推 main 时的日常构建。
-    branches:
-      - main
-    # 文档/截图等改动没必要跑 10 分钟的 macOS 构建。
-    paths-ignore:
-      - '**/*.md'
-      - 'screenshots/**'
-      - 'repos/**'
 
 env:
   # 项目要求 Flutter >= 3.41.0（pubspec: sdk ^3.11.4，flutter >=3.47.9）。
@@ -173,7 +164,7 @@ jobs:
         with:
           name: PanghuMusic-unsigned-ipa
           path: build/PanghuMusic-unsigned.ipa
-          retention-days: 14
+          retention-days: 7
 
       - name: Upload build logs on failure
         if: failure()
