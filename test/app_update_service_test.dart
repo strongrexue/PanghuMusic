@@ -58,7 +58,7 @@ void main() {
       return {
         'tag_name': tag,
         'html_url': htmlUrl ??
-            'https://github.com/strongrexue/PanghuMusic-R/releases/tag/$tag',
+            'https://github.com/strongrexue/PanghuMusic/releases/tag/$tag',
         'name': 'PanghuMusic $tag',
         'draft': draft,
         'prerelease': prerelease,
@@ -78,7 +78,7 @@ void main() {
       expect(
         result.pageUri,
         Uri.parse(
-          'https://github.com/strongrexue/PanghuMusic-R/releases/tag/v1.10.0',
+          'https://github.com/strongrexue/PanghuMusic/releases/tag/v1.10.0',
         ),
       );
     });
@@ -156,7 +156,7 @@ class _FakeAdapter implements HttpClientAdapter {
     expect(
       options.uri,
       Uri.parse(
-        'https://api.github.com/repos/strongrexue/PanghuMusic-R/releases',
+        'https://api.github.com/repos/strongrexue/PanghuMusic/releases',
       ),
     );
     return ResponseBody.fromString(
