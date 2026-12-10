@@ -15,7 +15,5 @@
 #include "bassopus.h"
 #include "basswv.h"
 #include "bassdsd.h"
-/* 本插件自建的原生 DSP（纯 C，ARC/MRC 混编无关）。 */
-#include "PanghuBiquad.h"
 
 #endif /* PANGHU_CBASS_SHIM_H */

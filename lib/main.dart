@@ -16,7 +16,6 @@ import 'core/services/native_log_bridge.dart';
 import 'core/services/storage_browser_service.dart';
 import 'core/debug/debug_paint_guard.dart';
 import 'core/storage/settings_store.dart';
-import 'features/audio_effects/audio_effects_store.dart';
 import 'features/folia/sonnet_style.dart';
 import 'features/player/player_audio_handler.dart';
 import 'features/player/live_activity_service.dart';
@@ -87,8 +86,6 @@ Future<void> _startApp() async {
   );
   // The media-service engine can start without an Activity or a rendered
   // frame. Install widget controls before runApp, using the same providers.
-  // 恢复用户持久化的音效/母带链设置（headroom / 限幅 / 响度归一 / EQ 母带）。
-  await container.read(audioEffectsStoreProvider.notifier).applyAll();
   await container.read(musicHomeWidgetProvider).initialize();
   // iOS 的灵动岛 / 锁屏实时活动：与桌面小组件同理，尽早建立通道监听，
   // 免得从锁屏直接点播放时错过第一次状态变化。

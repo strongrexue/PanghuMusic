@@ -16,7 +16,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('ships built-in presets and an empty original default', () {
-    expect(equalizerPresets, hasLength(39));
+    expect(equalizerPresets, hasLength(30));
     final settings = EqualizerSettings.fallback;
     expect(settings.enabled, isFalse);
     expect(settings.bands, isEmpty);
