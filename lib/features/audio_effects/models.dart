@@ -118,6 +118,13 @@ class SoundEffectItem {
     required this.name,
     required this.classify,
     required this.presetName,
+    this.tagName = '',
+    this.author = '',
+    this.intro = '',
+    this.iconUrl,
+    this.soundUrl,
+    this.userCount = 0,
+    this.isFree = false,
   });
 
   final String id;
@@ -126,12 +133,27 @@ class SoundEffectItem {
   final int classify;
   /// Id of the matching 10-band master preset (see `mapToMasterPreset`).
   final String presetName;
+  final String tagName;
+  final String author;
+  final String intro;
+  final String? iconUrl;
+  /// Upstream impulse-response asset URL; kept as metadata only, never downloaded.
+  final String? soundUrl;
+  final int userCount;
+  final bool isFree;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'name': name,
     'classify': classify,
     'presetName': presetName,
+    'tagName': tagName,
+    'author': author,
+    'intro': intro,
+    'iconUrl': iconUrl,
+    'soundUrl': soundUrl,
+    'userCount': userCount,
+    'isFree': isFree,
   };
 }
 

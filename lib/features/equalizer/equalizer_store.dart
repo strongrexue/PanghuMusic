@@ -381,6 +381,35 @@ EqualizerBandSetting _band(
   );
 }
 
+/// 10-band Viper master curves from md3Music, at
+/// 31/62/125/250/500/1k/2k/4k/8k/16k Hz with Q = 1.414.
+const List<double> kViperBandFrequencies = <double>[
+  31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
+];
+
+EqualizerPreset _viperPreset(
+  String id,
+  String label,
+  List<double> gains,
+) {
+  final maxBoost = gains.reduce((a, b) => a > b ? a : b);
+  return EqualizerPreset(
+    id: id,
+    label: label,
+    inputGainDb: maxBoost > 3 ? 3 - maxBoost : 0,
+    bands: List<EqualizerBandSetting>.unmodifiable(
+      List<EqualizerBandSetting>.generate(gains.length, (index) {
+        return EqualizerBandSetting(
+          id: 'viper.${id.substring('builtin.'.length)}.$index',
+          frequencyHz: kViperBandFrequencies[index],
+          gainDb: gains[index],
+          q: 1.414,
+        );
+      }),
+    ),
+  );
+}
+
 EqualizerPreset _preset(
   String id,
   String label,
@@ -399,6 +428,15 @@ EqualizerPreset _preset(
 
 final equalizerPresets = List<EqualizerPreset>.unmodifiable([
   const EqualizerPreset(id: 'builtin.original', label: '原声'),
+  _viperPreset('builtin.viper_normal', '正常', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+  _viperPreset('builtin.viper_pop', '流行', [-1, -1, 0, 2, 3, 3, 2, 1, 0, -1]),
+  _viperPreset('builtin.viper_rock', '摇滚', [4, 3, 0, -1, 0, 2, 3, 3, 4, 4]),
+  _viperPreset('builtin.viper_jazz', '爵士', [3, 2, 0, -1, 1, 2, 3, 3, 3, 3]),
+  _viperPreset('builtin.viper_classical', '古典', [4, 3, 1, 0, -1, 0, 1, 2, 3, 4]),
+  _viperPreset('builtin.viper_bass', '重低音', [6, 5, 3, 1, 0, 0, 0, 0, 1, 1]),
+  _viperPreset('builtin.viper_treble', '高音增强', [0, 0, 0, 0, 0, 1, 3, 5, 6, 6]),
+  _viperPreset('builtin.viper_vocal', '人声', [-2, -1, 0, 2, 4, 4, 3, 1, 0, 0]),
+  _viperPreset('builtin.viper_electronic', '电子', [4, 3, 0, -2, 0, 1, 2, 3, 4, 4]),
   _preset('builtin.studio_reference', '录音室参考', -2.5, [
     _band('reference.foundation', EqualizerFilterType.lowShelf, 90, 2, 0.8),
     _band('reference.mud', EqualizerFilterType.peaking, 320, -1.5, 1.1),

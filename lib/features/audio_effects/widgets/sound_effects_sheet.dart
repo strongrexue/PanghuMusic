@@ -156,12 +156,22 @@ class _SoundEffectsSheetState extends ConsumerState<SoundEffectsSheet> {
           SettingsAction(
             icon: Icons.graphic_eq_rounded,
             title: item.name,
-            subtitle: '映射到母带预设',
+            subtitle: [
+              if (item.tagName.isNotEmpty) item.tagName,
+              if (item.author.isNotEmpty) item.author,
+              if (item.userCount > 0) '${item.userCount} 人使用',
+              if (!item.isFree) '会员音效',
+            ].join(' · ').isEmpty
+                ? '映射到母带预设'
+                : [
+                    if (item.tagName.isNotEmpty) item.tagName,
+                    if (item.author.isNotEmpty) item.author,
+                    if (item.userCount > 0) '${item.userCount} 人使用',
+                    if (!item.isFree) '会员音效',
+                  ].join(' · '),
             onTap: () {
-              final presetId = SoundEffectCatalog.mapToMasterPreset(item.name);
-              if (presetId == null) return;
               final preset = equalizerPresets
-                  .where((candidate) => candidate.id == presetId)
+                  .where((candidate) => candidate.id == item.presetName)
                   .firstOrNull;
               if (preset == null) return;
               notifier.applyPreset(preset);
