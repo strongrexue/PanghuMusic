@@ -78,6 +78,9 @@ DesktopLyricChannel::DesktopLyricChannel(flutter::BinaryMessenger* messenger)
           messenger, "panghu_music/desktop_lyric",
           &flutter::StandardMethodCodec::GetInstance())) {
   DebugLog("DesktopLyricChannel constructed");
+  DesktopLyricWindow::Instance().SetLockedCallback([this](bool locked) {
+    SendEvent(locked ? "lyricsLocked" : "lyricsUnlocked");
+  });
   channel_->SetMethodCallHandler(
       [this](const MethodCall& call, std::unique_ptr<MethodResult> result) {
         HandleMethodCall(call, std::move(result));
@@ -86,6 +89,7 @@ DesktopLyricChannel::DesktopLyricChannel(flutter::BinaryMessenger* messenger)
 
 DesktopLyricChannel::~DesktopLyricChannel() {
   channel_->SetMethodCallHandler(nullptr);
+  DesktopLyricWindow::Instance().SetLockedCallback(nullptr);
 }
 
 void DesktopLyricChannel::SetWindowDarkCallback(
@@ -127,6 +131,35 @@ void DesktopLyricChannel::HandleMethodCall(const MethodCall& call,
     if (window_dark_callback_) {
       window_dark_callback_(dark);
     }
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "updateProgress") {
+    if (call.arguments() == nullptr ||
+        !std::holds_alternative<EncodableMap>(*call.arguments())) {
+      result->Error("INVALID_ARGS", "updateProgress expects a map");
+      return;
+    }
+    const auto map = std::get<EncodableMap>(*call.arguments());
+    const int position_ms = MapInt(map, "positionMs");
+    const bool playing = MapBool(map, "playing");
+    DesktopLyricWindow::Instance().UpdateProgress(position_ms, playing);
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "setPlaying") {
+    const bool playing = call.arguments() != nullptr &&
+                         std::holds_alternative<bool>(*call.arguments()) &&
+                         std::get<bool>(*call.arguments());
+    DesktopLyricWindow::Instance().SetPlaying(playing);
+    result->Success(EncodableValue(true));
+    return;
+  }
+  if (method == "setLocked") {
+    const bool locked = call.arguments() != nullptr &&
+                        std::holds_alternative<bool>(*call.arguments()) &&
+                        std::get<bool>(*call.arguments());
+    DesktopLyricWindow::Instance().SetLocked(locked);
     result->Success(EncodableValue(true));
     return;
   }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 
@@ -20,32 +21,41 @@ constexpr int kRatioScale = 10000;
 constexpr int kPaddingX = 24;
 constexpr int kPaddingY = 8;
 constexpr int kTranslationFontSize = 18;
-// Layered-window colour key: every pixel painted as this exact RGB becomes
-// fully transparent. RGB(1,0,1) cannot collide with theme ink or panel colours.
-constexpr COLORREF kColorKey = RGB(1, 0, 1);
-
-std::wstring Utf8ToWide(const std::string& utf8) {
-  if (utf8.empty()) return std::wstring();
-  const int size = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
-                                         static_cast<int>(utf8.size()), nullptr,
-                                         0);
-  if (size <= 0) return std::wstring();
-  std::wstring result(static_cast<size_t>(size), L'\0');
-  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
-                        result.data(), size);
-  return result;
-}
+constexpr int kDragThreshold = 4;
+// GDI writes RGB onto a 32bpp DIB but leaves alpha untouched. A unique marker
+// lets us tell "GDI touched this pixel" from the untouched transparent area.
+constexpr std::uint32_t kDrawMarker = 0x00010203u;
+// Pixels filled with a semi-transparent backing panel already carry alpha.
+constexpr std::uint32_t kBackdropAlpha = 0xC0;
 
 Gdiplus::Color SeedInk(std::uint32_t seed_argb) {
   const int r = static_cast<int>((seed_argb >> 16) & 0xFF);
   const int g = static_cast<int>((seed_argb >> 8) & 0xFF);
   const int b = static_cast<int>(seed_argb & 0xFF);
-  // Over a dark backing panel the ink should be near-white with a hint of the
-  // theme seed, so it stays legible against the translucent background.
   const auto lift = [](int channel) {
     return static_cast<BYTE>(channel + (255 - channel) * 0.85);
   };
   return Gdiplus::Color(255, lift(r), lift(g), lift(b));
+}
+
+// Clear every pixel to the marker with alpha=0 (fully transparent).
+void ClearToMarker(std::uint32_t* pixels, int width, int height) {
+  if (pixels == nullptr) return;
+  const std::uint32_t total = static_cast<std::uint32_t>(width) * height;
+  for (std::uint32_t i = 0; i < total; ++i) pixels[i] = kDrawMarker;
+}
+
+// Promote GDI-painted glyph pixels to opaque alpha, but keep pixels that were
+// explicitly written by the translucent backing panel (alpha already set).
+void PromoteDrawnPixels(std::uint32_t* pixels, int width, int height) {
+  if (pixels == nullptr) return;
+  const std::uint32_t total = static_cast<std::uint32_t>(width) * height;
+  for (std::uint32_t i = 0; i < total; ++i) {
+    const std::uint32_t px = pixels[i];
+    if ((px >> 24) != 0) continue;
+    if ((px & 0x00FFFFFFu) == kDrawMarker) continue;
+    pixels[i] = 0xFF000000u | (px & 0x00FFFFFFu);
+  }
 }
 
 }  // namespace
@@ -73,27 +83,23 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
   wc.lpfnWndProc = &DesktopLyricWindow::WndProc;
   wc.hInstance = instance_;
   wc.lpszClassName = kWindowClassName;
+  wc.style = CS_DBLCLKS;
   if (::RegisterClassExW(&wc) == 0 && ::GetLastError() != ERROR_ALREADY_EXISTS) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
     gdiplus_token_ = 0;
     return false;
   }
 
-  // Layered top-most window with a colour key. Everything painted as
-  // kColorKey is transparent, so only the lyric text remains visible. No
-  // per-pixel alpha (UpdateLayeredWindow) - that route produced an invisible
-  // window on the user's machine.
+  // Layered top-most tool window. No WS_EX_NOACTIVATE: it suppresses mouse
+  // messages; WS_EX_TOOLWINDOW already keeps it out of the taskbar/Alt-Tab.
   hwnd_ = ::CreateWindowExW(
-      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+      WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
       kWindowClassName, L"", WS_POPUP, 0, 0, kDefaultWidth, kDefaultHeight,
       nullptr, nullptr, instance_, nullptr);
   if (hwnd_ == nullptr) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
     gdiplus_token_ = 0;
     return false;
-  }
-  if (!::SetLayeredWindowAttributes(hwnd_, kColorKey, 0, LWA_COLORKEY)) {
-    DebugLog("SetLayeredWindowAttributes FAILED err=%lu", ::GetLastError());
   }
   width_ = kDefaultWidth;
   height_ = kDefaultHeight;
@@ -108,12 +114,10 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
 
   const bool loaded = LoadPosition(work, work_w, work_h);
   if (!loaded) {
-    // First run (or missing/legacy-absolute registry value): centre at bottom.
     origin_x_ = work.left + (work_w - width_) / 2;
     origin_y_ = work.bottom - height_ - 48;
     SavePosition(work, work_w, work_h);
   }
-  // Clamp as a safety net (multi-monitor moves, taskbar resize, etc.).
   origin_x_ = std::clamp(origin_x_, static_cast<int>(work.left),
                          std::max(static_cast<int>(work.left),
                                   static_cast<int>(work.right) - width_));
@@ -128,7 +132,7 @@ bool DesktopLyricWindow::Create(HINSTANCE instance) {
 }
 
 bool DesktopLyricWindow::LoadPosition(const RECT& work, int work_w,
-                                      int work_h) {
+                                       int work_h) {
   HKEY key = nullptr;
   if (::RegOpenKeyExW(HKEY_CURRENT_USER, kRegistryPath, 0, KEY_READ, &key) !=
       ERROR_SUCCESS) {
@@ -147,8 +151,6 @@ bool DesktopLyricWindow::LoadPosition(const RECT& work, int work_w,
       type == REG_DWORD;
   bool migrated = false;
   if (!has_ratio && work_w > 0 && work_h > 0) {
-    // One-time migration from the legacy absolute OriginX/OriginY values so a
-    // user who placed the overlay before this version does not lose its spot.
     DWORD ax = 0;
     DWORD ay = 0;
     if (::RegQueryValueExW(key, L"OriginX", nullptr, &type,
@@ -184,7 +186,7 @@ bool DesktopLyricWindow::LoadPosition(const RECT& work, int work_w,
 }
 
 void DesktopLyricWindow::SavePosition(const RECT& work, int work_w,
-                                      int work_h) const {
+                                       int work_h) const {
   if (work_w <= 0 || work_h <= 0) {
     return;
   }
@@ -208,12 +210,60 @@ void DesktopLyricWindow::SavePosition(const RECT& work, int work_w,
   ::RegCloseKey(key);
 }
 
+bool DesktopLyricWindow::EnsureBitmap(int width, int height) {
+  if (width <= 0 || height <= 0) return false;
+  if (mem_dc_ != nullptr && pixels_ != nullptr && width == bitmap_w_ &&
+      height == bitmap_h_) {
+    return true;
+  }
+  ReleaseBitmap();
+
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = width;
+  // Negative height means top-down DIB, so pixel rows match screen Y order.
+  info.bmiHeader.biHeight = -height;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+
+  void* bits = nullptr;
+  HDC screen = ::GetDC(nullptr);
+  mem_dc_ = ::CreateCompatibleDC(screen);
+  if (screen != nullptr) ::ReleaseDC(nullptr, screen);
+  if (mem_dc_ == nullptr) return false;
+
+  mem_bmp_ = ::CreateDIBSection(mem_dc_, &info, DIB_RGB_COLORS, &bits, nullptr,
+                                0);
+  if (mem_bmp_ == nullptr || bits == nullptr) {
+    ReleaseBitmap();
+    return false;
+  }
+  mem_bmp_old_ = ::SelectObject(mem_dc_, mem_bmp_);
+  pixels_ = static_cast<std::uint32_t*>(bits);
+  bitmap_w_ = width;
+  bitmap_h_ = height;
+  return true;
+}
+
+void DesktopLyricWindow::ReleaseBitmap() {
+  if (mem_dc_ != nullptr) {
+    if (mem_bmp_old_ != nullptr) ::SelectObject(mem_dc_, mem_bmp_old_);
+    if (mem_bmp_ != nullptr) ::DeleteObject(mem_bmp_);
+    ::DeleteDC(mem_dc_);
+  }
+  mem_dc_ = nullptr;
+  mem_bmp_ = nullptr;
+  mem_bmp_old_ = nullptr;
+  pixels_ = nullptr;
+  bitmap_w_ = 0;
+  bitmap_h_ = 0;
+}
+
 void DesktopLyricWindow::Show() {
   visible_ = true;
   DebugLog("Show called hwnd=%p", hwnd_);
   if (hwnd_ == nullptr) return;
-  // UpdateLayeredWindow only paints the layered bitmap; the window itself must
-  // be WS_VISIBLE to actually appear on screen.
   const BOOL shown = ::ShowWindow(hwnd_, SW_SHOWNA);
   DebugLog("ShowWindow(SW_SHOWNA) prevVisible=%d IsWindowVisible=%d", shown,
            ::IsWindowVisible(hwnd_) ? 1 : 0);
@@ -233,6 +283,43 @@ void DesktopLyricWindow::SetSnapshot(const Snapshot& snapshot) {
   if (visible_) Render();
 }
 
+void DesktopLyricWindow::UpdateProgress(int position_ms, bool playing) {
+  if (!has_snapshot_) return;
+  const int estimated = CurrentPositionMs();
+  const int correction = position_ms - estimated;
+  // Filtering small jitter prevents a lit word jumping backward on every
+  // Dart position tick; large jumps (seek / track change) apply immediately.
+  if (playing == snapshot_.playing && correction >= -750 && correction <= 120) {
+    return;
+  }
+  snapshot_.position_ms = position_ms;
+  snapshot_.playing = playing;
+  ::QueryPerformanceCounter(&anchor_qpc_);
+  if (visible_) Render();
+}
+
+void DesktopLyricWindow::SetPlaying(bool playing) {
+  if (!has_snapshot_ || playing == snapshot_.playing) return;
+  snapshot_.position_ms = CurrentPositionMs();
+  snapshot_.playing = playing;
+  ::QueryPerformanceCounter(&anchor_qpc_);
+  if (visible_) Render();
+}
+
+void DesktopLyricWindow::SetLocked(bool locked) {
+  if (locked_ == locked) return;
+  locked_ = locked;
+  if (locked) {
+    dragging_ = false;
+    pressed_ = false;
+  }
+  DebugLog("SetLocked locked=%d", locked_ ? 1 : 0);
+}
+
+void DesktopLyricWindow::SetLockedCallback(LockedCallback callback) {
+  locked_callback_ = callback;
+}
+
 int DesktopLyricWindow::CurrentPositionMs() const {
   if (!has_snapshot_ || !snapshot_.playing || qpc_frequency_.QuadPart == 0) {
     return snapshot_.position_ms;
@@ -247,20 +334,18 @@ int DesktopLyricWindow::CurrentPositionMs() const {
 
 void DesktopLyricWindow::Render() {
   if (hwnd_ == nullptr || !visible_) return;
+  if (!EnsureBitmap(width_, height_)) return;
 
-  // Paint into the layered window's DC. Background is the colour key, so it
-  // composites fully transparent; only the lyric glyphs remain on screen.
-  HDC window_dc = ::GetDC(hwnd_);
-  if (window_dc == nullptr) return;
-  Gdiplus::Graphics graphics(window_dc);
+  ClearToMarker(pixels_, width_, height_);
+
+  Gdiplus::Graphics graphics(mem_dc_);
   graphics.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
   graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-
-  // Fill the whole surface with the colour key so it becomes transparent.
+  // Translucent dark rounded backing panel. Its ARGB alpha is written directly;
+  // PromoteDrawnPixels below preserves it because alpha is already non-zero.
   {
-    // RGB(1,0,1) -> R=1, G=0, B=1 (kept as literals to avoid C4310 on the
-    // GetRValue macro when the key is a compile-time constant).
-    Gdiplus::SolidBrush backdrop(Gdiplus::Color(255, 1, 0, 1));
+    Gdiplus::SolidBrush backdrop(
+        Gdiplus::Color(kBackdropAlpha, 12, 12, 14));
     Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
                       static_cast<Gdiplus::REAL>(height_));
     graphics.FillRectangle(&backdrop, bg);
@@ -277,9 +362,6 @@ void DesktopLyricWindow::Render() {
   Gdiplus::FontFamily family(L"Microsoft YaHei");
   Gdiplus::Font font(&family, font_size, Gdiplus::FontStyleBold,
                      Gdiplus::UnitPixel);
-  // Under LWA_COLORKEY every glyph must be fully opaque: semi-transparent
-  // strokes blend toward the key colour and get clipped into ragged edges.
-  // Unsung words use a dim solid grey; sung words use the bright theme ink.
   Gdiplus::SolidBrush base_brush(Gdiplus::Color(255, 130, 130, 136));
   Gdiplus::SolidBrush ink_brush(ink);
   Gdiplus::StringFormat format;
@@ -292,7 +374,6 @@ void DesktopLyricWindow::Render() {
 
   const int position_ms = CurrentPositionMs();
   if (!has_snapshot_ || snapshot_.words.empty()) {
-    // Whole-line progress sweep for lyrics without per-word timestamps.
     double progress = 0.0;
     if (has_snapshot_ && snapshot_.line_start_ms > 0) {
       const int span = std::max(1, snapshot_.position_ms - snapshot_.line_start_ms);
@@ -303,8 +384,7 @@ void DesktopLyricWindow::Render() {
     const int rune_count = static_cast<int>(text.size());
     const int lit = static_cast<int>(std::floor(progress * rune_count));
     if (lit > 0) {
-      graphics.DrawString(text.substr(0, lit).c_str(), lit, &font, rect,
-                          &format, &ink_brush);
+      graphics.DrawString(text.c_str(), lit, &font, rect, &format, &ink_brush);
     }
     if (lit < rune_count) {
       const std::wstring tail = text.substr(lit);
@@ -314,8 +394,6 @@ void DesktopLyricWindow::Render() {
   } else {
     // Per-word sweep: highlight words whose time has been reached, dim the
     // rest. Words are laid out left-to-right with a simple measuring pass.
-    float x = (width_ - static_cast<float>(kPaddingX)) * 0.5f;
-    // Measure total width so the row is centred.
     float total = 0.0f;
     for (const Word& word : snapshot_.words) {
       Gdiplus::RectF bounds;
@@ -324,7 +402,7 @@ void DesktopLyricWindow::Render() {
                              Gdiplus::PointF(0, 0), &format, &bounds);
       total += bounds.Width;
     }
-    x = static_cast<float>(width_ - total) * 0.5f;
+    float x = static_cast<float>(width_ - total) * 0.5f;
     for (const Word& word : snapshot_.words) {
       Gdiplus::RectF bounds;
       graphics.MeasureString(word.text.c_str(),
@@ -342,7 +420,6 @@ void DesktopLyricWindow::Render() {
     }
   }
 
-  // Translation / romanization line beneath the main lyric.
   const std::wstring& sub = has_snapshot_ && !snapshot_.translation.empty()
                                 ? snapshot_.translation
                                 : snapshot_.roman;
@@ -358,24 +435,28 @@ void DesktopLyricWindow::Render() {
                         sub_rect, &format, &sub_brush);
   }
 
-  ::ReleaseDC(hwnd_, window_dc);
-}
+  // GDI batches drawing; read back the DIB only after it is flushed.
+  ::GdiFlush();
+  PromoteDrawnPixels(pixels_, width_, height_);
 
-void DesktopLyricWindow::SetCtrlDraggable(bool enabled) {
-  if (ctrl_draggable_ == enabled) return;
-  ctrl_draggable_ = enabled;
-  if (hwnd_ == nullptr) return;
-  if (enabled) {
-    // Temporarily drop click-through so the window can receive mouse input.
-    ::SetWindowLongPtrW(hwnd_, GWL_EXSTYLE,
-                        ::GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) &
-                            ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT));
-  } else {
-    dragging_ = false;
-    ::SetWindowLongPtrW(hwnd_, GWL_EXSTYLE,
-                        ::GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) |
-                            WS_EX_TRANSPARENT);
+  // UpdateLayeredWindow needs a SCREEN DC, and ptDst must be the window's
+  // screen rect (client rect origin is always 0,0 and would move the window).
+  RECT window_rect{};
+  ::GetWindowRect(hwnd_, &window_rect);
+  HDC screen_dc = ::GetDC(nullptr);
+  POINT dst{window_rect.left, window_rect.top};
+  SIZE size{width_, height_};
+  POINT src{0, 0};
+  BLENDFUNCTION blend{};
+  blend.BlendOp = AC_SRC_OVER;
+  blend.SourceConstantAlpha = 255;
+  blend.AlphaFormat = AC_SRC_ALPHA;
+  const BOOL ok = ::UpdateLayeredWindow(hwnd_, screen_dc, &dst, &size, mem_dc_,
+                                        &src, 0, &blend, ULW_ALPHA);
+  if (!ok) {
+    DebugLog("UpdateLayeredWindow FAILED err=%lu", ::GetLastError());
   }
+  if (screen_dc != nullptr) ::ReleaseDC(nullptr, screen_dc);
 }
 
 void DesktopLyricWindow::Destroy() {
@@ -383,6 +464,7 @@ void DesktopLyricWindow::Destroy() {
     ::DestroyWindow(hwnd_);
     hwnd_ = nullptr;
   }
+  ReleaseBitmap();
   if (gdiplus_token_ != 0) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
     gdiplus_token_ = 0;
@@ -394,8 +476,6 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
   auto& self = Instance();
   switch (message) {
     case WM_ERASEBKGND:
-      // We repaint the whole surface in Render(); don't let DefWindowProc
-      // wipe it with the default background brush.
       return 1;
     case WM_PAINT: {
       PAINTSTRUCT ps;
@@ -405,31 +485,52 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
       return 0;
     }
     case WM_NCHITTEST:
-      // Click-through unless Ctrl is held for dragging.
-      return self.ctrl_draggable_ ? HTCLIENT : HTTRANSPARENT;
+      // Always report client area so mouse messages reach the window.
+      return HTCLIENT;
     case WM_LBUTTONDOWN:
-      if (!self.ctrl_draggable_) break;
-      self.dragging_ = true;
+      if (self.locked_) break;
+      self.pressed_ = true;
       self.drag_dx_ = GET_X_LPARAM(lparam);
       self.drag_dy_ = GET_Y_LPARAM(lparam);
+      self.press_x_ = self.drag_dx_;
+      self.press_y_ = self.drag_dy_;
       ::SetCapture(hwnd);
       return 0;
+    case WM_LBUTTONDBLCLK:
+      // Escape hatch: a locked window cannot be dragged, so double-click
+      // toggles the lock and reports it to Dart for persistence.
+      self.locked_ = !self.locked_;
+      self.pressed_ = false;
+      DebugLog("WM_LBUTTONDBLCLK locked=%d", self.locked_ ? 1 : 0);
+      if (self.locked_callback_) self.locked_callback_(self.locked_);
+      return 0;
     case WM_MOUSEMOVE:
-      if (!self.dragging_) break;
+      if (!self.pressed_) break;
       {
+        const int dx = GET_X_LPARAM(lparam) - self.press_x_;
+        const int dy = GET_Y_LPARAM(lparam) - self.press_y_;
+        const long long distance2 = static_cast<long long>(dx) * dx +
+                                   static_cast<long long>(dy) * dy;
+        const long long threshold2 =
+            static_cast<long long>(kDragThreshold) * kDragThreshold;
+        if (!self.dragging_ && distance2 > threshold2) {
+          self.dragging_ = true;
+        }
+        if (!self.dragging_) break;
         POINT cursor;
         ::GetCursorPos(&cursor);
         self.origin_x_ = cursor.x - self.drag_dx_;
         self.origin_y_ = cursor.y - self.drag_dy_;
         ::SetWindowPos(hwnd, nullptr, self.origin_x_, self.origin_y_, 0, 0,
                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        self.Render();
       }
       return 0;
     case WM_LBUTTONUP:
+      if (!self.pressed_) break;
+      self.pressed_ = false;
+      if (::GetCapture() == hwnd) ::ReleaseCapture();
       if (!self.dragging_) break;
       self.dragging_ = false;
-      ::ReleaseCapture();
       {
         HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi{};

@@ -53,6 +53,7 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = BassPlayerPlugin()
+    instance.registerEffectInstance()
     let messenger = registrar.messenger()
     nativeLogChannel = FlutterMethodChannel(name: nativeLogChannelName, binaryMessenger: messenger)
     let methods = FlutterMethodChannel(name: methodChannelName, binaryMessenger: messenger)
@@ -115,6 +116,59 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
   private var eqChain: OpaquePointer?
   private var eqDsp: HDSP = 0
   private var currentEq: [String: Any]?
+
+  /// 母带 DSP 状态（每实例一份）。限幅/响度归一随 EQ DSP 一起挂载，
+  /// 默认全旁路：未收到任何 setGlobalEffect/setLoudnessNormalization 时不改变音频。
+  private var limiter: OpaquePointer?
+  /// 静态注册表的 key（Unmanaged 指针地址），dispose 时注销，避免跨播放器泄漏。
+  private var effectRegistryKey: UInt?
+  private var headroomDb: Double = 0
+  private var limiterEnabled = false
+  private var limiterCeilingDb: Double = 0
+  private var limiterReleaseSeconds: Double = 0.1
+  private var limiterLookahead: Int32 = 256
+  private var limiterSoftKnee: Double = 0.95
+  private var normalizationEnabled = false
+  private var normalizationDb: Double = 0
+
+  /// 所有存活的 BassPlayerPlugin 实例。Dart 侧主/辅 crossfade 双播放器
+  /// 通过 setGlobalEffect/setLoudnessNormalization 广播到全部实例。
+  private static let effectLock = NSLock()
+  private static var effectInstances: [UInt: WeakBox] = [:]
+
+  private final class WeakBox {
+    weak var value: BassPlayerPlugin?
+    init(_ value: BassPlayerPlugin) { self.value = value }
+  }
+
+  private func registerEffectInstance() {
+    let key = UInt(bitPattern: Unmanaged.passUnretained(self).toOpaque())
+    BassPlayerPlugin.effectLock.lock()
+    BassPlayerPlugin.effectInstances[key] = WeakBox(self)
+    BassPlayerPlugin.effectLock.unlock()
+    effectRegistryKey = key
+  }
+
+  private func unregisterEffectInstance() {
+    guard let key = effectRegistryKey else { return }
+    BassPlayerPlugin.effectLock.lock()
+    BassPlayerPlugin.effectInstances.removeValue(forKey: key)
+    BassPlayerPlugin.effectLock.unlock()
+    effectRegistryKey = nil
+  }
+
+  private static func broadcastEffect(_ body: (BassPlayerPlugin) -> Void) {
+    effectLock.lock()
+    let boxes = Array(effectInstances.values)
+    effectLock.unlock()
+    for box in boxes {
+      guard let instance = box.value else { continue }
+      instance.engineQueue.async {
+        guard instance.stream != 0 else { return }
+        body(instance)
+      }
+    }
+  }
 
   private var tickTimer: DispatchSourceTimer?
   private let audioSessionQueue = DispatchQueue(label: "com.panghu.panghumusic.bass.session")
@@ -235,6 +289,42 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
           DispatchQueue.main.async { result(BassPlayerPlugin.flutterError(error)) }
         }
       }
+
+    // ---- 音效扩展：默认全关；Dart 侧未调用时行为与旧版完全一致。----
+    case "setGlobalEffect":
+      let arguments = call.arguments as? [String: Any] ?? [:]
+      let effect = arguments["effect"] as? String ?? ""
+      let params = arguments["params"] as? [String: Any] ?? arguments
+      BassPlayerPlugin.broadcastEffect { instance in
+        instance.applyGlobalEffect(effect, params)
+      }
+      result(["effect": effect, "applied": true])
+
+    case "setMasterLimiter":
+      let arguments = call.arguments as? [String: Any] ?? [:]
+      let params = arguments["params"] as? [String: Any] ?? arguments
+      BassPlayerPlugin.broadcastEffect { instance in
+        instance.applyGlobalEffect("limiter", params)
+      }
+      result(["applied": true])
+
+    case "setHeadroom":
+      let arguments = call.arguments as? [String: Any] ?? [:]
+      let params = arguments["params"] as? [String: Any] ?? arguments
+      BassPlayerPlugin.broadcastEffect { instance in
+        instance.applyGlobalEffect("headroom", params)
+      }
+      result(["applied": true])
+
+    case "setLoudnessNormalization":
+      let arguments = call.arguments as? [String: Any] ?? [:]
+      let params = arguments["params"] as? [String: Any] ?? arguments
+      let enabled = params["enabled"] as? Bool ?? false
+      let targetDb = params["targetDb"] as? Double ?? 0
+      BassPlayerPlugin.broadcastEffect { instance in
+        instance.setNormalization(enabled: enabled, targetDb: targetDb)
+      }
+      result(["enabled": enabled, "targetDb": targetDb])
 
     case "dispose":
       engineQueue.async {
@@ -787,6 +877,10 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         Unmanaged.passUnretained(self).toOpaque(),
         0)
       if eqDsp == 0 {
+        if let limiter {
+          panghu_limiter_destroy(limiter)
+          self.limiter = nil
+        }
         panghu_biquad_chain_destroy(eqChain)
         eqChain = nil
         throw BassError.fromLastError(operation: "setEqualizer")
@@ -794,6 +888,7 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     }
 
     guard let chain = eqChain else { return }
+    pushEffectState()
 
     var cBands = bands.map { band -> PanghuBiquadBand in
       PanghuBiquadBand(type: Int32(band.filterType.rawValue),
@@ -810,6 +905,10 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
       _ = BASS_ChannelRemoveDSP(stream, eqDsp)
     }
     eqDsp = 0
+    if let limiter {
+      panghu_limiter_destroy(limiter)
+      self.limiter = nil
+    }
     if let chain = eqChain {
       panghu_biquad_chain_destroy(chain)
       eqChain = nil
@@ -819,6 +918,7 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
   private func resetEqualizerState() {
     guard let chain = eqChain else { return }
     panghu_biquad_chain_reset(chain)
+    if let limiter { panghu_limiter_reset(limiter) }
   }
 
   /// DSP 在 BASS 的混音线程上执行，这里只做纯计算。
@@ -830,6 +930,58 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     let frames = length / frameBytes
     if frames == 0 { return }
     panghu_biquad_chain_process(chain, buffer, UInt(frames), channels)
+    if let limiter { panghu_limiter_process(limiter, buffer, UInt(frames), channels) }
+  }
+
+  // MARK: - 母带 DSP / 响度归一
+
+  /// 将 headroom / limiter / loudness 状态推到当前 C 实例。无 EQ 链挂载时不创建
+  /// 实例（保持默认旁路、不引入任何 DSP 开销）。
+  private func pushEffectState() {
+    guard let chain = eqChain else { return }
+    panghu_biquad_chain_set_headroom(chain, headroomDb)
+    if limiter == nil { limiter = panghu_limiter_create(sampleRate()) }
+    guard let limiter else { return }
+    panghu_limiter_configure(limiter,
+                             limiterEnabled ? 1 : 0,
+                             limiterCeilingDb,
+                             limiterReleaseSeconds,
+                             limiterLookahead,
+                             limiterSoftKnee)
+    let gainDb = normalizationEnabled ? normalizationDb : 0
+    let clampedDb = min(max(gainDb, -40), 20 * log10(3.0))
+    panghu_limiter_set_output_gain(limiter, pow(10.0, clampedDb / 20.0))
+  }
+
+  private func applyGlobalEffect(_ effect: String, _ params: [String: Any]) {
+    switch effect {
+    case "headroom":
+      // 与 md3 对齐：默认启用 -3dB 预衰减；enabled=false 回 0dB（无影响）。
+      let enabled = params["enabled"] as? Bool ?? true
+      let db = params["headroomDb"] as? Double ?? -3
+      headroomDb = enabled ? min(max(db, -24), 0) : 0
+    case "limiter":
+      limiterEnabled = params["enabled"] as? Bool ?? false
+      limiterCeilingDb = params["ceilingDb"] as? Double
+        ?? params["thresholdDb"] as? Double ?? 0
+      limiterReleaseSeconds = params["releaseSeconds"] as? Double
+        ?? (params["releaseMs"] as? Double).map { $0 / 1000.0 } ?? 0.1
+      let lookahead = params["lookaheadFrames"] as? Int ?? params["lookahead"] as? Int ?? 256
+      limiterLookahead = Int32(min(max(lookahead, 1), Int(PANGHU_LIMITER_MAX_LOOKAHEAD)))
+      limiterSoftKnee = params["softKnee"] as? Double ?? 0.95
+    case "loudness":
+      normalizationEnabled = params["enabled"] as? Bool ?? false
+      normalizationDb = params["targetDb"] as? Double ?? 0
+    default:
+      return
+    }
+    pushEffectState()
+  }
+
+  private func setNormalization(enabled: Bool, targetDb: Double) {
+    normalizationEnabled = enabled
+    normalizationDb = targetDb
+    pushEffectState()
   }
 
   /// 交错声道数在 load 时由 BASS_ChannelGetInfo 缓存，避免在音频线程回调 BASS。
@@ -1306,6 +1458,7 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
   private func disposeEngine() {
     releaseStream()
     detachEqualizer()
+    unregisterEffectInstance()
     if initialized {
       _ = BASS_Free()
     }

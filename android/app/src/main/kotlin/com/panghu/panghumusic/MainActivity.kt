@@ -120,6 +120,7 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         screenCorners = ScreenCornersBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        DeviceProfileBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         if (!flutterEngine.plugins.has(ArtworkColorsPlugin::class.java)) {
             flutterEngine.plugins.add(ArtworkColorsPlugin())
         }

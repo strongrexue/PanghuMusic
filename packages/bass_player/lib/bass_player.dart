@@ -463,6 +463,15 @@ class BassPlayer {
     }
   }
 
+  /// Sends an audio-effect command through the same transport as setEqualizer:
+  /// the injected desktop backend on Windows, the native plugin on mobile.
+  /// Effect methods are optional; platforms that do not implement one simply
+  /// return an empty map, so a missing capability never crashes playback.
+  Future<void> setAudioEffect(String method, Map<String, Object?> args) async {
+    await initialize();
+    await _invokeMap(method, args);
+  }
+
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;

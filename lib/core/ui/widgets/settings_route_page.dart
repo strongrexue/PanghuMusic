@@ -21,9 +21,55 @@ class SettingsRoutePage extends Page<void> {
   final SettingsContainerOrigin? origin;
 
   @override
-  Route<void> createRoute(BuildContext context) => isRoot
-      ? prism.HomeRoute<void>(settings: this, builder: (_) => child)
-      : origin != null
-      ? origin!.createRoute(this, (_) => child)
-      : prism.CardPageRoute<void>(settings: this, builder: (_) => child);
+  Route<void> createRoute(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return _NoAnimationRoute(settings: this, child: child);
+    }
+    return isRoot
+        ? prism.HomeRoute<void>(settings: this, builder: (_) => child)
+        : origin != null
+        ? origin!.createRoute(this, (_) => child)
+        : prism.CardPageRoute<void>(settings: this, builder: (_) => child);
+  }
+}
+
+/// Instant route for devices where Prism's snapshot/shader transitions are unsafe.
+class _NoAnimationRoute extends PageRoute<void> {
+  _NoAnimationRoute({
+    required super.settings,
+    required Widget child,
+  }) : _child = child;
+
+  final Widget _child;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  String? get barrierLabel => null;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => Duration.zero;
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation) {
+    return Semantics(
+      scopesRoute: true,
+      explicitChildNodes: true,
+      child: _child,
+    );
+  }
+
+  @override
+  Widget buildTransitions(BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation, Widget child) {
+    return child;
+  }
 }

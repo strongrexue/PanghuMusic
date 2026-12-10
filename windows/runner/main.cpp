@@ -71,10 +71,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     if (msg.message == WM_TIMER && msg.wParam == 1) {
       DesktopLyricWindow::Instance().Render();
     }
-    // Hold Ctrl to temporarily make the click-through overlay draggable.
-    const bool ctrl_held =
-        (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-    DesktopLyricWindow::Instance().SetCtrlDraggable(ctrl_held);
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }

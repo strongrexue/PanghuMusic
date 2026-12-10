@@ -5,13 +5,14 @@
 #include <gdiplus.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
-// A click-through, always-on-top layered window that renders desktop lyrics.
+// Always-on-top layered window that renders desktop lyrics on Windows.
 // Singleton: the native channel and the app message loop reach the same
 // instance to update text and drive frames. Dart pushes a snapshot on
-// track/line/play/theme changes; this class interpolates the sweep locally with
+// track/line/theme changes; this class interpolates the sweep locally with
 // QueryPerformanceCounter and redraws every message-loop turn.
 class DesktopLyricWindow {
  public:
@@ -33,6 +34,10 @@ class DesktopLyricWindow {
     float font_size = 32.0f;
   };
 
+  // Called with true/false when the user double-clicks the overlay, so Dart
+  // can persist the locked state.
+  using LockedCallback = std::function<void(bool locked)>;
+
   static DesktopLyricWindow& Instance();
 
   DesktopLyricWindow(const DesktopLyricWindow&) = delete;
@@ -46,11 +51,19 @@ class DesktopLyricWindow {
   // Replaces the rendered snapshot and anchors interpolation at "now".
   void SetSnapshot(const Snapshot& snapshot);
 
+  // Lightweight progress/playback updates. Keep the existing text/words and
+  // only re-anchor the local QPC clock. Filtering small jitter avoids a
+  // highlighted word jumping backward on every Dart position tick.
+  void UpdateProgress(int position_ms, bool playing);
+  void SetPlaying(bool playing);
+
+  // Locked only blocks dragging; the window still accepts mouse input.
+  void SetLocked(bool locked);
+  bool IsLocked() const { return locked_; }
+  void SetLockedCallback(LockedCallback callback);
+
   // Redraws the layered window. Safe to call every message-loop turn.
   void Render();
-
-  // While Ctrl is held the overlay drops click-through so it can be dragged.
-  void SetCtrlDraggable(bool enabled);
 
   void Destroy();
 
@@ -59,7 +72,7 @@ class DesktopLyricWindow {
   ~DesktopLyricWindow();
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
-                                  LPARAM lparam);
+                                   LPARAM lparam);
 
   // Current playback position in ms, interpolated from the last snapshot.
   int CurrentPositionMs() const;
@@ -68,6 +81,10 @@ class DesktopLyricWindow {
   // adapts when the screen resolution changes.
   bool LoadPosition(const RECT& work, int work_w, int work_h);
   void SavePosition(const RECT& work, int work_w, int work_h) const;
+
+  // 32bpp ARGB DIBSection used as the UpdateLayeredWindow source.
+  bool EnsureBitmap(int width, int height);
+  void ReleaseBitmap();
 
   HWND hwnd_ = nullptr;
   HINSTANCE instance_ = nullptr;
@@ -81,10 +98,22 @@ class DesktopLyricWindow {
   int origin_y_ = 0;
   int width_ = 0;
   int height_ = 0;
-  bool ctrl_draggable_ = false;
+
+  HDC mem_dc_ = nullptr;
+  HBITMAP mem_bmp_ = nullptr;
+  HGDIOBJ mem_bmp_old_ = nullptr;
+  std::uint32_t* pixels_ = nullptr;
+  int bitmap_w_ = 0;
+  int bitmap_h_ = 0;
+
+  bool locked_ = false;
+  LockedCallback locked_callback_;
   bool dragging_ = false;
+  bool pressed_ = false;
   int drag_dx_ = 0;
   int drag_dy_ = 0;
+  int press_x_ = 0;
+  int press_y_ = 0;
 };
 
 #endif  // RUNNER_DESKTOP_LYRIC_WINDOW_H_

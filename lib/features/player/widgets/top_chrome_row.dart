@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../../core/storage/settings_store.dart';
+import '../../audio_effects/widgets/effects_panel.dart';
 import '../../cast/cast_session.dart';
 import '../../cast/widgets/cast_device_sheet.dart';
 import '../../cast/widgets/cast_status_strip.dart';
@@ -177,6 +178,16 @@ class TopChromeRow extends ConsumerWidget {
               lightForeground: lightForeground,
               onPressed: () =>
                   ref.read(landscapeLockProvider.notifier).toggle(),
+            ),
+            const SizedBox(width: 4),
+            _ChromeIconButton(
+              icon: Icons.tune_rounded,
+              tooltip: '音效',
+              lightForeground: lightForeground,
+              onPressed: () => EffectsPanel.show<void>(
+                context,
+                onOpenEqualizer: onOpenEqualizer,
+              ),
             ),
             const SizedBox(width: 4),
             _MoreMenuButton(

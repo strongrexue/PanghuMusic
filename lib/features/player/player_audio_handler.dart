@@ -828,6 +828,14 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     await _player.setEqualizer(configuration);
   }
 
+  /// Forwards an audio-effect command (headroom / limiter / loudness / master)
+  /// through the same player transport used by the equalizer.
+  Future<void> setAudioEffect(
+    String method,
+    Map<String, Object?> arguments,
+  ) =>
+      _player.setAudioEffect(method, arguments);
+
   @override
   Future<void> skipToPrevious() async {
     await _onPrevious?.call();

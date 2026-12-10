@@ -111,6 +111,9 @@ class BassPlayerPlugin :
     private var inputGainFx = 0
     private var outputGainFx = 0
     private val bandFx = LinkedHashMap<String, Int>()
+    private val masterDsp by lazy {
+        BassMasterDsp(::stream) { engineHandler.postDelayed(it, BassDspConfig.RAMP_STEP_MS) }
+    }
 
     private var endSync = 0
     private var stallSync = 0
@@ -278,6 +281,41 @@ class BassPlayerPlugin :
             "getFft" -> postResult(result) { getFft() }
             "setEqualizer" -> postResult(result) {
                 setEqualizer(readEqualizerConfiguration(call.arguments))
+            }
+            "setMasterLimiter" -> postResult(result) {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                val params = args["params"] as? Map<*, *> ?: args
+                masterDsp.setLimiter(BassMasterDsp.parseLimiter(params))
+                emptyMap<String, Any?>()
+            }
+            "setLoudnessNormalization" -> postResult(result) {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                val params = args["params"] as? Map<*, *> ?: args
+                masterDsp.setNormalization(BassMasterDsp.parseNormalization(params))
+                emptyMap<String, Any?>()
+            }
+            "setHeadroom" -> postResult(result) {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                val params = args["params"] as? Map<*, *> ?: args
+                masterDsp.setHeadroomDb((params["headroomDb"] as? Number)?.toDouble() ?: -3.0)
+                emptyMap<String, Any?>()
+            }
+            "setGlobalEffect" -> postResult(result) {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                val params = args["params"] as? Map<*, *> ?: args
+                when (GlobalEffect.fromWire(args["effect"]?.toString())) {
+                    GlobalEffect.EQUALIZER -> {
+                        // 若带完整 EQ 字段则同时覆盖本机 EQ 状态，其余情况只走 headroom 广播。
+                        if (params.containsKey("bands") && initialized && stream != 0) {
+                            setEqualizer(readEqualizerConfiguration(params))
+                        }
+                        BassMasterDsp.broadcastEqualizer(params)
+                    }
+                    GlobalEffect.MASTER_LIMITER -> BassMasterDsp.broadcastMasterLimiter(params)
+                    GlobalEffect.LOUDNESS_NORMALIZATION -> BassMasterDsp.broadcastLoudnessNormalization(params)
+                    null -> throw BassFailure(BASS.BASS_ERROR_ILLPARAM, "setGlobalEffect", "unknown effect: ${args["effect"]}")
+                }
+                emptyMap<String, Any?>()
             }
             "dispose" -> {
                 loadGeneration.incrementAndGet()
@@ -520,6 +558,7 @@ class BassPlayerPlugin :
             }
             installSynchronizers()
             applyEqualizerChain(equalizer, null)
+            masterDsp.attachToCurrentChannel()
             logOutputState("load")
             durationMs = readDurationMs()
             progressive?.let(::configureProgressiveBuffering)
@@ -799,6 +838,7 @@ class BassPlayerPlugin :
         val previous = equalizer
         try {
             applyEqualizerChain(configuration, previous)
+            masterDsp.setHeadroomDb(configuration.headroomDb)
             equalizer = configuration
             if (configuration.enabled != previous.enabled) logOutputState("equalizer")
         } catch (failure: BassFailure) {
@@ -1283,6 +1323,7 @@ class BassPlayerPlugin :
     }
 
     private fun releaseStream() {
+        masterDsp.close()
         grooveShift.close()
         stopTicker()
         releaseWakeLock()
@@ -1751,6 +1792,11 @@ class BassPlayerPlugin :
                 0.0,
                 "standaloneOutputGainDb",
             ).coerceIn(0.0, MAX_GAIN_DB),
+            headroomDb = finiteNumber(
+                map["headroomDb"],
+                BassDspConfig.DEFAULT_HEADROOM_DB,
+                "headroomDb",
+            ).coerceIn(BassDspConfig.MIN_HEADROOM_DB, BassDspConfig.MAX_HEADROOM_DB),
         )
     }
 
@@ -1835,6 +1881,7 @@ class BassPlayerPlugin :
         val outputGainDb: Double,
         val bands: List<EqualizerBand>,
         val standaloneOutputGainDb: Double = 0.0,
+        val headroomDb: Double = BassDspConfig.DEFAULT_HEADROOM_DB,
     ) {
         companion object {
             fun disabled() = EqualizerConfiguration(false, 0.0, 0.0, emptyList())

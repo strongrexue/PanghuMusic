@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:prism_ui/scroll_behavior.dart' show BaseScrollBehavior;
 
+import 'core/device/device_profile.dart';
 import 'core/services/app_logger.dart';
 import 'core/services/permission_service.dart';
 import 'core/services/saf_storage.dart';
@@ -33,6 +34,7 @@ import 'features/update/app_update_prompt.dart';
 import 'router.dart';
 import 'theme/app_motion.dart';
 import 'theme/app_theme.dart';
+import 'theme/liquid_glass_mode.dart';
 import 'core/ui/image_cache_config.dart';
 import 'core/storage/glass_preview_provider.dart';
 
@@ -61,6 +63,9 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
     super.initState();
     configureImageCache();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(DeviceProfile.detect().then((_) {
+      if (mounted) setState(() {});
+    }));
     if (Platform.isAndroid) {
       final homeWidgetService = ref.read(musicHomeWidgetProvider);
       homeWidgetService.onOpenPlayer = _openWidgetPlayer;
@@ -366,10 +371,12 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
       builder: (context, child) {
         // Route-specific regions (such as artwork headers) override
         // this baseline only while they are visible in the layer tree.
-        return AnnotatedRegion<SystemUiOverlayStyle>(
+        final content = AnnotatedRegion<SystemUiOverlayStyle>(
           value: overlayStyle,
           child: PrismEnvironment(
-            mode: settings.liquidGlassMode,
+            mode: DeviceProfile.reduceEffects
+                ? LiquidGlassMode.none
+                : settings.liquidGlassMode,
             glassConfig: glassConfig,
             child: AppToastOverlay(
               child: MusicSourceUpdatePrompt(
@@ -383,6 +390,11 @@ class _PanghuMusicAppState extends ConsumerState<PanghuMusicApp>
               ),
             ),
           ),
+        );
+        if (!DeviceProfile.reduceEffects) return content;
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: content,
         );
       },
     );

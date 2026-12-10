@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:bass_player/bass_player.dart';
@@ -13,8 +14,32 @@ import '../services/app_logger.dart';
 const int _bassUnicode = 0x80000000;
 const int _bassPosByte = 0;
 const int _bassAttribVol = 2;
-const int _bassFxDx8Parameq = 7;
+// DX8 效果类型来自 bass.h（BASS_FX_DX8_*，均内置于 bass.dll，无需 bass_fx.dll）：
+const int _bassFxDx8Compressor = 1; // BASS_FX_DX8_COMPRESSOR
+const int _bassFxDx8Parameq = 7; // BASS_FX_DX8_PARAMEQ
 const int _activeStopped = 0;
+
+// 参考 md3Music dsp_effects.hpp：EQ 增益钳制 ±12dB（XAPOFX 范围 0.126~7.94）。
+const double _dspMaxGainDb = 12.0;
+const double _dspMinGainDb = -_dspMaxGainDb;
+// Windows DX8 PARAMEQ: fGain [-15,15]dB, fCenter 80~16000Hz 且不超采样率 1/3。
+const double _dx8MaxGainDb = 15.0;
+const double _dx8MinGainDb = -_dx8MaxGainDb;
+const double _dx8MinCenterHz = 80.0;
+const double _dx8MaxCenterHz = 16000.0;
+const double _dx8MaxBandwidth = 36.0;
+
+/// dB → 线性增益；NaN/±Infinity 默认为 0dB（1.0）。
+double _dbToLinear(double db) =>
+    db.isFinite ? math.pow(10.0, db / 20.0).toDouble() : 1.0;
+
+/// 安全读取有限数；NaN/±Infinity/非 num 一律回退到 [fallback]。
+double _finiteNum(Object? value, double fallback) =>
+    value is num && value.toDouble().isFinite ? value.toDouble() : fallback;
+
+/// 钳制 dB 到 [min, max]；非有限数回退到 0dB 再钳制。
+double _clampDb(Object? value, double min, double max) =>
+    _finiteNum(value, 0.0).clamp(min, max).toDouble();
 
 /// Apple Music Windows 音源在 Dart isolate 内开 HttpServer；FFI 同步拉流会卡死
 /// 事件循环，因此仅 loopback http 走异步预下载路线。
@@ -99,6 +124,28 @@ final class _Dx8Parameq extends ffi.Struct {
   external double fGain;
 }
 
+/// bass.dll 内置 DX8 压缩器（bass.h BASS_DX8_COMPRESSOR，BASS_FX_DX8_COMPRESSOR=1）。
+/// 字段顺序按 un4seen 官方 BASS_DX8_COMPRESSOR 文档，不能改动。
+final class _Dx8Compressor extends ffi.Struct {
+  @ffi.Float()
+  external double fGain;
+
+  @ffi.Float()
+  external double fAttack;
+
+  @ffi.Float()
+  external double fRelease;
+
+  @ffi.Float()
+  external double fThreshold;
+
+  @ffi.Float()
+  external double fRatio;
+
+  @ffi.Float()
+  external double fPredelay;
+}
+
 /// Windows 桌面端的 BASS 后端：dart:ffi 直封 bass.dll，实现 [BassBackend]
 /// 抽象，按原 MethodChannel 的 Map 契约收发。
 ///
@@ -151,6 +198,14 @@ class WindowsBassBackend implements BassBackend {
   String _sourceId = '';
   int? _durationMs;
   final List<int> _eqFx = <int>[];
+  int _limiterFx = 0;
+  /// EQ 链后的静态输出增益（headroom 预衰减）；默认 -3dB。
+  double _headroomDb = -3.0;
+  /// 响度归一的独立增益级（dB），与 EQ 的 outputGainDb 分离。
+  double _loudnessTargetDb = 0.0;
+  bool _loudnessEnabled = false;
+  /// 用户通过 setVolume 设置的线性音量；与 DSP 增益相乘后写入 BASS_ATTRIB_VOL。
+  double _userVolume = 1.0;
   Timer? _watchTimer;
   bool _closed = false;
   LoopbackAudioBuffer? _loopbackBuffer;
@@ -323,6 +378,7 @@ class WindowsBassBackend implements BassBackend {
     _watchTimer?.cancel();
     _watchTimer = null;
     _clearEq();
+    _clearLimiter();
     if (_stream != 0) {
       _streamFree(_stream);
       _stream = 0;
@@ -409,6 +465,22 @@ class WindowsBassBackend implements BassBackend {
       _channelRemoveFx(_stream, fx);
     }
     _eqFx.clear();
+  }
+
+  void _clearLimiter() {
+    if (_stream != 0 && _limiterFx != 0) {
+      _channelRemoveFx(_stream, _limiterFx);
+    }
+    _limiterFx = 0;
+  }
+
+  /// 把用户音量、headroom 预衰减、响度归一合并写入 BASS_ATTRIB_VOL。
+  /// BASS 无 DX8 volume FX，也不加载 bass_fx.dll；音量属性是 bass.dll 自带能力。
+  void _applyOutputGain() {
+    if (_stream == 0) return;
+    final gainDb = _headroomDb + (_loudnessEnabled ? _loudnessTargetDb : 0.0);
+    final linear = _userVolume * _dbToLinear(gainDb);
+    _channelSetAttribute(_stream, _bassAttribVol, linear.clamp(0.0, 2.0));
   }
 
   void _refreshDuration() {
@@ -511,6 +583,8 @@ class WindowsBassBackend implements BassBackend {
           throw StateError('BASS stream create failed: code $code$forensic');
         }
         _stream = handle;
+        // 换曲后 FX 与增益状态必须回放，否则 limiter/headroom 只对新首曲生效。
+        _applyOutputGain();
         _refreshDuration();
         _processingState = 'ready';
         _startWatcher();
@@ -562,15 +636,55 @@ class WindowsBassBackend implements BassBackend {
 
       case 'setVolume':
         final args = arguments as Map<Object?, Object?>? ?? const {};
-        final volume = (args['volume'] as num?)?.toDouble() ?? 1.0;
-        if (_stream != 0) {
-          _channelSetAttribute(_stream, _bassAttribVol, volume.clamp(0.0, 1.0));
-        }
+        _userVolume = _finiteNum(args['volume'], 1.0).clamp(0.0, 1.0);
+        _applyOutputGain();
         return <String, Object?>{'ok': true};
 
       case 'setEqualizer':
         _applyEqualizer(arguments);
         return <String, Object?>{'ok': true};
+
+      case 'setMasterLimiter':
+        _applyMasterLimiter(arguments);
+        return <String, Object?>{'ok': true};
+
+      case 'setLoudnessNormalization':
+        _applyLoudnessNormalization(arguments);
+        return <String, Object?>{'ok': true};
+
+      case 'setHeadroom':
+        _headroomDb = _clampDb(
+          (arguments as Map<Object?, Object?>?)?['headroomDb'] ?? -3.0,
+          _dspMinGainDb,
+          _dspMaxGainDb,
+        );
+        _applyOutputGain();
+        return <String, Object?>{'ok': true};
+
+      case 'setGlobalEffect':
+        // 兼容两种调用约定：{effect:'setMasterLimiter', params:{...}} 与
+        // {effect:'masterLimiter', ...同 params 的字段}。
+        final args = arguments as Map<Object?, Object?>? ?? const {};
+        var rawEffect = args['effect']?.toString() ?? '';
+        if (rawEffect.isEmpty) {
+          throw ArgumentError('setGlobalEffect: effect is required');
+        }
+        final effect = rawEffect.startsWith('set')
+            ? rawEffect
+            : 'set${rawEffect[0].toUpperCase()}${rawEffect.substring(1)}';
+        final rawParams = args['params'];
+        final params = rawParams is Map
+            ? rawParams
+            : Map<Object?, Object?>.fromEntries(
+                args.entries.where((entry) => entry.key != 'effect'));
+        switch (effect) {
+          case 'setEqualizer':
+          case 'setMasterLimiter':
+          case 'setLoudnessNormalization':
+            return invokeMethod(effect, params);
+          default:
+            throw ArgumentError('setGlobalEffect: unknown effect $effect');
+        }
 
       case 'setGrooveShift':
       case 'setGrooveShiftNext':
@@ -584,28 +698,124 @@ class WindowsBassBackend implements BassBackend {
   }
 
   void _applyEqualizer(Object? arguments) {
+    final cfg = arguments as Map<Object?, Object?>?;
+    // headroomDb 即使 EQ 关闭也生效；缺省即 -3dB（独立于 setEqualizer 的 Map 契约）。
+    _headroomDb = _clampDb(cfg?['headroomDb'] ?? -3.0, _dspMinGainDb, _dspMaxGainDb);
+    _applyOutputGain();
     if (_stream == 0) return;
     _clearEq();
-    final cfg = arguments as Map<Object?, Object?>?;
     if (cfg == null || cfg['enabled'] != true) return;
     final bands = (cfg['bands'] as List<Object?>?) ?? const <Object?>[];
+    var skippedCutFilters = 0;
     for (final raw in bands) {
       if (raw is! Map<Object?, Object?>) continue;
       if (raw['enabled'] != true) continue;
+      final filter = raw['filter']?.toString() ?? 'peaking';
+      // DX8 PARAMEQ 只有 peaking，无法表达真正的 lowPass/highPass 截止；且
+      // BassEqualizerBand.toMap() 对这两类滤波把 gainDb 固定为 0，挂 FX 只会
+      // 得到无声可闻的 no-op。按需求选择「明确跳过 + 注释 + 日志」，不静默丢失。
+      if (filter == 'lowPass' || filter == 'highPass') {
+        skippedCutFilters++;
+        continue;
+      }
+      final requestedGainDb = _clampDb(raw['gainDb'], _dspMinGainDb, _dspMaxGainDb);
+      // lowShelf/highShelf 用宽峰近似（详见 _dx8BandParams），peaking 原样保留。
       final fx = _channelSetFx(_stream, _bassFxDx8Parameq, 0);
       if (fx == 0) continue;
       final params = calloc<_Dx8Parameq>();
       try {
-        params.ref.fCenter = (raw['frequencyHz'] as num?)?.toDouble() ?? 1000;
-        final q = (raw['q'] as num?)?.toDouble() ?? 0.707;
-        params.ref.fBandwidth = q > 0 ? 1.0 / q : 1.0;
-        params.ref.fGain = (raw['gainDb'] as num?)?.toDouble() ?? 0;
-        _fxSetParameters(fx, params.cast<ffi.Void>());
-        _eqFx.add(fx);
+        final band = _dx8BandParams(filter, raw, requestedGainDb);
+        params.ref.fCenter = band.centerHz;
+        params.ref.fBandwidth = band.bandwidth;
+        params.ref.fGain = band.gainDb;
+        if (_fxSetParameters(fx, params.cast<ffi.Void>()) == 0) {
+          _channelRemoveFx(_stream, fx);
+          continue;
+        }
+        _eqFx.add(fx); // 仅保留设置成功的 FX handle，便于统一释放。
       } finally {
         calloc.free(params);
       }
     }
+    if (skippedCutFilters > 0) {
+      unawaited(
+        AppLogger.write(
+          'player-equalizer',
+          'windows dx8 skipped cutoff filters count=$skippedCutFilters '
+          '(BASS_FX_DX8_PARAMEQ has no lowPass/highPass)',
+        ),
+      );
+    }
+  }
+
+  /// 把 peaking / lowShelf / highShelf 映射到 DX8 PARAMEQ 参数。
+  /// DX8 无 shelf 原生类型，这里按最宽峰近似：
+  /// - lowShelf: 中心压到频带低端，宽峰只影响低频端
+  /// - highShelf: 中心推到频带高端，宽峰只影响高频端
+  /// lowPass/highPass 无法用 PARAMEQ 表达，已在调用处明确跳过并记录日志。
+  /// 增益按 un4seen DX8 PARAMEQ 文档钳制到 [-15,15]dB，中心 [80,16000]Hz。
+  ({double centerHz, double bandwidth, double gainDb}) _dx8BandParams(
+    String filter,
+    Map<Object?, Object?> raw,
+    double gainDb,
+  ) {
+    final freq = _finiteNum(raw['frequencyHz'], 1000.0);
+    var centerHz = freq.clamp(_dx8MinCenterHz, _dx8MaxCenterHz).toDouble();
+    final gain = gainDb.clamp(_dx8MinGainDb, _dx8MaxGainDb).toDouble();
+    final q = _finiteNum(raw['q'], 0.707);
+    // DX8 fBandwidth 单位是半音（1~36）；原实现 1/q 与半音单位不完全等价，
+    // 这里沿用原行为保持听感连续，只做范围钳制；shelf/LP/HP 强制最宽峰。
+    var bandwidth = (q > 0 ? 1.0 / q : 1.0).clamp(0.1, _dx8MaxBandwidth);
+    switch (filter) {
+      case 'lowShelf':
+        centerHz = (centerHz / 2).clamp(_dx8MinCenterHz, _dx8MaxCenterHz);
+        bandwidth = _dx8MaxBandwidth;
+        break;
+      case 'highShelf':
+        centerHz = (centerHz * 2).clamp(_dx8MinCenterHz, _dx8MaxCenterHz);
+        bandwidth = _dx8MaxBandwidth;
+        break;
+      // lowPass/highPass 在调用处已跳过；未知类型统一按 peaking 处理。
+      default:
+        break;
+    }
+    // 参考 md3Music：XAPOFX 线性范围 0.126~7.94 约等于 ±18dB，DX8 更保守。
+    return (centerHz: centerHz, bandwidth: bandwidth, gainDb: gain);
+  }
+
+  void _applyMasterLimiter(Object? arguments) {
+    final cfg = arguments as Map<Object?, Object?>? ?? const {};
+    if (_stream == 0) return;
+    _clearLimiter();
+    if (cfg['enabled'] != true) return;
+    // 用 bass.dll 内置 DX8 COMPRESSOR 当峰值限幅；字段顺序来自官方 BASS 文档。
+    final fx = _channelSetFx(_stream, _bassFxDx8Compressor, 0);
+    if (fx == 0) return;
+    final params = calloc<_Dx8Compressor>();
+    try {
+      params.ref.fGain = 0.0;
+      params.ref.fThreshold = _clampDb(cfg['thresholdDb'], -60.0, 0.0);
+      params.ref.fRatio = _finiteNum(cfg['ratio'], 12.0).clamp(1.0, 100.0);
+      params.ref.fAttack = _finiteNum(cfg['attackMs'], 10.0).clamp(0.01, 500.0);
+      params.ref.fRelease = _finiteNum(cfg['releaseMs'], 200.0).clamp(50.0, 3000.0);
+      params.ref.fPredelay = 4.0;
+      if (_fxSetParameters(fx, params.cast<ffi.Void>()) != 0) {
+        _limiterFx = fx;
+      } else {
+        _channelRemoveFx(_stream, fx);
+      }
+    } finally {
+      calloc.free(params);
+    }
+  }
+
+  void _applyLoudnessNormalization(Object? arguments) {
+    final cfg = arguments as Map<Object?, Object?>? ?? const {};
+    _loudnessEnabled = cfg['enabled'] == true;
+    // 用户指定范围 minDb:-40, maxDb:+9.54；NaN/Infinity 归零。
+    _loudnessTargetDb = _clampDb(cfg['targetDb'], -40.0, 9.54);
+    // 与 EQ 的静态 outputGainDb 分离：这里只驱动独立增益级，不触碰 EQ FX。
+    _applyOutputGain();
   }
 
   @override
