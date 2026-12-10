@@ -107,15 +107,12 @@ jobs:
           retention-days: 7
 
       - name: Create or update GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo strongrexue/PanghuMusic-R >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$ARM64_APK_NAME" "$V7A_APK_NAME" --clobber --repo strongrexue/PanghuMusic-R
-            gh release edit "$GITHUB_REF_NAME" --draft=false --repo strongrexue/PanghuMusic-R
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ARM64_APK_NAME" "$V7A_APK_NAME" --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
           else
             gh release create "$GITHUB_REF_NAME" "$ARM64_APK_NAME" "$V7A_APK_NAME" \
-              --repo strongrexue/PanghuMusic-R \
               --title "PanghuMusic ${APP_VERSION}" \
               --generate-notes
           fi
@@ -161,10 +158,8 @@ jobs:
 
       - name: Upload Windows zip to GitHub Release
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" "$WINDOWS_ZIP" --clobber --repo strongrexue/PanghuMusic-R
+          gh release upload "$GITHUB_REF_NAME" "$WINDOWS_ZIP" --clobber
 
   build-ios:
     name: Build unsigned iOS IPA
@@ -318,14 +313,12 @@ jobs:
       # tag 触发的构建把未签名 IPA 挂到 Android job 创建的同一个 Release。
       # 未签名包仍需用户用 AltStore / Sideloadly 以自有 Apple ID 重签安装。
       - name: Upload unsigned IPA to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
           set -e
           TAG="${GITHUB_REF_NAME}"
           IPA="PanghuMusic-${{ steps.version.outputs.name }}-unsigned.ipa"
           cp build/PanghuMusic-unsigned.ipa "$IPA"
-          gh release upload "$TAG" "$IPA" --clobber --repo strongrexue/PanghuMusic-R
+          gh release upload "$TAG" "$IPA" --clobber
           echo "未签名 IPA 已发布到 Release $TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build logs on failure
