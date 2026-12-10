@@ -25,7 +25,6 @@ constexpr int kPaddingX = 24;
 constexpr int kPaddingY = 8;
 constexpr int kTranslationFontSize = 18;
 constexpr int kDragThreshold = 4;
-constexpr float kCapsuleRadius = 20.0f;
 // GDI writes RGB onto a 32bpp DIB but leaves alpha untouched. A unique marker
 // lets us tell "GDI touched this pixel" from the untouched transparent area.
 constexpr std::uint32_t kDrawMarker = 0x00010203u;
@@ -333,6 +332,28 @@ void DesktopLyricWindow::Show() {
   visible_ = true;
   DebugLog("Show called hwnd=%p", hwnd_);
   if (hwnd_ == nullptr) return;
+  // Escape hatch: a past drag/resize may have left the overlay off-screen.
+  // Before showing, recentre it if it no longer fits the current work area so
+  // it is always reachable again (tray toggle is the guaranteed way to trigger
+  // this: hide then show desktop lyrics).
+  HMONITOR monitor = ::MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (::GetMonitorInfo(monitor, &info)) {
+    const RECT& work = info.rcWork;
+    const bool on_screen =
+        origin_x_ >= work.left && origin_y_ >= work.top &&
+        origin_x_ + width_ <= work.right && origin_y_ + height_ <= work.bottom;
+    if (!on_screen) {
+      origin_x_ = work.left + (work.right - work.left - width_) / 2;
+      origin_y_ = work.bottom - height_ - 48;
+      ::SetWindowPos(hwnd_, nullptr, origin_x_, origin_y_, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+      SavePosition(work, work.right - work.left, work.bottom - work.top);
+      DebugLog("Show recentred off-screen overlay to (%d,%d)", origin_x_,
+               origin_y_);
+    }
+  }
   const BOOL shown = ::ShowWindow(hwnd_, SW_SHOWNA);
   DebugLog("ShowWindow(SW_SHOWNA) prevVisible=%d IsWindowVisible=%d", shown,
            ::IsWindowVisible(hwnd_) ? 1 : 0);
@@ -463,9 +484,12 @@ void DesktopLyricWindow::Render() {
   // PromoteDrawnPixels below. Alpha 0 skips the panel entirely (text only).
   Gdiplus::RectF bg(0, 0, static_cast<Gdiplus::REAL>(width_),
                     static_cast<Gdiplus::REAL>(height_));
+  // Full pill shape: radius = half the height so both ends are semicircles.
+  const float pill_radius =
+      std::min(static_cast<float>(height_), static_cast<float>(width_)) / 2.0f;
   if (backdrop_alpha_ > 0) {
     Gdiplus::GraphicsPath path;
-    AddRoundedRect(&path, bg, kCapsuleRadius);
+    AddRoundedRect(&path, bg, pill_radius);
     Gdiplus::SolidBrush backdrop(
         Gdiplus::Color(static_cast<BYTE>(backdrop_alpha_), 12, 12, 14));
     graphics.FillPath(&backdrop, &path);
@@ -495,9 +519,11 @@ void DesktopLyricWindow::Render() {
   Gdiplus::StringFormat format;
   format.SetAlignment(Gdiplus::StringAlignmentCenter);
   format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-  Gdiplus::RectF rect(static_cast<Gdiplus::REAL>(kPaddingX),
+  // Keep text inside the pill's straight middle, clear of the round ends.
+  const float text_inset = pill_radius * 0.55f;
+  Gdiplus::RectF rect(static_cast<Gdiplus::REAL>(kPaddingX + text_inset),
                       static_cast<Gdiplus::REAL>(kPaddingY),
-                      static_cast<Gdiplus::REAL>(width_ - 2 * kPaddingX),
+                      static_cast<Gdiplus::REAL>(width_ - 2 * kPaddingX - 2 * text_inset),
                       static_cast<Gdiplus::REAL>(height_ - 2 * kPaddingY));
 
   const int position_ms = CurrentPositionMs();
@@ -561,29 +587,6 @@ void DesktopLyricWindow::Render() {
                             28.0f);
     graphics.DrawString(sub.c_str(), static_cast<int>(sub.size()), &sub_font,
                         sub_rect, &format, &sub_brush);
-  }
-
-  // Bottom progress bar (mini-player style): a thin track with a lit portion
-  // in the theme colour. Only drawn when a snapshot exists.
-  if (has_snapshot_) {
-    const float bar_y = static_cast<float>(height_) - 3.0f;
-    const float bar_w = static_cast<float>(width_) - 2 * kPaddingX;
-    const int line_span = std::max(
-        1, snapshot_.words.empty()
-               ? snapshot_.position_ms - snapshot_.line_start_ms
-               : (snapshot_.words.back().end_ms - snapshot_.words.front().start_ms));
-    const double progress = std::clamp(
-        static_cast<double>(position_ms - snapshot_.line_start_ms) / line_span,
-        0.0, 1.0);
-    Gdiplus::SolidBrush track(Gdiplus::Color(
-        static_cast<BYTE>(backdrop_alpha_), 90, 90, 96));
-    graphics.FillRectangle(&track, static_cast<float>(kPaddingX), bar_y, bar_w,
-                           2.4f);
-    Gdiplus::SolidBrush fill(
-        has_snapshot_ ? SeedInk(snapshot_.seed_argb)
-                      : Gdiplus::Color(255, 255, 255, 255));
-    graphics.FillRectangle(&fill, static_cast<float>(kPaddingX), bar_y,
-                           static_cast<float>(bar_w * progress), 2.4f);
   }
 
   // GDI batches drawing; read back the DIB only after it is flushed.
@@ -666,6 +669,8 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
         self.press_height_ = self.height_;
         self.press_screen_x_ = cursor.x;
         self.press_screen_y_ = cursor.y;
+        self.press_origin_x_ = self.origin_x_;
+        self.press_origin_y_ = self.origin_y_;
         self.drag_dx_ = self.press_x_;
         self.drag_dy_ = self.press_y_;
       }
@@ -690,23 +695,54 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
         const int move_x = cursor.x - self.press_screen_x_;
         const int move_y = cursor.y - self.press_screen_y_;
         if (self.resizing_) {
-          int x = self.origin_x_;
-          int y = self.origin_y_;
+          // Use the origin captured on mouse-down, never the live origin_:
+          // rewriting origin_ each move made left/top resizing drift away.
+          int x = self.press_origin_x_;
+          int y = self.press_origin_y_;
           int w = self.press_width_;
           int h = self.press_height_;
           if (self.resize_edge_ & 1) {
             w = std::max(kMinWidth, self.press_width_ - move_x);
-            x = self.origin_x_ + self.press_width_ - w;
+            x = self.press_origin_x_ + self.press_width_ - w;
           }
           if (self.resize_edge_ & 2) {
             w = std::max(kMinWidth, self.press_width_ + move_x);
           }
           if (self.resize_edge_ & 4) {
             h = std::max(kMinHeight, self.press_height_ - move_y);
-            y = self.origin_y_ + self.press_height_ - h;
+            y = self.press_origin_y_ + self.press_height_ - h;
           }
           if (self.resize_edge_ & 8) {
             h = std::max(kMinHeight, self.press_height_ + move_y);
+          }
+          // Clamp the whole rectangle inside the work area so resizing can
+          // never push any edge off-screen.
+          HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+          MONITORINFO mi{};
+          mi.cbSize = sizeof(mi);
+          if (::GetMonitorInfo(mon, &mi)) {
+            const RECT& wk = mi.rcWork;
+            const int max_w = std::max(kMinWidth,
+                                       static_cast<int>(wk.right) - static_cast<int>(wk.left));
+            const int max_h = std::max(kMinHeight,
+                                       static_cast<int>(wk.bottom) - static_cast<int>(wk.top));
+            w = std::min(w, max_w);
+            h = std::min(h, max_h);
+            x = std::clamp(x, static_cast<int>(wk.left),
+                           std::max(static_cast<int>(wk.left),
+                                    static_cast<int>(wk.right) - w));
+            y = std::clamp(y, static_cast<int>(wk.top),
+                           std::max(static_cast<int>(wk.top),
+                                    static_cast<int>(wk.bottom) - h));
+            // Left/top edges may have moved x/y; keep the opposite edge fixed.
+            if (self.resize_edge_ & 1) {
+              w = std::max(kMinWidth,
+                           self.press_origin_x_ + self.press_width_ - x);
+            }
+            if (self.resize_edge_ & 4) {
+              h = std::max(kMinHeight,
+                           self.press_origin_y_ + self.press_height_ - y);
+            }
           }
           self.origin_x_ = x;
           self.origin_y_ = y;
@@ -726,8 +762,22 @@ LRESULT DesktopLyricWindow::WndProc(HWND hwnd, UINT message, WPARAM wparam,
             self.dragging_ = true;
           }
           if (!self.dragging_) break;
-          self.origin_x_ = cursor.x - self.drag_dx_;
-          self.origin_y_ = cursor.y - self.drag_dy_;
+          // Keep the overlay reachable: never let it leave the current work
+          // area entirely (at least part of it stays on screen).
+          HMONITOR mon = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+          MONITORINFO mi{};
+          mi.cbSize = sizeof(mi);
+          int new_x = cursor.x - self.drag_dx_;
+          int new_y = cursor.y - self.drag_dy_;
+          if (::GetMonitorInfo(mon, &mi)) {
+            const RECT& w = mi.rcWork;
+            new_x = std::clamp(new_x, static_cast<int>(w.left) - self.width_ + 80,
+                               static_cast<int>(w.right) - 80);
+            new_y = std::clamp(new_y, static_cast<int>(w.top) - self.height_ + 40,
+                               static_cast<int>(w.bottom) - 40);
+          }
+          self.origin_x_ = new_x;
+          self.origin_y_ = new_y;
           ::SetWindowPos(hwnd, nullptr, self.origin_x_, self.origin_y_, 0, 0,
                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }

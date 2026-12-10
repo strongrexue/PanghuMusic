@@ -134,6 +134,10 @@ class DesktopLyricWindow {
   int press_height_ = 0;
   int press_screen_x_ = 0;
   int press_screen_y_ = 0;
+  // Origin captured on mouse-down. Resize math must use these instead of the
+  // live origin_ (which is rewritten each move) to avoid cumulative drift.
+  int press_origin_x_ = 0;
+  int press_origin_y_ = 0;
 };
 
 #endif  // RUNNER_DESKTOP_LYRIC_WINDOW_H_
